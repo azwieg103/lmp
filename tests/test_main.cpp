@@ -967,6 +967,8 @@ private slots:
         lmp::Settings settings = lmp::Settings::defaults();
         QCOMPARE(settings.streamName, QStringLiteral("Zwiegnet LMP"));
         QVERIFY(settings.rescanOnStartup);
+        QVERIFY(settings.scanPicturesOnStartup);
+        QVERIFY(settings.scanVideosOnStartup);
         QVERIFY(settings.onlineArtLookup);
         QVERIFY(settings.updateAlbumInfoAfterScan);
         QVERIFY(settings.gapless);

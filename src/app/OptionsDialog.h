@@ -53,6 +53,8 @@ private:
     QLineEdit *output_ = nullptr;
     QListWidget *folders_ = nullptr;
     QCheckBox *rescan_ = nullptr;
+    QCheckBox *scanPictures_ = nullptr;
+    QCheckBox *scanVideos_ = nullptr;
     QCheckBox *embeddedArt_ = nullptr;
     QCheckBox *neverDelete_ = nullptr;
     QLineEdit *picturesFolder_ = nullptr;

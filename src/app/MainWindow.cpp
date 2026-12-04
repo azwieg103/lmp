@@ -50,6 +50,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QHeaderView>
 #include <QScrollArea>
 #include <QSizePolicy>
@@ -604,9 +605,9 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
     rebuildLibraryTree();
-    refreshMediaFiles();
     if (qEnvironmentVariable("LMP_NO_RESCAN") != QLatin1String("1") && preferences_.rescanOnStartup) {
         rescan();
+        scanMediaLibraries(preferences_.scanPicturesOnStartup, preferences_.scanVideosOnStartup);
     } else if (covers_ && preferences_.onlineArtLookup) {
         covers_->setEnabled(true);
         covers_->updateMissing();
@@ -1912,8 +1913,14 @@ void MainWindow::onNavChanged()
         mode_ = ViewMode::Added;
     } else if (role == QLatin1String("pictures")) {
         mode_ = ViewMode::Pictures;
+        if (!picturesScanStarted_) {
+            scanMediaLibraries(true, false);
+        }
     } else if (role == QLatin1String("videos")) {
         mode_ = ViewMode::Videos;
+        if (!videosScanStarted_) {
+            scanMediaLibraries(false, true);
+        }
     } else if (role == QLatin1String("device")) {
         mode_ = ViewMode::Device;
         const QString key = item->data(0, Qt::UserRole + 1).toString();
@@ -2519,12 +2526,103 @@ void MainWindow::exportPlaylist()
     }
 }
 
+void MainWindow::scanMediaLibraries(bool pictures, bool videos)
+{
+    if (!pictures && !videos) {
+        return;
+    }
+    if (pictures) {
+        picturesScanStarted_ = true;
+    }
+    if (videos) {
+        videosScanStarted_ = true;
+    }
+    const int generation = ++mediaScanGeneration_;
+    const QString picturesRoot = resolveMediaFolder(preferences_.picturesFolder, true);
+    const QString videosRoot = resolveMediaFolder(preferences_.videosFolder, false);
+    const bool videoSubfolders = preferences_.videoIncludeSubfolders;
+    const QStringList oldPictures = pictureFiles_;
+    const QStringList oldVideos = videoFiles_;
+    const QString cacheRoot = cacheDirectory();
+    QPointer<MainWindow> self(this);
+    auto postStatus = [self](const QString &text) {
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(self.data(), [self, text] {
+            if (self) {
+                self->setStatus(text);
+            }
+        }, Qt::QueuedConnection);
+    };
+    (void)QtConcurrent::run([self, generation, pictures, videos, picturesRoot, videosRoot, videoSubfolders, oldPictures,
+                             oldVideos, cacheRoot, postStatus] {
+        auto changedSince = [](const QStringList &previous, const QStringList &fresh) {
+            QHash<QString, qint64> times;
+            for (const QString &path : previous) {
+                times.insert(path, QFileInfo(path).lastModified().toSecsSinceEpoch());
+            }
+            QStringList newer;
+            for (const QString &path : fresh) {
+                const qint64 mtime = QFileInfo(path).lastModified().toSecsSinceEpoch();
+                if (!times.contains(path) || times.value(path) != mtime) {
+                    newer.append(path);
+                }
+            }
+            return newer;
+        };
+        QStringList pictureList = oldPictures;
+        QStringList videoList = oldVideos;
+        QStringList newPictures;
+        QStringList newVideos;
+        if (pictures) {
+            postStatus(QStringLiteral("Scanning pictures..."));
+            pictureList = listMediaFiles(picturesRoot, pictureExtensions(), true);
+            newPictures = changedSince(oldPictures, pictureList);
+        }
+        if (videos) {
+            postStatus(QStringLiteral("Scanning videos..."));
+            videoList = listMediaFiles(videosRoot, videoExtensions(), videoSubfolders);
+            newVideos = changedSince(oldVideos, videoList);
+        }
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(self.data(), [=] {
+            if (!self || generation != self->mediaScanGeneration_) {
+                return;
+            }
+            if (pictures) {
+                self->pictureFiles_ = pictureList;
+            }
+            if (videos) {
+                self->videoFiles_ = videoList;
+            }
+            if (self->stream_) {
+                self->stream_->setMediaFolders(picturesRoot, videosRoot, videoSubfolders);
+            }
+            if (self->mode_ == ViewMode::Pictures || self->mode_ == ViewMode::Videos) {
+                self->showMediaLibrary(self->mode_ == ViewMode::Pictures);
+            }
+            if (self->thumbPool_) {
+                for (const QString &path : newPictures) {
+                    (void)QtConcurrent::run(self->thumbPool_, [path, cacheRoot] {
+                        loadMediaPreview(path, cacheRoot, true);
+                    });
+                }
+                for (const QString &path : newVideos) {
+                    (void)QtConcurrent::run(self->thumbPool_, [path, cacheRoot] {
+                        loadMediaPreview(path, cacheRoot, false);
+                    });
+                }
+            }
+            self->setStatus(QStringLiteral("Pictures and videos are up to date."));
+        }, Qt::QueuedConnection);
+    });
+}
+
 void MainWindow::rescan()
 {
-    refreshMediaFiles();
-    if (mode_ == ViewMode::Pictures || mode_ == ViewMode::Videos) {
-        showMediaLibrary(mode_ == ViewMode::Pictures);
-    }
     if (scanning_ || !db_.isOpen()) {
         return;
     }
@@ -2592,7 +2690,7 @@ void MainWindow::options()
     }
     saveSettings();
     loadSettings();
-    refreshMediaFiles();
+    scanMediaLibraries(true, true);
     if (stream_) {
         applyStreamSettings();
     }
