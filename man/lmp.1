@@ -1,4 +1,4 @@
-.TH LMP 1 "December 2026" "lmp 1.2.7" "Linux Media Player"
+.TH LMP 1 "December 2026" "lmp 1.2.8" "Linux Media Player"
 .SH NAME
 lmp \- play a music library and sync it to a USB drive
 .SH SYNOPSIS
@@ -17,20 +17,21 @@ library layout. It scans folders of audio files, stores the library in SQLite,
 plays common audio formats through GStreamer, and copies music to a USB mass-storage
 device using Windows Media Player's folder layout and sync relationship rules.
 .PP
-The window carries the Zwiegnet arch logo and a blue library chrome. The center
-page is what's playing: the visualization or video, the song, and a horizontal
-row of that artist's album covers. The left pane is the library (Artist, Album,
-Genre, Folders, Pictures, Videos, Playlists, and Devices) and, unless
-.B View > Library
-fills the center, the track list.
+The window carries the Zwiegnet arch logo and a blue library chrome. The left
+pane is always the full-height navigation tree (Library, Recently Played,
+Recently Added, Music, Artist, Album, Genre, Folders, Pictures, Videos,
+Playlists, and Devices). Choosing an entry changes only the center. The center
+is either the visualization, or the video when the file has picture, or the
+list (album covers, tracks, playlist editing, or picture and video thumbnails).
+.B "View > Visualization" ,
+the Visualization button, or a double-click on the item that is already playing
+returns to the picture.
 .PP
-The playback controls live in the right
-.B Now Playing
-pane for every center view: the video or visualization at the top when the
-library fills the center, then the song, a seek bar with the elapsed and total
-time (click the groove to jump; a time bubble follows the pointer), the
-previous, play, stop, and next buttons, the queue, and Shuffle, Repeat, and
-volume at the bottom. There is no separate bar along the bottom of the window.
+The right pane always shows what is playing: the video, or album art when the
+file is audio only, then the song, a seek bar with elapsed and total time
+(click the groove to jump; a time bubble follows the pointer), previous, play,
+stop, and next, the queue, and Shuffle, Repeat, and volume. The panes do not
+trade contents. Only splitter widths are restored.
 Media keys keep working through the Play menu shortcuts.
 .B File > New playlist
 writes a
@@ -158,15 +159,13 @@ copied on the next sync, using the same on-device layout. A vehicle profile
 still caps that set. Stopping the folder or library sync removes those copies
 from the device only.
 .PP
-Double-click a track to play it. The center pane switches to
-.B "Now Playing" ,
-the graphics window. The Play tab still shows the current queue and its cover. Shuffle
-and repeat on the playback bar apply to that queue, not to device sync.
+Double-click a track to play it. The right pane keeps the current song. Shuffle
+and repeat apply to that queue, not to device sync.
 .PP
-.B "View > Now Playing"
+.B "View > Visualization"
 and
 .B "View > Library"
-switch the center pane.
+switch only the center pane.
 .B "View > Visualizations"
 chooses
 .B "Album art"
@@ -182,8 +181,7 @@ The choice is stored as
 .I visualization
 in
 .IR lmp.conf .
-.B "View > Library"
-or a click in the navigation pane leaves Now Playing without stopping playback.
+A click in the navigation pane shows that list in the center without stopping playback.
 .PP
 Drag tracks onto the Sync tab, or choose
 .B Set Up Sync

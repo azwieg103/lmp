@@ -115,7 +115,7 @@
 namespace lmp {
 namespace {
 
-void desktopNotification(const QString &summary, const QString &body);
+void desktopNotification(const QString &summary, const QString &body, const QString &artPath);
 
 const char *kTrackMime = "application/x-lmp-track-ids";
 
@@ -553,7 +553,10 @@ MainWindow::MainWindow(QWidget *parent)
     connect(player_, &PlaybackEngine::errorOccurred, this, &MainWindow::onPlayerError);
     connect(player_, &PlaybackEngine::spectrumUpdated, nowPlaying_, &NowPlayingView::setMagnitudes, Qt::QueuedConnection);
     connect(player_, &PlaybackEngine::videoFrameReady, nowPlaying_, &NowPlayingView::setVideoFrame, Qt::QueuedConnection);
-    connect(player_, &PlaybackEngine::videoFrameReady, this, [this](const QImage &) { fitMiniPlayer(); });
+    connect(player_, &PlaybackEngine::videoFrameReady, this, [this](const QImage &frame) {
+        sideVideo_ = frame;
+        fitMiniPlayer();
+    });
     connect(&scanWatcher_, &QFutureWatcher<QList<ScanResult>>::finished, this, [this] {
         if (closing_) {
             return;
@@ -768,8 +771,9 @@ void MainWindow::buildUi()
     auto *burnPage = new QWidget(this);
     auto *syncPage = new QWidget(this);
     nowPlayingCover_ = new QLabel(playPage);
-    nowPlayingCover_->setFixedSize(120, 120);
     nowPlayingCover_->setAlignment(Qt::AlignCenter);
+    nowPlayingCover_->setScaledContents(false);
+    nowPlayingCover_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     nowPlayingCover_->setText(QStringLiteral("No art"));
     auto *playLayout = new QVBoxLayout(playPage);
     playLayout->setContentsMargins(0, 0, 0, 0);
@@ -788,9 +792,8 @@ void MainWindow::buildUi()
     nowAlbum_->setStyleSheet(QStringLiteral("color: #C5D4EE;"));
     nowDetails_->setStyleSheet(QStringLiteral("color: #C5D4EE;"));
     transport_ = new TransportBar(playPage);
-    fullNowPlaying_ = new QPushButton(QStringLiteral("Full Now Playing"), playPage);
-    fullNowPlaying_->hide();
-    miniSlot_->hide();
+    fullNowPlaying_ = new QPushButton(QStringLiteral("Visualization"), playPage);
+    miniLayout_->addWidget(nowPlayingCover_);
     playLayout->addWidget(miniSlot_);
     auto *meta = new QVBoxLayout;
     meta->setContentsMargins(8, 6, 8, 0);
@@ -802,8 +805,8 @@ void MainWindow::buildUi()
     playLayout->addLayout(meta);
     playLayout->addWidget(transport_->seekRow());
     playLayout->addWidget(transport_->buttonRow());
-    playLayout->addWidget(nowPlayingCover_, 0, Qt::AlignHCenter);
     connect(fullNowPlaying_, &QPushButton::clicked, this, &MainWindow::showNowPlaying);
+    nowPlayingCover_->installEventFilter(this);
     playList_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     playLayout->addWidget(playList_, 1);
     playLayout->addWidget(fullNowPlaying_);
@@ -846,8 +849,8 @@ void MainWindow::buildUi()
     infoScroll->setWidget(trackInfoBody_);
     infoScroll->setWidgetResizable(true);
     infoScroll->setFrameShape(QFrame::NoFrame);
-    playLayout->addWidget(trackInfoToggle_);
-    playLayout->addWidget(infoScroll, 1);
+    trackInfoToggle_->hide();
+    infoScroll->hide();
     connect(trackInfoToggle_, &QToolButton::toggled, this, [this, infoScroll](bool open) {
         trackInfoToggle_->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
         infoScroll->setVisible(open);
@@ -955,12 +958,15 @@ void MainWindow::buildUi()
     libraryButtonBar_ = new QWidget(this);
     libraryButtonBar_->setLayout(libraryButtons);
     browseStrip_ = new AlbumStrip(this);
-    browseHost_ = new QWidget(this);
-    browseLayout_ = new QVBoxLayout(browseHost_);
-    browseLayout_->setContentsMargins(0, 0, 0, 0);
     libraryPage_ = new QWidget(this);
     libraryLayout_ = new QVBoxLayout(libraryPage_);
     libraryLayout_->setContentsMargins(0, 0, 0, 0);
+    libraryLayout_->addWidget(browseStrip_, 0);
+    libraryLayout_->addWidget(libraryCover_, 0);
+    libraryLayout_->addWidget(emptyLabel_, 0);
+    libraryLayout_->addWidget(tracks_, 1);
+    libraryLayout_->addWidget(mediaGrid_, 1);
+    libraryLayout_->addWidget(libraryButtonBar_, 0);
     connect(mediaGrid_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
         if (!item) {
             return;
@@ -1007,7 +1013,6 @@ void MainWindow::buildUi()
     nowPlayingLayout_ = new QVBoxLayout(nowPlayingPage_);
     nowPlayingLayout_->setContentsMargins(0, 0, 0, 0);
     nowPlayingLayout_->addWidget(nowPlaying_, 1);
-    nowPlayingLayout_->addWidget(playingStrip_);
     connect(playingStrip_, &AlbumStrip::albumClicked, browseStrip_, &AlbumStrip::albumClicked);
     connect(playingStrip_, &AlbumStrip::albumPlayed, browseStrip_, &AlbumStrip::albumPlayed);
     connect(playingStrip_, &AlbumStrip::albumMenuRequested, browseStrip_, &AlbumStrip::albumMenuRequested);
@@ -1020,14 +1025,13 @@ void MainWindow::buildUi()
     auto *leftLayout = new QVBoxLayout(leftPane);
     leftLayout->setContentsMargins(0, 0, 0, 0);
     leftLayout->addWidget(nav_, 1);
-    leftLayout->addWidget(browseHost_, 2);
+    nav_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     mainSplitter_ = new QSplitter(this);
     mainSplitter_->setChildrenCollapsible(true);
     mainSplitter_->addWidget(leftPane);
     mainSplitter_->addWidget(centerStack_);
     mainSplitter_->addWidget(tabs);
     mainSplitter_->setStretchFactor(1, 1);
-    placeBrowsing(false);
     tracks_->viewport()->installEventFilter(this);
     playList_->viewport()->installEventFilter(this);
     nav_->setAcceptDrops(true);
@@ -1070,9 +1074,18 @@ void MainWindow::buildUi()
     connect(nav_, &QTreeWidget::itemSelectionChanged, this, &MainWindow::onNavChanged);
     connect(tracks_, &QTableWidget::itemSelectionChanged, this, &MainWindow::refreshCover);
     connect(tracks_, &QTableWidget::itemDoubleClicked, this, [this](QTableWidgetItem *item) {
-        if (item) {
-            playRow(item->row());
+        if (!item) {
+            return;
         }
+        QTableWidgetItem *idItem = tracks_->item(item->row(), 0);
+        const qint64 id = idItem ? idItem->data(Qt::UserRole).toLongLong() : 0;
+        const bool alreadyPlaying = queuePos_ >= 0 && queuePos_ < order_.size() && id > 0
+            && queue_.at(order_.at(queuePos_)).trackId == id;
+        if (alreadyPlaying) {
+            showNowPlaying();
+            return;
+        }
+        playRow(item->row());
     });
     connect(play, &DropList::tracksDropped, this, [this](const QList<qint64> &ids, const QString &) {
         addTracksToQueue(ids, true);
@@ -1265,6 +1278,10 @@ void MainWindow::buildUi()
         if (!item || item->row() < 0 || item->row() >= order_.size()) {
             return;
         }
+        if (item->row() == queuePos_) {
+            showNowPlaying();
+            return;
+        }
         queuePos_ = item->row();
         playCurrent();
     });
@@ -1284,7 +1301,7 @@ void MainWindow::buildMenus()
     file->addAction(QStringLiteral("E&xit"), QKeySequence::Quit, this, &QWidget::close);
 
     auto *view = menuBar()->addMenu(QStringLiteral("&View"));
-    view->addAction(QStringLiteral("Now &Playing"), this, &MainWindow::showNowPlaying);
+    view->addAction(QStringLiteral("&Visualization"), this, &MainWindow::showNowPlaying);
     view->addAction(QStringLiteral("&Library"), this, &MainWindow::showLibrary);
     view->addSeparator();
     view->addAction(QStringLiteral("Next &visualization"), QKeySequence(Qt::CTRL | Qt::Key_Right), this, [this] {
@@ -2063,20 +2080,35 @@ void MainWindow::reloadTracks()
 
 void MainWindow::fitMiniPlayer()
 {
-    if (!libraryFillsCenter_ || !nowPlaying_ || !miniSlot_) {
+    if (!miniSlot_ || !nowPlayingCover_) {
         return;
     }
-    const int width = qMax(160, miniSlot_->width() > 0 ? miniSlot_->width() : sideTabs_->width());
-    const QSize frame = nowPlaying_->videoFrameSize();
+    const int width = qMax(160, miniSlot_->width() > 0 ? miniSlot_->width() : (sideTabs_ ? sideTabs_->width() : 220));
+    QSize frame = sideVideo_.size();
+    if (frame.isEmpty() && nowPlaying_) {
+        frame = nowPlaying_->videoFrameSize();
+    }
     const double ratio = frame.width() > 0 && frame.height() > 0
         ? static_cast<double>(frame.width()) / static_cast<double>(frame.height())
         : 16.0 / 9.0;
-    const int height = qBound(96, static_cast<int>(width / ratio), 320);
-    if (nowPlaying_->height() == height && miniSlot_->height() == height) {
+    const int height = qBound(96, static_cast<int>(width / ratio), 280);
+    if (miniSlot_->height() != height) {
+        miniSlot_->setFixedHeight(height);
+    }
+    const QSize box(width, height);
+    QPixmap picture;
+    if (!sideVideo_.isNull()) {
+        picture = QPixmap::fromImage(sideVideo_);
+    } else if (!sideArtPath_.isEmpty()) {
+        picture.load(sideArtPath_);
+    }
+    if (picture.isNull()) {
+        nowPlayingCover_->setPixmap({});
+        nowPlayingCover_->setText(QStringLiteral("No art"));
         return;
     }
-    nowPlaying_->setFixedHeight(height);
-    miniSlot_->setFixedHeight(height);
+    nowPlayingCover_->setText({});
+    nowPlayingCover_->setPixmap(picture.scaled(box, Qt::KeepAspectRatio, Qt::SmoothTransformation));
 }
 
 void MainWindow::syncSideControls()
@@ -2119,29 +2151,9 @@ void MainWindow::ensureDefaultFolders()
     }
 }
 
-void MainWindow::placeBrowsing(bool inCenter)
+void MainWindow::placeBrowsing(bool)
 {
-    QVBoxLayout *dest = inCenter ? libraryLayout_ : browseLayout_;
-    if (!dest || !browseLayout_ || !libraryLayout_) {
-        return;
-    }
-    const QList<QWidget *> widgets = {browseStrip_, libraryCover_, emptyLabel_, tracks_, mediaGrid_, libraryButtonBar_};
-    for (QWidget *widget : widgets) {
-        if (!widget) {
-            continue;
-        }
-        browseLayout_->removeWidget(widget);
-        libraryLayout_->removeWidget(widget);
-    }
-    dest->addWidget(browseStrip_, 0);
-    dest->addWidget(libraryCover_, 0);
-    dest->addWidget(emptyLabel_, 0);
-    dest->addWidget(tracks_, 1);
-    dest->addWidget(mediaGrid_, 1);
-    dest->addWidget(libraryButtonBar_, 0);
-    if (browseHost_) {
-        browseHost_->setVisible(!inCenter);
-    }
+    // The list, album row, and playlist buttons stay in the center. Nothing is moved under the tree.
 }
 
 void MainWindow::placePlayer(bool inCenter)
@@ -2264,6 +2276,10 @@ bool MainWindow::followPlayback() const
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    if (nowPlayingCover_ && watched == nowPlayingCover_ && event->type() == QEvent::MouseButtonDblClick) {
+        showNowPlaying();
+        return true;
+    }
     const bool viewport = (tracks_ && watched == tracks_->viewport()) || (playList_ && watched == playList_->viewport())
         || (nav_ && watched == nav_->viewport());
     if (viewport && (event->type() == QEvent::Wheel || event->type() == QEvent::MouseButtonPress)) {
@@ -2629,25 +2645,8 @@ void MainWindow::showNowPlaying()
 {
     libraryFillsCenter_ = false;
     nowPlayingActive_ = true;
-    placePlayer(true);
-    placeBrowsing(false);
     if (centerStack_ && nowPlayingPage_) {
         centerStack_->setCurrentWidget(nowPlayingPage_);
-    }
-    if (fullNowPlaying_) {
-        fullNowPlaying_->hide();
-    }
-    if (miniSlot_) {
-        miniSlot_->hide();
-    }
-    if (nowPlayingCover_) {
-        nowPlayingCover_->show();
-    }
-    if (infoScroll_) {
-        infoScroll_->setVisible(trackInfoToggle_ && trackInfoToggle_->isChecked());
-    }
-    if (trackInfoToggle_) {
-        trackInfoToggle_->show();
     }
     if (nowPlaying_) {
         nowPlaying_->setCompact(false);
@@ -2666,33 +2665,8 @@ void MainWindow::showLibrary()
 {
     libraryFillsCenter_ = true;
     nowPlayingActive_ = false;
-    placePlayer(false);
-    placeBrowsing(true);
     if (centerStack_ && libraryPage_) {
         centerStack_->setCurrentWidget(libraryPage_);
-    }
-    if (sideTabs_) {
-        sideTabs_->setCurrentIndex(0);
-    }
-    if (fullNowPlaying_) {
-        fullNowPlaying_->show();
-    }
-    if (miniSlot_) {
-        miniSlot_->show();
-    }
-    if (nowPlayingCover_) {
-        nowPlayingCover_->hide();
-    }
-    if (infoScroll_) {
-        infoScroll_->hide();
-    }
-    if (trackInfoToggle_) {
-        trackInfoToggle_->hide();
-    }
-    if (nowPlaying_) {
-        nowPlaying_->setCompact(true);
-        nowPlaying_->setMaximumHeight(QWIDGETSIZE_MAX);
-        fitMiniPlayer();
     }
     header_->setText(QStringLiteral("Library"));
     updateSearchChrome();
@@ -2754,7 +2728,7 @@ void MainWindow::onNavChanged()
         mode_ = ViewMode::All;
     }
     updateSearchChrome();
-    reloadTracks();
+    showLibrary();
 }
 
 void MainWindow::onSearchChanged(const QString &)
@@ -2863,7 +2837,8 @@ void MainWindow::playCurrent()
         db_.recordPlay(item.trackId);
     }
     nowPlayingTitle_ = item.artist.isEmpty() ? item.title : item.artist + QStringLiteral(" — ") + item.title;
-    desktopNotification(QStringLiteral("Now playing"), nowPlayingTitle_);
+    const QString notifyArt = item.trackId > 0 ? artForTrack(db_.track(item.trackId)) : QString();
+    desktopNotification(QStringLiteral("Now playing"), nowPlayingTitle_, notifyArt);
     if (!libraryFillsCenter_) {
         header_->setText(nowPlayingTitle_);
     }
@@ -2876,18 +2851,11 @@ void MainWindow::playCurrent()
         }
         nowPlaying_->setAlbumArt(cover);
     }
-    QPixmap playing;
-    const QString sideArt = item.trackId > 0 ? artForTrack(db_.track(item.trackId)) : QString();
-    if (!sideArt.isEmpty()) {
-        playing.load(sideArt);
+    sideArtPath_ = item.trackId > 0 ? artForTrack(db_.track(item.trackId)) : QString();
+    if (video.isEmpty()) {
+        sideVideo_ = QImage();
     }
-    if (playing.isNull()) {
-        nowPlayingCover_->setPixmap({});
-        nowPlayingCover_->setText(QStringLiteral("No art"));
-    } else {
-        nowPlayingCover_->setText({});
-        nowPlayingCover_->setPixmap(playing.scaled(nowPlayingCover_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    }
+    fitMiniPlayer();
     refreshTrackInfo();
     refreshCover();
     refillPlayList();
@@ -4517,14 +4485,39 @@ QPixmap MainWindow::documentationShot(const QString &view)
 
 void MainWindow::about()
 {
-    QMessageBox box(this);
-    box.setWindowTitle(QStringLiteral("About Linux Media Player"));
-    box.setIconPixmap(zwiegnetMark(96));
-    box.setText(QStringLiteral("Linux Media Player %1\n\nA Windows Media Player style music player from Zwiegnet "
-                               "for AlmaLinux / Enterprise Linux 10.\n\nQt 6, GStreamer, TagLib, and SQLite.\n\n"
-                               "https://zwiegnet.com")
-                    .arg(QStringLiteral(LMP_VERSION)));
-    box.exec();
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("About Linux Media Player"));
+    const qreal dpr = qMax(1.0, dialog.devicePixelRatioF());
+    constexpr int logical = 112;
+    const QPixmap source(QStringLiteral(":/brand/lmp-icon.png"));
+    QPixmap mark = source.scaled(qRound(logical * dpr), qRound(logical * dpr), Qt::KeepAspectRatio,
+                                 Qt::SmoothTransformation);
+    mark.setDevicePixelRatio(dpr);
+    auto *icon = new QLabel(&dialog);
+    icon->setFixedSize(logical, logical);
+    icon->setAlignment(Qt::AlignCenter);
+    icon->setPixmap(mark);
+    QString version = QCoreApplication::applicationVersion();
+    if (version.isEmpty()) {
+        version = QStringLiteral(LMP_VERSION);
+    }
+    auto *text = new QLabel(QStringLiteral("Linux Media Player %1\n\nA Windows Media Player style music player from Zwiegnet "
+                                           "for AlmaLinux / Enterprise Linux 10.\n\nQt 6, GStreamer, TagLib, and SQLite.\n\n"
+                                           "https://zwiegnet.com")
+                                .arg(version),
+                            &dialog);
+    text->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    text->setWordWrap(true);
+    auto *row = new QHBoxLayout;
+    row->addWidget(icon, 0, Qt::AlignTop);
+    row->addWidget(text, 1);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addLayout(row);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, &dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    dialog.setWindowIcon(QIcon(mark));
+    dialog.exec();
 }
 
 void MainWindow::help()
@@ -4549,7 +4542,23 @@ void MainWindow::setStatus(const QString &text)
 
 namespace {
 
-void desktopNotification(const QString &summary, const QString &body)
+QString notificationLogoFile()
+{
+    ensureDirectory(cacheDirectory());
+    const QString logo = cacheDirectory() + QStringLiteral("/lmp-notify-icon.png");
+    QPixmap(QStringLiteral(":/brand/lmp-icon.png")).save(logo, "PNG");
+    return logo;
+}
+
+QString notificationImageFile(const QString &artPath)
+{
+    if (!artPath.isEmpty() && QFileInfo::exists(artPath)) {
+        return artPath;
+    }
+    return notificationLogoFile();
+}
+
+void desktopNotification(const QString &summary, const QString &body, const QString &artPath)
 {
     if (!QDBusConnection::sessionBus().isConnected()) {
         return;
@@ -4561,8 +4570,12 @@ void desktopNotification(const QString &summary, const QString &body)
     if (!notifications.isValid()) {
         return;
     }
+    const QString imageFile = notificationImageFile(artPath);
+    QVariantMap hints;
+    hints.insert(QStringLiteral("desktop-entry"), QStringLiteral("lmp"));
+    hints.insert(QStringLiteral("image-path"), imageFile);
     notifications.call(QStringLiteral("Notify"), QStringLiteral("Linux Media Player"), static_cast<uint>(0),
-                       QStringLiteral("lmp"), summary, body, QStringList(), QVariantMap(), 4000);
+                       QUrl::fromLocalFile(imageFile).toString(), summary, body, QStringList(), hints, 4000);
 }
 
 } // namespace
