@@ -62,7 +62,9 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     shuffle_ = new QCheckBox(QStringLiteral("Shuffle what syncs when the selection does not fit"), this);
     shuffle_->setChecked(device.shuffleWhatSyncs);
     autoSync_ = new QCheckBox(QStringLiteral("Start sync automatically when this device connects"), this);
-    autoSync_->setChecked(device.autoSync);
+    autoSync_->setChecked(true);
+    autoSync_->setEnabled(false);
+    autoSync_->setToolTip(QStringLiteral("Configured devices automatically sync when reconnected."));
     layout->addWidget(shuffle_);
     layout->addWidget(autoSync_);
     allSongs_ = new QCheckBox(QStringLiteral("Sync all songs in the local music library"), this);
