@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QObject>
 #include <QString>
+#include <QUrl>
 #include <QVector>
 #include <QtGlobal>
 
@@ -21,6 +22,10 @@ public:
     // Draws video frames into Now Playing. Frames are copied out of an appsink,
     // so the picture does not need a window handle on Wayland or X11.
     void playVideo(const QString &path);
+    // Plays an http(s) URL. bearerToken is sent as Authorization on souphttpsrc.
+    // The stream is not written to a file.
+    void playStream(const QUrl &url, const QByteArray &bearerToken, bool video);
+    bool httpSourceAcceptsAuthorization() const;
     bool hasVideo() const;
     void pause();
     void resume();
@@ -57,6 +62,8 @@ private:
 
     void ensurePipeline();
     void restartAudio();
+    void configureStreamSource(void *source);
+    friend void attachStreamHeaders(void *playbin, void *source, void *engine);
     void failOverAudio(const QString &text, const QString &source);
     void noteVideoStreams(bool settled);
     bool attachVideoSink();

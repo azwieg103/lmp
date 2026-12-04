@@ -12,6 +12,7 @@
 
 #include <QByteArray>
 #include <QFutureWatcher>
+#include <QImage>
 #include <QMainWindow>
 #include <QPixmap>
 #include <QList>
@@ -36,6 +37,7 @@ class QStackedWidget;
 class QVBoxLayout;
 class QSystemTrayIcon;
 class QTabWidget;
+class QTimer;
 class QTableWidget;
 class QThreadPool;
 class QTimer;
@@ -50,6 +52,7 @@ class MetadataService;
 class NowPlayingView;
 class PlaybackEngine;
 class StreamServer;
+class GoogleSession;
 class TransportBar;
 
 class MainWindow : public QMainWindow {
@@ -67,7 +70,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    enum class ViewMode { All, Artist, Album, Genre, Playlist, Device, Pictures, Videos, Recent, Added };
+    enum class ViewMode { All, Artist, Album, Genre, Playlist, Device, Pictures, Videos, GooglePhotos, Recent, Added };
 
     void buildUi();
     void buildMenus();
@@ -81,6 +84,12 @@ private:
     void scanMediaLibraries(bool pictures, bool videos);
     void showMediaLibrary(bool pictures);
     void showPictureViewer(int index);
+    void showGooglePhotos();
+    void chooseGooglePhotos();
+    void openGooglePhoto(const QString &id);
+    void showGooglePhotoImage(const QImage &image, const QString &title);
+    void scaleGooglePhoto();
+    void hideGoogleChrome();
     void playVideoPath(const QString &path);
     void playRow(int row);
     void playCurrent();
@@ -191,6 +200,8 @@ private:
     Database db_;
     Settings preferences_;
     PlaybackEngine *player_ = nullptr;
+    GoogleSession *google_ = nullptr;
+    QTimer *googleTimer_ = nullptr;
     MprisService *mpris_ = nullptr;
     bool playingVideo_ = false;
     bool centerVideo_ = false;
@@ -258,6 +269,14 @@ private:
     StreamServer *stream_ = nullptr;
     QTableWidget *tracks_ = nullptr;
     QListWidget *mediaGrid_ = nullptr;
+    QWidget *googlePhotosBar_ = nullptr;
+    QLabel *googlePhotosStatus_ = nullptr;
+    QPushButton *googlePhotosChoose_ = nullptr;
+    QWidget *photoViewer_ = nullptr;
+    QLabel *photoViewerImage_ = nullptr;
+    QLabel *photoViewerTitle_ = nullptr;
+    QImage googlePhotoImage_;
+    bool playingGoogleStream_ = false;
     QThreadPool *thumbPool_ = nullptr;
     int mediaGeneration_ = 0;
     int mediaScanGeneration_ = 0;

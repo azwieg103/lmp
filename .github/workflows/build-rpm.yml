@@ -37,14 +37,14 @@ jobs:
     steps:
       - name: Install build requirements
         run: |
-          dnf -y install dnf-plugins-core
+          dnf -y install dnf-plugins-core epel-release
           dnf config-manager --set-enabled crb
           dnf -y install \
             gcc gcc-c++ make cmake pkgconf-pkg-config \
             qt6-qtbase-devel \
             gstreamer1-devel gstreamer1-plugins-base-devel \
             gstreamer1-plugins-base gstreamer1-plugins-good \
-            taglib-devel desktop-file-utils \
+            taglib-devel desktop-file-utils qtkeychain-qt6-devel \
             rpm-build git python3 \
             tar gzip findutils sed grep
           dnf clean all

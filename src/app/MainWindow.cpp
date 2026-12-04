@@ -2,6 +2,8 @@
 
 #include "MainWindow.h"
 
+#include "GoogleSession.h"
+
 #include "Mpris.h"
 
 #include "Session.h"
@@ -48,6 +50,7 @@
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDesktopServices>
+#include "KeychainStore.h"
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -510,6 +513,36 @@ MainWindow::MainWindow(QWidget *parent)
     setWindowTitle(QStringLiteral("Linux Media Player"));
     resize(1180, 740);
     player_ = new PlaybackEngine(this);
+    google_ = new GoogleSession(&db_, this);
+    googleTimer_ = new QTimer(this);
+    connect(google_, &GoogleSession::statusMessage, this, &MainWindow::setStatus);
+    connect(google_, &GoogleSession::libraryChanged, this, [this] { rebuildLibraryTree(); });
+    connect(google_, &GoogleSession::playlistSaved, this, &MainWindow::savePlaylistFile);
+    connect(google_, &GoogleSession::photosCleared, this, [this] {
+        googlePhotoImage_ = QImage();
+        if (playingGoogleStream_) {
+            playingGoogleStream_ = false;
+            playingVideo_ = false;
+            centerVideo_ = false;
+            if (player_) {
+                player_->stop();
+            }
+        }
+        if (mode_ == ViewMode::GooglePhotos) {
+            showGooglePhotos();
+        }
+    });
+    connect(google_, &GoogleSession::photosExpiredNow, this, [this] {
+        if (mode_ == ViewMode::GooglePhotos) {
+            showGooglePhotos();
+        }
+        setStatus(QStringLiteral("Google session expired - choose again"));
+    });
+    connect(googleTimer_, &QTimer::timeout, this, [this] {
+        if (preferences_.googleYouTube && preferences_.googleYouTubeAuto) {
+            setStatus(google_->syncAllYoutube(this));
+        }
+    });
     mpris_ = new MprisService(this);
     connect(mpris_, &MprisService::volumeRequested, this, &MainWindow::setVolume);
     covers_ = new CoverArtService(&db_, this);
@@ -999,7 +1032,36 @@ void MainWindow::buildUi()
     libraryLayout_->addWidget(libraryCover_, 0);
     libraryLayout_->addWidget(emptyLabel_, 0);
     libraryLayout_->addWidget(tracks_, 1);
+    googlePhotosBar_ = new QWidget(libraryPage_);
+    auto *googlePhotosLayout = new QHBoxLayout(googlePhotosBar_);
+    googlePhotosLayout->setContentsMargins(8, 8, 8, 0);
+    googlePhotosStatus_ = new QLabel(libraryPage_);
+    googlePhotosStatus_->setWordWrap(true);
+    googlePhotosChoose_ = new QPushButton(QStringLiteral("Choose from Google Photos..."), googlePhotosBar_);
+    googlePhotosLayout->addWidget(googlePhotosStatus_, 1);
+    googlePhotosLayout->addWidget(googlePhotosChoose_, 0);
+    googlePhotosBar_->hide();
+    photoViewer_ = new QWidget(libraryPage_);
+    auto *photoLayout = new QVBoxLayout(photoViewer_);
+    photoLayout->setContentsMargins(8, 8, 8, 8);
+    photoViewerImage_ = new QLabel(photoViewer_);
+    photoViewerImage_->setAlignment(Qt::AlignCenter);
+    photoViewerImage_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    photoViewerImage_->setMinimumSize(320, 240);
+    photoViewerTitle_ = new QLabel(photoViewer_);
+    auto *photoBack = new QPushButton(QStringLiteral("Back"), photoViewer_);
+    auto *photoButtons = new QHBoxLayout;
+    photoButtons->addWidget(photoBack);
+    photoButtons->addWidget(photoViewerTitle_, 1);
+    photoLayout->addWidget(photoViewerImage_, 1);
+    photoLayout->addLayout(photoButtons);
+    photoViewer_->hide();
+    photoViewer_->installEventFilter(this);
+    libraryLayout_->addWidget(googlePhotosBar_, 0);
     libraryLayout_->addWidget(mediaGrid_, 1);
+    libraryLayout_->addWidget(photoViewer_, 1);
+    connect(googlePhotosChoose_, &QPushButton::clicked, this, &MainWindow::chooseGooglePhotos);
+    connect(photoBack, &QPushButton::clicked, this, &MainWindow::showGooglePhotos);
     libraryLayout_->addWidget(libraryButtonBar_, 0);
     connect(mediaGrid_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
         if (!item) {
@@ -1010,6 +1072,8 @@ void MainWindow::buildUi()
             showPictureViewer(mediaGrid_->row(item));
         } else if (mode_ == ViewMode::Videos) {
             playVideoPath(path);
+        } else if (mode_ == ViewMode::GooglePhotos) {
+            openGooglePhoto(item->data(Qt::UserRole).toString());
         }
     });
     connect(browseStrip_, &AlbumStrip::albumClicked, this, [this](const QString &album) {
@@ -1152,6 +1216,11 @@ void MainWindow::buildUi()
         }
         QTableWidgetItem *idItem = tracks_->item(item->row(), 0);
         const qint64 id = idItem ? idItem->data(Qt::UserRole).toLongLong() : 0;
+        const QString path = idItem ? idItem->data(Qt::UserRole + 2).toString() : QString();
+        if (path.startsWith(QLatin1String("https://www.youtube.com/"))) {
+            QDesktopServices::openUrl(QUrl(path));
+            return;
+        }
         const bool alreadyPlaying = queuePos_ >= 0 && queuePos_ < order_.size() && id > 0
             && queue_.at(order_.at(queuePos_)).trackId == id;
         if (alreadyPlaying) {
@@ -1271,12 +1340,26 @@ void MainWindow::buildUi()
                     updateAlbumArt(group.albumArtist, group.album, true);
                 }
             });
+        } else if (role == QLatin1String("google-photos")) {
+            menu.addAction(QStringLiteral("Choose from Google Photos..."), this, &MainWindow::chooseGooglePhotos);
+        } else if (role == QLatin1String("youtube-playlist")) {
+            const QString remoteId = item->data(0, Qt::UserRole + 1).toString();
+            const QString title = item->text(0);
+            menu.addAction(QStringLiteral("Import to local"), this, [this, remoteId, title] {
+                setStatus(google_->importYoutubePlaylist(remoteId, title, this));
+            });
         } else if (role == QLatin1String("playlist")) {
             const qint64 playlistId = item->data(0, Qt::UserRole + 1).toLongLong();
             menu.addAction(QStringLiteral("Rename..."), this, [this, playlistId] { renamePlaylistById(playlistId); });
             menu.addAction(QStringLiteral("Remove duplicate entries"), this, [this, playlistId] { removeDuplicateEntries(playlistId); });
             menu.addAction(QStringLiteral("Fix paths..."), this, [this, playlistId] { fixPlaylists(playlistId); });
             menu.addAction(QStringLiteral("Delete playlist"), this, [this, playlistId] { deletePlaylistById(playlistId); });
+            menu.addAction(QStringLiteral("Link to YouTube playlist..."), this, [this, playlistId] {
+                setStatus(google_->linkYoutubePlaylist(playlistId, this));
+            });
+            menu.addAction(QStringLiteral("Sync now"), this, [this, playlistId] {
+                setStatus(google_->syncYoutubePlaylist(playlistId, this));
+            });
         } else if (role == QLatin1String("playlists")) {
             menu.addAction(QStringLiteral("New playlist..."), this, &MainWindow::createPlaylist);
         } else {
@@ -1449,6 +1532,7 @@ void MainWindow::buildMenus()
     tools->addAction(QStringLiteral("&Review album info..."), this, &MainWindow::reviewAlbumInfo);
     tools->addAction(QStringLiteral("&Rescan library"), this, &MainWindow::rescan);
     tools->addAction(QStringLiteral("&Fix playlists..."), this, [this] { fixPlaylists(0); });
+    tools->addAction(QStringLiteral("Sync &YouTube playlists"), this, [this] { setStatus(google_->syncAllYoutube(this)); });
     tools->addAction(QStringLiteral("Find &duplicate playlists..."), this, &MainWindow::findDuplicatePlaylists);
     tools->addSeparator();
     tools->addAction(QStringLiteral("Sync entire &library"), this, &MainWindow::syncEntireLibrary);
@@ -1558,6 +1642,18 @@ void MainWindow::loadSettings()
     }
     applyVisualization(preferences_.visualization);
     syncSideControls();
+    if (google_) {
+        google_->apply(preferences_);
+    }
+    if (googleTimer_) {
+        googleTimer_->stop();
+        if (preferences_.googleYouTube && preferences_.googleYouTubeAuto) {
+            QTimer::singleShot(1500, this, [this] { setStatus(google_->syncAllYoutube(this)); });
+            if (preferences_.googleYouTubeMinutes > 0) {
+                googleTimer_->start(preferences_.googleYouTubeMinutes * 60000);
+            }
+        }
+    }
 }
 
 void MainWindow::saveSettings()
@@ -1659,6 +1755,9 @@ void MainWindow::rebuildLibraryTree()
     }
     auto *pictures = new QTreeWidgetItem(library, {QStringLiteral("Pictures")});
     pictures->setData(0, Qt::UserRole, QStringLiteral("pictures"));
+    auto *googlePhotos = new QTreeWidgetItem(pictures, {QStringLiteral("Google Photos")});
+    googlePhotos->setData(0, Qt::UserRole, QStringLiteral("google-photos"));
+    pictures->setExpanded(true);
     auto *videos = new QTreeWidgetItem(library, {QStringLiteral("Videos")});
     videos->setData(0, Qt::UserRole, QStringLiteral("videos"));
     auto *playlists = new QTreeWidgetItem(library, {QString()});
@@ -1680,6 +1779,22 @@ void MainWindow::rebuildLibraryTree()
         auto *item = new QTreeWidgetItem(playlists, {playlist.name});
         item->setData(0, Qt::UserRole, QStringLiteral("playlist"));
         item->setData(0, Qt::UserRole + 1, playlist.id);
+    }
+    auto *youtube = new QTreeWidgetItem(playlists, {QStringLiteral("YouTube")});
+    youtube->setData(0, Qt::UserRole, QStringLiteral("youtube"));
+    for (const Database::YoutubeLink &link : db_.youtubeLinks()) {
+        QString title = link.remoteTitle;
+        if (title.isEmpty()) {
+            for (const PlaylistRecord &playlist : db_.playlists()) {
+                if (playlist.id == link.localPlaylistId) {
+                    title = playlist.name;
+                }
+            }
+        }
+        auto *item = new QTreeWidgetItem(youtube, {title.isEmpty() ? link.remoteId : title});
+        item->setData(0, Qt::UserRole, QStringLiteral("youtube-playlist"));
+        item->setData(0, Qt::UserRole + 1, link.remoteId);
+        item->setData(0, Qt::UserRole + 2, link.localPlaylistId);
     }
     deviceRoot_ = new QTreeWidgetItem(nav_, {QStringLiteral("Devices")});
     deviceRoot_->setData(0, Qt::UserRole, QStringLiteral("devices"));
@@ -1780,6 +1895,7 @@ void MainWindow::refreshMediaFiles()
 
 void MainWindow::showMediaLibrary(bool pictures)
 {
+    hideGoogleChrome();
     tracks_->hide();
     if (libraryCover_) {
         libraryCover_->hide();
@@ -1894,8 +2010,250 @@ void MainWindow::showPictureViewer(int index)
     dialog.exec();
 }
 
+void MainWindow::hideGoogleChrome()
+{
+    if (googlePhotosBar_) {
+        googlePhotosBar_->hide();
+    }
+    if (photoViewer_) {
+        photoViewer_->hide();
+    }
+}
+
+void MainWindow::showGooglePhotos()
+{
+    tracks_->hide();
+    if (libraryCover_) {
+        libraryCover_->hide();
+    }
+    if (photoViewer_) {
+        photoViewer_->hide();
+    }
+    if (googlePhotosBar_) {
+        googlePhotosBar_->show();
+    }
+    if (googlePhotosChoose_) {
+        googlePhotosChoose_->setText(google_ && google_->photosExpired() ? QStringLiteral("Choose again")
+                                                                         : QStringLiteral("Choose from Google Photos..."));
+    }
+    header_->setText(QStringLiteral("Google Photos"));
+    const bool enabled = preferences_.googlePhotos;
+    const bool expired = google_ && google_->photosExpired();
+    const QList<PickedMedia> items = google_ ? google_->pickedPhotos() : QList<PickedMedia>();
+    if (!enabled) {
+        googlePhotosStatus_->setText(QStringLiteral("Turn on Google Photos in Options → Google Account, then sign in."));
+        mediaGrid_->hide();
+        mediaGrid_->clear();
+        emptyLabel_->setText(googlePhotosStatus_->text());
+        emptyLabel_->show();
+        return;
+    }
+    if (expired) {
+        googlePhotosStatus_->setText(QStringLiteral("Google session expired - choose again"));
+        mediaGrid_->hide();
+        mediaGrid_->clear();
+        emptyLabel_->setText(googlePhotosStatus_->text());
+        emptyLabel_->show();
+        return;
+    }
+    if (items.isEmpty()) {
+        googlePhotosStatus_->setText(QStringLiteral("Choose photos or videos. They stay on Google and are not saved here."));
+        mediaGrid_->hide();
+        mediaGrid_->clear();
+        emptyLabel_->setText(googlePhotosStatus_->text());
+        emptyLabel_->show();
+        return;
+    }
+    googlePhotosStatus_->setText(QStringLiteral("Streaming from Google. Nothing is saved on this computer."));
+    emptyLabel_->hide();
+    mediaGrid_->show();
+    mediaGrid_->clear();
+    mediaGrid_->setViewMode(QListView::IconMode);
+    mediaGrid_->setIconSize(QSize(180, 120));
+    mediaGrid_->setGridSize(QSize(200, 176));
+    const QString query = librarySearchActive() ? QString() : (search_ ? search_->text().trimmed() : QString());
+    const int generation = ++mediaGeneration_;
+    QPointer<MainWindow> self(this);
+    for (const PickedMedia &media : items) {
+        const QString name = media.fileName.isEmpty() ? (media.video ? QStringLiteral("Video") : QStringLiteral("Photo")) : media.fileName;
+        if (!matchesQuery({name}, query)) {
+            continue;
+        }
+        auto *item = new QListWidgetItem(name, mediaGrid_);
+        item->setData(Qt::UserRole, media.id);
+        item->setIcon(mediaPlaceholder());
+        item->setTextAlignment(Qt::AlignHCenter);
+        item->setSizeHint(QSize(200, 176));
+        const QString url = pickerThumbnailUrl(media.baseUrl);
+        const QString id = media.id;
+        const bool video = media.video;
+        google_->fetchBytes(url, [self, generation, id, video](const QByteArray &bytes, const QString &error) {
+            if (!self || generation != self->mediaGeneration_ || self->mode_ != ViewMode::GooglePhotos) {
+                return;
+            }
+            if (error == pickerExpiredMessage()) {
+                self->showGooglePhotos();
+                return;
+            }
+            QImage image;
+            if (!image.loadFromData(bytes)) {
+                return;
+            }
+            const QPixmap icon = video ? withPlayOverlay(image)
+                                       : QPixmap::fromImage(image.scaled(180, 120, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            for (int i = 0; i < self->mediaGrid_->count(); ++i) {
+                QListWidgetItem *row = self->mediaGrid_->item(i);
+                if (row && row->data(Qt::UserRole).toString() == id) {
+                    row->setIcon(icon);
+                }
+            }
+        });
+    }
+    emptyLabel_->setVisible(mediaGrid_->count() == 0);
+}
+
+void MainWindow::chooseGooglePhotos()
+{
+    if (!google_) {
+        return;
+    }
+    google_->apply(preferences_);
+    setStatus(google_->pickPhotos(this));
+    if (mode_ != ViewMode::GooglePhotos && nav_) {
+        for (int i = 0; i < nav_->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *library = nav_->topLevelItem(i);
+            if (!library) {
+                continue;
+            }
+            for (int child = 0; child < library->childCount(); ++child) {
+                QTreeWidgetItem *pictures = library->child(child);
+                if (!pictures || pictures->data(0, Qt::UserRole).toString() != QLatin1String("pictures")) {
+                    continue;
+                }
+                for (int photo = 0; photo < pictures->childCount(); ++photo) {
+                    QTreeWidgetItem *node = pictures->child(photo);
+                    if (node && node->data(0, Qt::UserRole).toString() == QLatin1String("google-photos")) {
+                        nav_->setCurrentItem(node);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    showGooglePhotos();
+}
+
+void MainWindow::openGooglePhoto(const QString &id)
+{
+    if (!google_) {
+        return;
+    }
+    if (google_->photosExpired()) {
+        showGooglePhotos();
+        return;
+    }
+    const PickedMedia media = google_->pickedPhoto(id);
+    if (media.id.isEmpty()) {
+        return;
+    }
+    if (media.video) {
+        QUrl url(pickerVideoUrl(media.baseUrl));
+        QByteArray token = google_->accessToken();
+        if (!player_->httpSourceAcceptsAuthorization()) {
+            url = google_->proxiedStream(url);
+            token.clear();
+        }
+        playingGoogleStream_ = true;
+        playingVideo_ = true;
+        centerVideo_ = true;
+        videoPath_.clear();
+        sideVideo_ = QImage();
+        nowPlayingTitle_ = media.fileName.isEmpty() ? QStringLiteral("Google Photos") : media.fileName;
+        header_->setText(nowPlayingTitle_);
+        if (nowTitle_) {
+            nowTitle_->setText(nowPlayingTitle_);
+            nowArtist_->setText(QStringLiteral("Google Photos"));
+            nowAlbum_->clear();
+            nowDetails_->clear();
+        }
+        showNowPlaying();
+        if (nowPlaying_) {
+            nowPlaying_->setTrack(nowPlayingTitle_, QString());
+            nowPlaying_->setVideoMode(true);
+        }
+        player_->playStream(url, token, true);
+        if (mpris_) {
+            mpris_->setPlaybackStatus(QStringLiteral("Playing"));
+        }
+        return;
+    }
+    const QString title = media.fileName.isEmpty() ? QStringLiteral("Photo") : media.fileName;
+    const QString url = pickerPhotoUrl(media.baseUrl, media.width, media.height);
+    QPointer<MainWindow> self(this);
+    google_->fetchBytes(url, [self, title](const QByteArray &bytes, const QString &error) {
+        if (!self) {
+            return;
+        }
+        if (!error.isEmpty()) {
+            if (error == pickerExpiredMessage()) {
+                self->showGooglePhotos();
+            }
+            self->setStatus(error);
+            return;
+        }
+        QImage image;
+        if (!image.loadFromData(bytes)) {
+            self->setStatus(QStringLiteral("Google did not return a picture."));
+            return;
+        }
+        self->showGooglePhotoImage(image, title);
+    });
+}
+
+void MainWindow::showGooglePhotoImage(const QImage &image, const QString &title)
+{
+    googlePhotoImage_ = image;
+    if (photoViewerTitle_) {
+        photoViewerTitle_->setText(title);
+    }
+    header_->setText(title);
+    tracks_->hide();
+    mediaGrid_->hide();
+    if (libraryCover_) {
+        libraryCover_->hide();
+    }
+    emptyLabel_->hide();
+    if (googlePhotosBar_) {
+        googlePhotosBar_->hide();
+    }
+    if (photoViewer_) {
+        photoViewer_->show();
+    }
+    if (centerStack_ && libraryPage_) {
+        centerStack_->setCurrentWidget(libraryPage_);
+    }
+    libraryFillsCenter_ = true;
+    nowPlayingActive_ = false;
+    scaleGooglePhoto();
+    QTimer::singleShot(0, this, [this] { scaleGooglePhoto(); });
+}
+
+void MainWindow::scaleGooglePhoto()
+{
+    if (!photoViewerImage_ || googlePhotoImage_.isNull()) {
+        return;
+    }
+    const QSize area = photoViewerImage_->size();
+    if (area.width() < 2 || area.height() < 2) {
+        return;
+    }
+    photoViewerImage_->setPixmap(QPixmap::fromImage(
+        googlePhotoImage_.scaled(area, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+}
+
 void MainWindow::playVideoPath(const QString &path)
 {
+    playingGoogleStream_ = false;
     if (path.isEmpty() || !QFileInfo::exists(path)) {
         setStatus(QStringLiteral("That video is missing."));
         return;
@@ -1961,6 +2319,9 @@ void MainWindow::updateSearchChrome()
         case ViewMode::Pictures:
             hint = QStringLiteral("Search pictures");
             break;
+        case ViewMode::GooglePhotos:
+            hint = QStringLiteral("Search Google Photos");
+            break;
         case ViewMode::Videos:
             hint = QStringLiteral("Search videos");
             break;
@@ -1994,11 +2355,17 @@ void MainWindow::filterSideLists()
 void MainWindow::reloadTracks()
 {
     const bool librarySearch = librarySearchActive();
+    if (!librarySearch && mode_ == ViewMode::GooglePhotos) {
+        showGooglePhotos();
+        filterSideLists();
+        return;
+    }
     if (!librarySearch && (mode_ == ViewMode::Pictures || mode_ == ViewMode::Videos)) {
         showMediaLibrary(mode_ == ViewMode::Pictures);
         filterSideLists();
         return;
     }
+    hideGoogleChrome();
     if (mediaGrid_) {
         mediaGrid_->hide();
     }
@@ -2144,6 +2511,14 @@ void MainWindow::reloadTracks()
         }
         tracks_->setItem(i, 5, new QTableWidgetItem(yearText));
         tracks_->setItem(i, 6, new QTableWidgetItem(formatClock(track.durationMs)));
+        if (track.path.startsWith(QLatin1String("https://www.youtube.com/"))) {
+            const QColor grey(QStringLiteral("#8AA0C4"));
+            for (int column = 0; column < 7; ++column) {
+                if (QTableWidgetItem *cell = tracks_->item(i, column)) {
+                    cell->setForeground(grey);
+                }
+            }
+        }
     }
     tracks_->resizeColumnsToContents();
     if (libraryCover_) {
@@ -2383,14 +2758,22 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
             }
         }
     }
-    if (mediaGrid_ && watched == mediaGrid_ && event->type() == QEvent::KeyPress && mode_ == ViewMode::Videos) {
+    if (mediaGrid_ && watched == mediaGrid_ && event->type() == QEvent::KeyPress
+        && (mode_ == ViewMode::Videos || mode_ == ViewMode::GooglePhotos)) {
         auto *key = static_cast<QKeyEvent *>(event);
         if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter || key->key() == Qt::Key_MediaPlay) {
             if (QListWidgetItem *item = mediaGrid_->currentItem()) {
-                playVideoPath(item->data(Qt::UserRole).toString());
+                if (mode_ == ViewMode::GooglePhotos) {
+                    openGooglePhoto(item->data(Qt::UserRole).toString());
+                } else {
+                    playVideoPath(item->data(Qt::UserRole).toString());
+                }
                 return true;
             }
         }
+    }
+    if (photoViewer_ && watched == photoViewer_ && event->type() == QEvent::Resize) {
+        scaleGooglePhoto();
     }
     if (nowPlayingCover_ && watched == nowPlayingCover_ && event->type() == QEvent::MouseButtonDblClick) {
         showNowPlaying();
@@ -2828,6 +3211,8 @@ void MainWindow::onNavChanged()
         if (!picturesScanStarted_) {
             scanMediaLibraries(true, false);
         }
+    } else if (role == QLatin1String("google-photos")) {
+        mode_ = ViewMode::GooglePhotos;
     } else if (role == QLatin1String("videos")) {
         mode_ = ViewMode::Videos;
         if (!videosScanStarted_) {
@@ -2925,6 +3310,7 @@ void MainWindow::playCurrent()
         nowPlaying_->setVideoFrame(QImage());
         nowPlaying_->setVideoMode(false);
     }
+    playingGoogleStream_ = false;
     playingVideo_ = false;
     centerVideo_ = false;
     audioFallback_.clear();
@@ -3162,6 +3548,8 @@ void MainWindow::playPause()
         player_->resume();
     } else if (mode_ == ViewMode::Videos && mediaGrid_ && mediaGrid_->currentItem()) {
         playVideoPath(mediaGrid_->currentItem()->data(Qt::UserRole).toString());
+    } else if (mode_ == ViewMode::GooglePhotos && mediaGrid_ && mediaGrid_->currentItem()) {
+        openGooglePhoto(mediaGrid_->currentItem()->data(Qt::UserRole).toString());
     } else if (!queue_.isEmpty()) {
         if (queuePos_ < 0) {
             queuePos_ = 0;
@@ -3865,10 +4253,51 @@ void MainWindow::options()
         folders.append(folder.path);
     }
     OptionsDialog dialog(preferences_, folders, this);
+    if (google_) {
+        google_->apply(preferences_);
+        dialog.setGoogleAccount(google_->accountLabel().isEmpty() ? preferences_.googleAccountLabel : google_->accountLabel());
+    }
+    connect(&dialog, &OptionsDialog::googleSignInRequested, this, [this, &dialog] {
+        if (dialog.googleSecretEdited() && !dialog.googleClientSecret().isEmpty()) {
+            KeychainStore keys;
+            QString error;
+            keys.write(QStringLiteral("google-client-secret"), dialog.googleClientSecret(), &error);
+        }
+        preferences_.googleClientId = dialog.settings().googleClientId;
+        preferences_.googleYouTube = dialog.settings().googleYouTube;
+        preferences_.googlePhotos = dialog.settings().googlePhotos;
+        if (google_) {
+            google_->apply(preferences_);
+            const QString error = google_->signIn(&dialog);
+            dialog.setGoogleAccount(error.isEmpty() ? google_->accountLabel() : error);
+            if (error.isEmpty()) {
+                preferences_.googleAccountLabel = google_->accountLabel();
+            }
+        }
+    });
+    connect(&dialog, &OptionsDialog::googleSignOutRequested, this, [this, &dialog] {
+        if (google_) {
+            google_->signOut();
+            preferences_.googleAccountLabel.clear();
+            dialog.setGoogleAccount({});
+        }
+    });
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
+    const QString secret = dialog.googleClientSecret();
+    const bool secretEdited = dialog.googleSecretEdited();
     preferences_ = dialog.settings();
+    if (secretEdited && !secret.isEmpty()) {
+        KeychainStore keys;
+        QString error;
+        if (!keys.write(QStringLiteral("google-client-secret"), secret, &error)) {
+            setStatus(error);
+        }
+    }
+    if (google_) {
+        google_->apply(preferences_);
+    }
     if (dialog.clearHistoryRequested()) {
         db_.clearPlayHistory();
     }
