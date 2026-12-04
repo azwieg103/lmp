@@ -11,6 +11,7 @@
 #include "SyncPlan.h"
 #include "TagReader.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -528,7 +529,7 @@ private slots:
         QTemporaryDir dir;
         lmp::Database db;
         QString error;
-        QVERIFY(db.open(dir.path() + QStringLiteral("/library.db"), &error));
+        QVERIFY2(db.open(dir.path() + QStringLiteral("/library.db"), &error), qPrintable(error));
         const qint64 folder = db.addFolder(dir.path());
         QVERIFY(folder > 0);
 
@@ -705,6 +706,10 @@ private slots:
 
 int main(int argc, char **argv)
 {
+    // Qt 6.10 refuses QSqlDatabase unless a QCoreApplication already exists.
+    // Each QTest::qExec creates and destroys its own application, and a second
+    // one in the same process does not satisfy that check.
+    QCoreApplication app(argc, argv);
     int status = 0;
     TestNaming naming;
     status |= QTest::qExec(&naming, argc, argv);

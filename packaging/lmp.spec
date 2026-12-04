@@ -76,3 +76,7 @@ fi
 %{_mandir}/man1/lmp.1*
 %{_datadir}/applications/lmp.desktop
 %{_datadir}/icons/hicolor/scalable/apps/lmp.svg
+
+%changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.0.0-1
+- Initial Enterprise Linux 10 package.
