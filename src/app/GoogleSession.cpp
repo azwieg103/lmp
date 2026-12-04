@@ -5,6 +5,7 @@
 #include "Database.h"
 #include "GoogleClient.h"
 #include "KeychainStore.h"
+#include "PhotosPicker.h"
 #include "YouTubeSync.h"
 
 #include <QDate>
@@ -17,6 +18,10 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QDateTime>
+#include <QDeadlineTimer>
+
+#include <memory>
 #include <QProgressDialog>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -103,11 +108,7 @@ void GoogleSession::apply(const Settings &settings)
 
 QStringList GoogleSession::scopesFor(const Settings &settings) const
 {
-    QStringList scopes;
-    if (settings.googleYouTube) {
-        scopes.append(youtubeScope());
-    }
-    return scopes;
+    return googleAccountScopes(settings.googleYouTube, settings.googlePhotos);
 }
 
 QString GoogleSession::storeTokens(const QString &refreshToken)
@@ -153,7 +154,7 @@ QString GoogleSession::signIn(QWidget *parent)
 {
     const QStringList scopes = scopesFor(settings_);
     if (scopes.isEmpty()) {
-        return QStringLiteral("Turn on YouTube playlists first.");
+        return QStringLiteral("Turn on YouTube playlists or Google Photos first.");
     }
     KeychainStore store;
     QString error;
@@ -220,7 +221,9 @@ QString GoogleSession::signIn(QWidget *parent)
     if (QString saved = storeTokens(token.refreshToken); !saved.isEmpty()) {
         return saved;
     }
-    account_ = client.channelTitle();
+    if (settings_.googleYouTube) {
+        account_ = client.channelTitle();
+    }
     if (account_.isEmpty()) {
         account_ = QStringLiteral("Signed in");
     }
@@ -238,6 +241,7 @@ void GoogleSession::signOut()
     accessToken_.clear();
     account_.clear();
     settings_.googleAccountLabel.clear();
+    clearPhotos();
     emit statusMessage(QStringLiteral("Signed out of Google."));
 }
 
@@ -493,6 +497,271 @@ QString GoogleSession::importYoutubePlaylist(const QString &remoteId, const QStr
     link.remoteTitle = title;
     db_->setYoutubeLink(link);
     return syncYoutubePlaylist(id, parent);
+}
+
+class HeaderProxy : public QTcpServer {
+public:
+    explicit HeaderProxy(QObject *parent = nullptr)
+        : QTcpServer(parent)
+    {
+        http_.setCache(nullptr);
+    }
+
+    QUrl open(const QUrl &target, const QByteArray &token)
+    {
+        target_ = target;
+        token_ = token;
+        if (!isListening() && !listen(QHostAddress::LocalHost, 0)) {
+            return {};
+        }
+        return QUrl(QStringLiteral("http://127.0.0.1:%1/stream").arg(serverPort()));
+    }
+
+    void shut() { close(); }
+
+protected:
+    void incomingConnection(qintptr handle) override
+    {
+        auto *socket = new QTcpSocket(this);
+        if (!socket->setSocketDescriptor(handle)) {
+            delete socket;
+            return;
+        }
+        const QUrl target = target_;
+        const QByteArray token = token_;
+        auto *pending = new QByteArray;
+        QObject::connect(socket, &QTcpSocket::disconnected, socket, [pending, socket] {
+            delete pending;
+            socket->deleteLater();
+        });
+        QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket, pending, target, token] {
+            if (socket->property("started").toBool()) {
+                socket->readAll();
+                return;
+            }
+            pending->append(socket->readAll());
+            if (!pending->contains("\r\n\r\n")) {
+                return;
+            }
+            socket->setProperty("started", true);
+            const QByteArray head = pending->left(pending->indexOf("\r\n\r\n"));
+            QNetworkRequest request(target);
+            request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+            request.setRawHeader("Authorization", "Bearer " + token);
+            for (QByteArray line : head.split('\n')) {
+                line = line.trimmed();
+                if (line.toLower().startsWith("range:")) {
+                    request.setRawHeader("Range", line.mid(QByteArray("range:").size()).trimmed());
+                }
+            }
+            QNetworkReply *reply = http_.get(request);
+            auto headersSent = std::make_shared<bool>(false);
+            const auto writeHeaders = [socket, reply, headersSent] {
+                if (*headersSent) {
+                    return;
+                }
+                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                if (status == 0) {
+                    return;
+                }
+                *headersSent = true;
+                QByteArray response = "HTTP/1.1 " + QByteArray::number(status) + " \r\n";
+                const QList<QByteArray> names = {QByteArray("Content-Type"), QByteArray("Content-Length"),
+                                                 QByteArray("Content-Range"), QByteArray("Accept-Ranges")};
+                for (const QByteArray &name : names) {
+                    const QByteArray value = reply->rawHeader(name);
+                    if (!value.isEmpty()) {
+                        response += name + ": " + value + "\r\n";
+                    }
+                }
+                response += "\r\n";
+                socket->write(response);
+                if (reply->bytesAvailable() > 0) {
+                    socket->write(reply->readAll());
+                }
+            };
+            QObject::connect(reply, &QNetworkReply::metaDataChanged, socket, writeHeaders);
+            QObject::connect(reply, &QNetworkReply::readyRead, socket, [socket, reply, headersSent, writeHeaders] {
+                writeHeaders();
+                if (*headersSent && reply->bytesAvailable() > 0) {
+                    socket->write(reply->readAll());
+                }
+            });
+            QObject::connect(reply, &QNetworkReply::finished, socket, [socket, reply, headersSent, writeHeaders] {
+                writeHeaders();
+                if (!*headersSent) {
+                    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                    socket->write("HTTP/1.1 " + QByteArray::number(status == 0 ? 502 : status)
+                                  + " \r\nContent-Length: 0\r\n\r\n");
+                } else if (reply->bytesAvailable() > 0) {
+                    socket->write(reply->readAll());
+                }
+                socket->disconnectFromHost();
+                reply->deleteLater();
+            });
+        });
+    }
+
+private:
+    QUrl target_;
+    QByteArray token_;
+    QNetworkAccessManager http_;
+};
+
+void GoogleSession::clearPhotos()
+{
+    picked_.clear();
+    pickedAt_ = {};
+    cache_.clear();
+    if (auto *proxy = dynamic_cast<HeaderProxy *>(proxy_)) {
+        proxy->shut();
+    }
+    emit photosCleared();
+}
+
+bool GoogleSession::photosExpired() const
+{
+    if (!pickedAt_.isValid()) {
+        return false;
+    }
+    return pickerSessionExpired(pickedAt_, QDateTime::currentDateTimeUtc());
+}
+
+PickedMedia GoogleSession::pickedPhoto(const QString &id) const
+{
+    for (const PickedMedia &media : picked_) {
+        if (media.id == id) {
+            return media;
+        }
+    }
+    return {};
+}
+
+QString GoogleSession::pickPhotos(QWidget *parent)
+{
+    if (!settings_.googlePhotos) {
+        return QStringLiteral("Turn on Google Photos in Options → Google Account, then sign in again.");
+    }
+    if (QString error = ensureAccess(); !error.isEmpty()) {
+        return error;
+    }
+    const QList<PickedMedia> previous = picked_;
+    const QDateTime previousAt = pickedAt_;
+    const auto restore = [this, previous, previousAt] {
+        picked_ = previous;
+        pickedAt_ = previousAt;
+    };
+    Network network;
+    GoogleClient client(&network);
+    client.setAccessToken(accessToken_);
+    PickerSession session = client.startPicker();
+    if (session.pickerUri.isEmpty()) {
+        restore();
+        return session.error.isEmpty() ? QStringLiteral("Could not open the Google Photos picker.") : session.error;
+    }
+    QDesktopServices::openUrl(QUrl(session.pickerUri));
+    QProgressDialog progress(QStringLiteral("Waiting for the photos you pick in Google…"), QStringLiteral("Cancel"), 0, 0,
+                             parent);
+    progress.setWindowTitle(QStringLiteral("Google Photos"));
+    progress.setMinimumDuration(0);
+    const QDeadlineTimer deadline(session.timeoutMs);
+    while (!session.mediaItemsSet) {
+        if (progress.wasCanceled()) {
+            restore();
+            return QStringLiteral("Choose cancelled. Nothing was saved.");
+        }
+        if (deadline.hasExpired()) {
+            restore();
+            return QStringLiteral("The Google Photos picker timed out. Choose again.");
+        }
+        QEventLoop wait;
+        QTimer::singleShot(session.pollIntervalMs, &wait, &QEventLoop::quit);
+        wait.exec();
+        if (progress.wasCanceled()) {
+            restore();
+            return QStringLiteral("Choose cancelled. Nothing was saved.");
+        }
+        session = client.pollPicker(session.id);
+        if (client.lastStatus().unauthorized) {
+            restore();
+            return client.lastStatus().error;
+        }
+        if (!session.error.isEmpty() && session.id.isEmpty()) {
+            restore();
+            return session.error;
+        }
+    }
+    const QList<PickedMedia> chosen = client.pickerItems(session.id);
+    if (!client.lastStatus().error.isEmpty()) {
+        restore();
+        return client.lastStatus().error;
+    }
+    if (chosen.isEmpty()) {
+        restore();
+        return QStringLiteral("No photos were chosen.");
+    }
+    picked_ = chosen;
+    pickedAt_ = QDateTime::currentDateTimeUtc();
+    cache_.clear();
+    return QStringLiteral("Showing %1 item(s) from Google Photos. They stay on Google.").arg(picked_.size());
+}
+
+void GoogleSession::fetchBytes(const QString &url, const std::function<void(const QByteArray &, const QString &)> &done)
+{
+    if (url.isEmpty()) {
+        done({}, QStringLiteral("That Google item has no address."));
+        return;
+    }
+    if (photosExpired()) {
+        done({}, pickerExpiredMessage());
+        return;
+    }
+    if (cache_.contains(url)) {
+        done(cache_.value(url), {});
+        return;
+    }
+    if (accessToken_.isEmpty()) {
+        if (QString error = ensureAccess(); !error.isEmpty()) {
+            done({}, error);
+            return;
+        }
+    }
+    if (!http_) {
+        http_ = new QNetworkAccessManager(this);
+        http_->setCache(nullptr);
+    }
+    QNetworkRequest request{QUrl(url)};
+    request.setRawHeader("Authorization", "Bearer " + accessToken_);
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply *reply = http_->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, url, done] {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (pickerBytesExpired(status)) {
+            pickedAt_ = QDateTime::currentDateTimeUtc().addSecs(-pickerUrlLifetimeSeconds());
+            emit photosExpiredNow();
+            done({}, pickerExpiredMessage());
+            return;
+        }
+        if (reply->error() != QNetworkReply::NoError || status >= 400) {
+            done({}, reply->errorString().isEmpty() ? QStringLiteral("Google did not return the picture.") : reply->errorString());
+            return;
+        }
+        const QByteArray bytes = reply->readAll();
+        cache_.insert(url, bytes);
+        done(bytes, {});
+    });
+}
+
+QUrl GoogleSession::proxiedStream(const QUrl &target)
+{
+    auto *proxy = dynamic_cast<HeaderProxy *>(proxy_);
+    if (!proxy) {
+        proxy = new HeaderProxy(this);
+        proxy_ = proxy;
+    }
+    return proxy->open(target, accessToken_);
 }
 
 } // namespace lmp

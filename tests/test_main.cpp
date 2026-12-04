@@ -17,6 +17,7 @@
 #include "Playlists.h"
 #include "Volume.h"
 #include "YouTubeSync.h"
+#include "PhotosPicker.h"
 #include "GoogleClient.h"
 #include "PlaybackEngine.h"
 
@@ -2135,6 +2136,112 @@ private slots:
         QVERIFY(hits.first().confidence >= 75);
         QVERIFY(!hits.first().needsReview);
         QCOMPARE(client.unitsSpent(), lmp::YoutubeQuota::kSearchCost + lmp::YoutubeQuota::kListCost);
+    }
+
+    void pickerStreamsTheChosenItemsInMemory()
+    {
+        const QUrl photos = lmp::googleAuthorizationUrl(QStringLiteral("client"), QStringLiteral("http://127.0.0.1:9/"),
+                                                        QStringLiteral("state"), QByteArray("challenge"),
+                                                        lmp::googleAccountScopes(true, true));
+        QVERIFY(photos.toString().contains(lmp::photosPickerScope()));
+        QVERIFY(photos.toString().contains(lmp::youtubeScope()));
+        QVERIFY(photos.toString().contains(QStringLiteral("include_granted_scopes=true")));
+        QVERIFY(!photos.toString().contains(QStringLiteral("photoslibrary")));
+        const QUrl youtubeOnly = lmp::googleAuthorizationUrl(QStringLiteral("client"), QStringLiteral("http://127.0.0.1:9/"),
+                                                             QStringLiteral("state"), QByteArray("challenge"),
+                                                             lmp::googleAccountScopes(true, false));
+        QVERIFY(!youtubeOnly.toString().contains(QStringLiteral("photospicker")));
+        QCOMPARE(lmp::googleAccountScopes(false, false).size(), 0);
+
+        const QString base = QStringLiteral("https://lh3.googleusercontent.com/abc");
+        QCOMPARE(lmp::pickerThumbnailUrl(base), base + QStringLiteral("=w256-h256"));
+        QCOMPARE(lmp::pickerPhotoUrl(base, 4032, 3024), base + QStringLiteral("=w4032-h3024"));
+        QCOMPARE(lmp::pickerVideoUrl(QStringLiteral("https://lh3.googleusercontent.com/vid")),
+                 QStringLiteral("https://lh3.googleusercontent.com/vid=dv"));
+        const QDateTime fetched = QDateTime::fromString(QStringLiteral("2026-12-04T12:00:00Z"), Qt::ISODate);
+        QVERIFY(!lmp::pickerSessionExpired(fetched, fetched.addSecs(59 * 60)));
+        QVERIFY(lmp::pickerSessionExpired(fetched, fetched.addSecs(60 * 60)));
+        QCOMPARE(lmp::pickerExpiredMessage(), QStringLiteral("Google session expired - choose again"));
+        QVERIFY(lmp::pickerBytesExpired(403));
+        QVERIFY(!lmp::pickerBytesExpired(200));
+
+        lmp::PhotoByteCache cache(100);
+        cache.insert(QStringLiteral("a"), QByteArray(60, 'a'));
+        cache.insert(QStringLiteral("b"), QByteArray(60, 'b'));
+        QVERIFY(cache.contains(QStringLiteral("b")));
+        QVERIFY(!cache.contains(QStringLiteral("a")));
+        QVERIFY(cache.totalCost() <= 100);
+        cache.insert(QStringLiteral("big"), QByteArray(101, 'x'));
+        QVERIFY(!cache.contains(QStringLiteral("big")));
+        QCOMPARE(cache.value(QStringLiteral("b")), QByteArray(60, 'b'));
+        cache.clear();
+        QVERIFY(!cache.contains(QStringLiteral("b")));
+
+        class RecordingGoogle final : public lmp::HttpTransport {
+        public:
+            struct Call {
+                QString method;
+                QString url;
+                QByteArray bearer;
+            };
+            QList<Call> calls;
+            QList<lmp::HttpReply> script;
+            int index = 0;
+            lmp::HttpReply send(const QString &method, const QUrl &url, const QByteArray &, const QByteArray &,
+                                const QByteArray &bearer, const QList<QPair<QByteArray, QByteArray>> &) override
+            {
+                calls.append({method, url.toString(), bearer});
+                if (index >= script.size()) {
+                    lmp::HttpReply miss;
+                    miss.status = 0;
+                    return miss;
+                }
+                return script.at(index++);
+            }
+        };
+        RecordingGoogle http;
+        lmp::HttpReply created;
+        created.status = 200;
+        created.body = R"({"id":"sess","pickerUri":"https://photospicker.google.com/picker?id=sess","mediaItemsSet":false,"pollingConfig":{"pollInterval":"2s","timeoutIn":"300s"}})";
+        lmp::HttpReply ready;
+        ready.status = 200;
+        ready.body = R"({"id":"sess","pickerUri":"https://photospicker.google.com/picker?id=sess","mediaItemsSet":true})";
+        lmp::HttpReply items;
+        items.status = 200;
+        items.body = R"({"mediaItems":[{"id":"p1","type":"PHOTO","mediaFile":{"baseUrl":"https://lh3.googleusercontent.com/abc","mimeType":"image/jpeg","filename":"Pier.jpg","mediaFileMetadata":{"width":4032,"height":3024}}},{"id":"v1","type":"VIDEO","mediaFile":{"baseUrl":"https://lh3.googleusercontent.com/vid","mimeType":"video/mp4","filename":"Clip.mp4","mediaFileMetadata":{"width":1920,"height":1080}}}]})";
+        lmp::HttpReply bytes;
+        bytes.status = 200;
+        bytes.body = "jpeg-bytes";
+        http.script = {created, ready, items, bytes};
+        lmp::GoogleClient client(&http);
+        client.setAccessToken("token");
+        const lmp::PickerSession session = client.startPicker();
+        QCOMPARE(session.id, QStringLiteral("sess"));
+        QCOMPARE(session.pickerUri, QStringLiteral("https://photospicker.google.com/picker?id=sess"));
+        QCOMPARE(session.pollIntervalMs, 2000);
+        QCOMPARE(session.timeoutMs, 300000);
+        const lmp::PickerSession polled = client.pollPicker(session.id);
+        QVERIFY(polled.mediaItemsSet);
+        const QList<lmp::PickedMedia> media = client.pickerItems(session.id);
+        QCOMPARE(media.size(), 2);
+        QVERIFY(!media.first().video);
+        QVERIFY(media.last().video);
+        QCOMPARE(lmp::pickerThumbnailUrl(media.first().baseUrl), QStringLiteral("https://lh3.googleusercontent.com/abc=w256-h256"));
+        QCOMPARE(lmp::pickerPhotoUrl(media.first().baseUrl, media.first().width, media.first().height),
+                 QStringLiteral("https://lh3.googleusercontent.com/abc=w4032-h3024"));
+        QCOMPARE(lmp::pickerVideoUrl(media.last().baseUrl), QStringLiteral("https://lh3.googleusercontent.com/vid=dv"));
+        QCOMPARE(client.fetchAuthorized(QUrl(lmp::pickerThumbnailUrl(media.first().baseUrl))), QByteArray("jpeg-bytes"));
+        QCOMPARE(client.unitsSpent(), 0);
+        QCOMPARE(http.calls.size(), 4);
+        QCOMPARE(http.calls.first().method, QStringLiteral("POST"));
+        QVERIFY(http.calls.first().url.contains(QStringLiteral("https://photospicker.googleapis.com/v1/sessions")));
+        QCOMPARE(http.calls.first().bearer, QByteArray("token"));
+        QVERIFY(http.calls.at(2).url.contains(QStringLiteral("sessionId=sess")));
+        QVERIFY(http.calls.last().url.endsWith(QStringLiteral("=w256-h256")));
+        for (const auto &call : http.calls) {
+            QVERIFY(!call.url.contains(QStringLiteral("photoslibrary")));
+            QVERIFY(!call.url.startsWith(QStringLiteral("file:")));
+        }
     }
 };
 

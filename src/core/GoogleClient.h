@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "PhotosPicker.h"
 #include "YouTubeSync.h"
 
 #include <QByteArray>
@@ -81,6 +82,12 @@ public:
     QString createYoutubePlaylist(const QString &title);
     QString insertYoutubeItem(const QString &playlistId, const QString &videoId);
     bool deleteYoutubeItem(const QString &playlistItemId);
+
+    PickerSession startPicker();
+    PickerSession pollPicker(const QString &sessionId);
+    QList<PickedMedia> pickerItems(const QString &sessionId);
+    // Returns the response body. The caller keeps it in memory.
+    QByteArray fetchAuthorized(const QUrl &url);
 
     int unitsSpent() const { return units_; }
 

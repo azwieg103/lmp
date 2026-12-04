@@ -99,6 +99,7 @@ update-desktop-database %{_datadir}/applications || :
 %changelog
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.3.0-1
 - Sync YouTube playlist membership both ways. Videos stay on YouTube and are not downloaded.
+- View Google Photos chosen in the Photos Picker. Pictures and videos are streamed in memory and are not saved.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.10-1
 - Draw a video in the center when the file has a picture stream, including on Wayland, and keep a thumbnail in the Now Playing pane.
 - Install the launcher icon as com.zwiegnet.lmp so KDE does not keep the old green tile cached under the name lmp.

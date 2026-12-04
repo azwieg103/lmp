@@ -219,9 +219,8 @@ writes the list as a playlist.
 stores one OAuth desktop client ID. The client secret and refresh token go to
 the desktop keyring (KWallet or GNOME Keyring), not to
 .IR lmp.conf .
-YouTube playlist sync is the feature that uses this account. Pictures and
-videos that already live on Google stay there. LMP does not upload or download
-them.
+YouTube playlist sync and the Google Photos viewer share this account.
+The Photos Picker permission is requested only when Google Photos is turned on.
 .PP
 Linked playlists sync membership both ways. A match of
 .B "artist - title"
@@ -230,6 +229,14 @@ automatically. Other matches are asked. The video stays on YouTube.
 YouTube-only rows open in the browser and are not downloaded. If both copies
 changed, the union is kept.
 Search spends 100 units of the 10,000-unit daily quota.
+.PP
+Since March 2025 a third-party app cannot index a Google Photos library.
+.B "Library > Pictures > Google Photos"
+opens Google's picker. LMP shows the photos and videos you choose and streams
+the one you open. Bytes stay in memory for this run. Nothing is saved, exported,
+uploaded, or synced. After about 60 minutes the view says
+.B "Google session expired - choose again" .
+Signing out clears the session.
 .SH FILES
 .TP
 .I $XDG_DATA_HOME/lmp/library.db

@@ -18,7 +18,7 @@ The volume slider runs from 0 to 200 percent (100, 125, 150, or 200 in Options).
 
 ## Changelog
 
-- **1.3.0** — Two-way YouTube playlist sync. Playlist membership only: videos stay on YouTube and open in the browser. One Google sign-in.
+- **1.3.0** — Two-way YouTube playlist sync, and a stream-only Google Photos viewer. YouTube videos stay on YouTube. Photos you pick are shown in memory and are not saved.
 - **1.2.10** — Video with a picture stream is drawn in the center instead of the album-art panel, with a thumbnail in Now Playing. The 10-second skip buttons fit their labels. The launcher icon is `com.zwiegnet.lmp`.
 - **1.2.9** — Volume to 200 percent with a soft limiter, and library video in the center with full-screen transport.
 - **1.2.8** — Fixed three-pane layout: navigation tree, center visualization or list, Now Playing on the right. Current logo in About and notifications.
@@ -203,9 +203,11 @@ Corrected titles, artists, album names, numbers, year, and genre are stored in t
 
 ## Google account
 
-Options → Google Account is the Google sign-in for Linux Media Player. It takes one OAuth desktop client that you create in Google Cloud. Linux Media Player does not ship a client secret. Paste the client ID and secret, turn on **YouTube playlists**, and choose **Sign in with Google**. That opens the system browser and returns through a local `127.0.0.1` address. The secret and the refresh token are stored in KWallet or GNOME Keyring. The same account page is where a later Google feature would be added. Photos is not one of them: pictures and videos that already live on Google stay there, and LMP does not upload or download them.
+Options → Google Account is the Google sign-in for Linux Media Player. It takes one OAuth desktop client that you create in Google Cloud. Linux Media Player does not ship a client secret. Paste the client ID and secret, turn on **YouTube playlists**, **Google Photos**, or both, and choose **Sign in with Google**. That opens the system browser and returns through a local `127.0.0.1` address. The secret and the refresh token are stored in KWallet or GNOME Keyring. The Photos Picker permission is requested only when Google Photos is turned on, including when you sign in again after YouTube was already connected.
 
 YouTube sync is two-way for playlist membership only. A local song is searched as `artist - title`. Official, Topic, and VEVO results that are within 15 seconds of the track length are used automatically. Weaker matches ask first. The video stays on YouTube. Songs that exist only on YouTube stay in the playlist as grey **YouTube only** rows and open in the browser. They are not downloaded. If both sides changed since the last sync, LMP keeps the union and says so. Search uses 100 units of the 10,000-unit daily quota, and results are cached. When the quota is gone, sync stops with “YouTube quota reached, resume tomorrow.”
+
+Google Photos is a viewer, not a library sync. Since March 2025, third-party apps cannot index a Google Photos library. The Photos Library API no longer sees the albums and media you already have, so LMP does not browse, upload, or download that library. **Library → Pictures → Google Photos** and **Choose from Google Photos...** open Google's picker in the browser. You choose the photos and videos. LMP then shows thumbnails in the middle and plays the one you open. A photo is streamed into the center. A video is streamed into the player, with the same transport controls as a local video. The picture bytes stay in memory, with a size cap, for this run only. There is no Save, Export, or Sync action, and nothing is written to disk or sent back to Google. The addresses Google hands back last about 60 minutes. After that the view says **Google session expired - choose again**. Signing out clears the session.
 
 ## What is not implemented
 

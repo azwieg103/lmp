@@ -407,4 +407,59 @@ bool GoogleClient::deleteYoutubeItem(const QString &playlistItemId)
     return status_.error.isEmpty();
 }
 
+PickerSession GoogleClient::startPicker()
+{
+    const HttpReply reply = call(QStringLiteral("POST"), QUrl(QStringLiteral("https://photospicker.googleapis.com/v1/sessions")),
+                                 QByteArray("{}"), QByteArray("application/json"), {}, 0);
+    PickerSession session = parsePickerSession(reply.body);
+    if (!status_.error.isEmpty()) {
+        session.error = status_.error;
+        session.pickerUri.clear();
+    }
+    return session;
+}
+
+PickerSession GoogleClient::pollPicker(const QString &sessionId)
+{
+    const HttpReply reply = call(QStringLiteral("GET"),
+                                 QUrl(QStringLiteral("https://photospicker.googleapis.com/v1/sessions/%1").arg(sessionId)), {}, {},
+                                 {}, 0);
+    PickerSession session = parsePickerSession(reply.body);
+    if (!status_.error.isEmpty()) {
+        session.error = status_.error;
+    }
+    return session;
+}
+
+QList<PickedMedia> GoogleClient::pickerItems(const QString &sessionId)
+{
+    QList<PickedMedia> all;
+    QString page;
+    do {
+        QUrl url(QStringLiteral("https://photospicker.googleapis.com/v1/mediaItems"));
+        QUrlQuery query;
+        query.addQueryItem(QStringLiteral("sessionId"), sessionId);
+        query.addQueryItem(QStringLiteral("pageSize"), QStringLiteral("100"));
+        if (!page.isEmpty()) {
+            query.addQueryItem(QStringLiteral("pageToken"), page);
+        }
+        url.setQuery(query);
+        const HttpReply reply = call(QStringLiteral("GET"), url, {}, {}, {}, 0);
+        if (!status_.error.isEmpty()) {
+            return all;
+        }
+        all += parsePickerMedia(reply.body, &page);
+    } while (!page.isEmpty());
+    return all;
+}
+
+QByteArray GoogleClient::fetchAuthorized(const QUrl &url)
+{
+    const HttpReply reply = call(QStringLiteral("GET"), url, {}, {}, {}, 0);
+    if (!status_.error.isEmpty()) {
+        return {};
+    }
+    return reply.body;
+}
+
 } // namespace lmp
