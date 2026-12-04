@@ -35,6 +35,7 @@ struct DlnaObject {
     QString resourceUrl;
     QString artUrl;
     QString mime;
+    QString upnpClass;
     qint64 sizeBytes = 0;
     qint64 durationMs = 0;
 };

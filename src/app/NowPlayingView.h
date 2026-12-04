@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QImage>
 #include <QPixmap>
 #include <QString>
 #include <QVector>
 #include <QWidget>
+#include <QtGlobal>
 
 class QTimer;
 
@@ -25,6 +27,8 @@ public:
     void setTrack(const QString &title, const QString &artist);
     void setAlbumArt(const QPixmap &art);
     void setMagnitudes(const QVector<float> &magnitudeDb);
+    void setVideoMode(bool on);
+    void setVideoFrame(const QImage &frame);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -57,6 +61,8 @@ private:
     QVector<Particle> particles_;
     float phase_ = 0;
     QTimer *timer_ = nullptr;
+    QImage videoFrame_;
+    bool videoMode_ = false;
 };
 
 } // namespace lmp

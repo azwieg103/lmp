@@ -3,6 +3,7 @@
 
 #include "Database.h"
 #include "Dlna.h"
+#include "MediaLibrary.h"
 
 #include <QByteArray>
 #include <QObject>
@@ -31,7 +32,8 @@ struct DlnaHttpResult {
 // nothing in this function writes, deletes, or rewrites a library file.
 DlnaHttpResult handleDlnaRequest(Database *database, const HttpRequest &request, const QString &peer,
                                  const StreamPolicy &policy, const QString &friendlyName, const QString &uuid,
-                                 const QString &baseUrl, int updateId);
+                                 const QString &baseUrl, int updateId, const QString &picturesFolder = QString(),
+                                 const QString &videosFolder = QString(), bool videoSubfolders = false);
 
 struct DlnaRenderer {
     QString name;
@@ -47,6 +49,7 @@ public:
     void setFriendlyName(const QString &name);
     void setUuid(const QString &uuid);
     void setPolicy(const StreamPolicy &policy);
+    void setMediaFolders(const QString &picturesFolder, const QString &videosFolder, bool videoSubfolders);
     QString friendlyName() const;
     StreamPolicy policy() const;
 
@@ -76,6 +79,9 @@ private:
     QString friendlyName_ = QStringLiteral("Zwiegnet LMP");
     QString uuid_;
     StreamPolicy policy_;
+    QString picturesFolder_;
+    QString videosFolder_;
+    bool videoSubfolders_ = false;
     QTcpServer *http_ = nullptr;
     QUdpSocket *ssdp_ = nullptr;
     QUdpSocket *search_ = nullptr;

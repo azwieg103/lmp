@@ -9,6 +9,7 @@
 #include <QPainterPath>
 #include <QPaintEvent>
 #include <QRandomGenerator>
+#include <QResizeEvent>
 #include <QShowEvent>
 #include <QTimer>
 
@@ -34,6 +35,24 @@ NowPlayingView::NowPlayingView(QWidget *parent)
     setMinimumSize(320, 240);
     timer_ = new QTimer(this);
     connect(timer_, &QTimer::timeout, this, &NowPlayingView::advance);
+}
+
+void NowPlayingView::setVideoMode(bool on)
+{
+    videoMode_ = on;
+    if (!on) {
+        videoFrame_ = QImage();
+    }
+    update();
+}
+
+void NowPlayingView::setVideoFrame(const QImage &frame)
+{
+    if (!videoMode_ || frame.isNull()) {
+        return;
+    }
+    videoFrame_ = frame;
+    update();
 }
 
 void NowPlayingView::setStyle(Style style)
@@ -124,6 +143,17 @@ void NowPlayingView::advance()
 void NowPlayingView::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
+    if (videoMode_) {
+        painter.fillRect(rect(), QColor(QStringLiteral("#061833")));
+        if (!videoFrame_.isNull()) {
+            const QRect area = rect().adjusted(0, 0, 0, -56);
+            const QPixmap frame = QPixmap::fromImage(videoFrame_);
+            const QPixmap scaled = frame.scaled(area.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            painter.drawPixmap(area.center() - QPoint(scaled.width() / 2, scaled.height() / 2), scaled);
+        }
+        paintCaption(painter);
+        return;
+    }
     painter.setRenderHint(QPainter::Antialiasing);
     QLinearGradient background(0, 0, 0, height());
     background.setColorAt(0, kBlue);

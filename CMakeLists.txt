@@ -17,6 +17,7 @@ endif()
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql Concurrent Test)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
+pkg_check_modules(GST_VIDEO REQUIRED IMPORTED_TARGET gstreamer-video-1.0 gstreamer-app-1.0)
 pkg_check_modules(TAGLIB REQUIRED IMPORTED_TARGET taglib)
 
 include(GNUInstallDirs)
@@ -40,6 +41,7 @@ set(LMP_CORE_SOURCES
     src/core/StreamServer.cpp
     src/core/Settings.cpp
     src/core/CdRip.cpp
+    src/core/MediaLibrary.cpp
 )
 
 add_library(lmp-core STATIC ${LMP_CORE_SOURCES})
@@ -61,7 +63,7 @@ set(LMP_APP_SOURCES
 )
 
 add_executable(lmp ${LMP_APP_SOURCES})
-target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent PkgConfig::GST)
+target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent PkgConfig::GST PkgConfig::GST_VIDEO)
 target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}")
 
 add_executable(lmp-tests tests/test_main.cpp)

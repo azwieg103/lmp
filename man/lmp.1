@@ -38,6 +38,20 @@ Use
 to watch a directory tree. LMP reads artist, album, album artist, genre, year,
 track number, disc number, and embedded artwork, then stores the result under
 the XDG data directory.
+.B Pictures
+and
+.B Videos
+are in the navigation pane from the start.
+.B Pictures
+uses the XDG Pictures directory, or the folder chosen in Options.
+.B Videos
+uses the XDG Videos directory and lists only that folder's own files until
+.B "Include video subfolders"
+is turned on. A picture opens in a viewer with a slideshow. A video plays in
+Now Playing. Frames are drawn into that view with a GStreamer appsink, which
+does not use an X11 window handle, so playback stays safe on a KDE Wayland
+session. If the frame sink is missing, the visualizer stays up. Those files
+are never deleted or modified.
 .PP
 Right-click an album and choose
 .B "Find album info"

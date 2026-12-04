@@ -189,7 +189,8 @@ QString dlnaDidl(const QList<DlnaObject> &objects)
         xml += QStringLiteral("><dc:title>%1</dc:title><upnp:class>%2</upnp:class>")
                    .arg(dlnaXmlEscape(object.title),
                         object.container ? QStringLiteral("object.container")
-                                         : QStringLiteral("object.item.audioItem.musicTrack"));
+                                         : (object.upnpClass.isEmpty() ? QStringLiteral("object.item.audioItem.musicTrack")
+                                                                       : object.upnpClass));
         if (!object.artist.isEmpty()) {
             xml += QStringLiteral("<upnp:artist>%1</upnp:artist>").arg(dlnaXmlEscape(object.artist));
         }

@@ -2,6 +2,8 @@
 
 #include "StreamServer.h"
 
+#include "MediaLibrary.h"
+
 #include <QFile>
 #include <QSet>
 #include <QFileInfo>
@@ -64,7 +66,36 @@ DlnaObject trackObject(const TrackRecord &track, const QString &parent, const QS
     return object;
 }
 
-QList<DlnaObject> browseChildren(Database *database, const QString &objectId, const QString &baseUrl)
+DlnaObject fileObject(const QString &path, const QString &parent, const QString &baseUrl, bool picture)
+{
+    DlnaObject object;
+    const QFileInfo info(path);
+    object.id = (picture ? QStringLiteral("picture/") : QStringLiteral("video/"))
+        + QString::fromUtf8(QUrl::toPercentEncoding(info.absoluteFilePath()));
+    object.parentId = parent;
+    object.title = info.fileName();
+    object.sizeBytes = info.size();
+    object.mime = libraryMediaMime(path);
+    object.upnpClass = picture ? QStringLiteral("object.item.imageItem.photo")
+                               : QStringLiteral("object.item.videoItem");
+    object.resourceUrl = baseUrl + QStringLiteral("/library/")
+        + QString::fromUtf8(QUrl::toPercentEncoding(info.absoluteFilePath()));
+    return object;
+}
+
+QList<DlnaObject> mediaFolderObjects(const QString &root, bool pictures, bool recursive, const QString &baseUrl)
+{
+    QList<DlnaObject> objects;
+    const QString parent = pictures ? QStringLiteral("pictures") : QStringLiteral("videos");
+    const QStringList files = listMediaFiles(root, pictures ? pictureExtensions() : videoExtensions(), recursive);
+    for (const QString &path : files) {
+        objects.append(fileObject(path, parent, baseUrl, pictures));
+    }
+    return objects;
+}
+
+QList<DlnaObject> browseChildren(Database *database, const QString &objectId, const QString &baseUrl,
+                                 const QString &picturesFolder, const QString &videosFolder, bool videoSubfolders)
 {
     QList<DlnaObject> objects;
     if (!database) {
@@ -81,7 +112,17 @@ QList<DlnaObject> browseChildren(Database *database, const QString &objectId, co
                                  database->distinctGenres().size()));
         objects.append(container(QStringLiteral("playlists"), QStringLiteral("0"), QStringLiteral("Playlists"),
                                  database->playlists().size()));
+        objects.append(container(QStringLiteral("pictures"), QStringLiteral("0"), QStringLiteral("Pictures"),
+                                 listMediaFiles(picturesFolder, pictureExtensions(), true).size()));
+        objects.append(container(QStringLiteral("videos"), QStringLiteral("0"), QStringLiteral("Videos"),
+                                 listMediaFiles(videosFolder, videoExtensions(), videoSubfolders).size()));
         return objects;
+    }
+    if (objectId == QLatin1String("pictures")) {
+        return mediaFolderObjects(picturesFolder, true, true, baseUrl);
+    }
+    if (objectId == QLatin1String("videos")) {
+        return mediaFolderObjects(videosFolder, false, videoSubfolders, baseUrl);
     }
     if (objectId == QLatin1String("music")) {
         for (const TrackRecord &track : all) {
@@ -163,7 +204,8 @@ QList<DlnaObject> browseChildren(Database *database, const QString &objectId, co
 
 DlnaHttpResult handleDlnaRequest(Database *database, const HttpRequest &request, const QString &peer,
                                  const StreamPolicy &policy, const QString &friendlyName, const QString &uuid,
-                                 const QString &baseUrl, int updateId)
+                                 const QString &baseUrl, int updateId, const QString &picturesFolder,
+                                 const QString &videosFolder, bool videoSubfolders)
 {
     DlnaHttpResult result;
     if (!request.complete) {
@@ -238,12 +280,13 @@ DlnaHttpResult handleDlnaRequest(Database *database, const HttpRequest &request,
             result.body = dlnaSimpleResponse(soap.action, {{QStringLiteral("Id"), QString::number(updateId)}});
             return result;
         }
-        QList<DlnaObject> objects = browseChildren(database, soap.objectId, baseUrl);
+        QList<DlnaObject> objects = browseChildren(database, soap.objectId, baseUrl, picturesFolder, videosFolder,
+                                                    videoSubfolders);
         if (soap.browseFlag == QLatin1String("BrowseMetadata")) {
             if (soap.objectId == QLatin1String("0")) {
-                objects = {container(QStringLiteral("0"), QStringLiteral("-1"), friendlyName, 5)};
+                objects = {container(QStringLiteral("0"), QStringLiteral("-1"), friendlyName, 7)};
             } else if (objects.isEmpty() && soap.objectId.startsWith(QLatin1String("track/"))) {
-                objects = browseChildren(database, soap.objectId, baseUrl);
+                objects = browseChildren(database, soap.objectId, baseUrl, picturesFolder, videosFolder, videoSubfolders);
             }
         }
         const int total = objects.size();
@@ -280,6 +323,29 @@ DlnaHttpResult handleDlnaRequest(Database *database, const HttpRequest &request,
 
     qint64 mediaId = -1;
     QString filePath;
+    if (request.path.startsWith(QLatin1String("/library/"))) {
+        filePath = QUrl::fromPercentEncoding(request.path.mid(9).toUtf8());
+        if (!mediaFileAllowed(filePath, picturesFolder, videosFolder, videoSubfolders)) {
+            result.status = 404;
+            result.body = "Not found";
+            return result;
+        }
+        const QFileInfo libraryInfo(filePath);
+        const qint64 librarySize = libraryInfo.size();
+        const ByteRange libraryRange = parseByteRange(httpHeader(request, QStringLiteral("range")), librarySize);
+        if (httpHeader(request, QStringLiteral("range")).startsWith(QLatin1String("bytes=")) && !libraryRange.present) {
+            result.status = 416;
+            result.body = "Bad range";
+            return result;
+        }
+        result.status = libraryRange.present ? 206 : 200;
+        result.contentType = libraryMediaMime(filePath).toUtf8();
+        result.filePath = libraryInfo.absoluteFilePath();
+        result.offset = libraryRange.present ? libraryRange.start : 0;
+        result.length = libraryRange.present ? (libraryRange.end - libraryRange.start + 1) : librarySize;
+        result.headOnly = method == QLatin1String("HEAD");
+        return result;
+    }
     if (request.path.startsWith(QLatin1String("/media/"))) {
         mediaId = request.path.mid(7).toLongLong();
         const TrackRecord track = database ? database->track(mediaId) : TrackRecord{};
@@ -336,6 +402,13 @@ void StreamServer::setUuid(const QString &uuid)
 void StreamServer::setPolicy(const StreamPolicy &policy)
 {
     policy_ = policy;
+}
+
+void StreamServer::setMediaFolders(const QString &picturesFolder, const QString &videosFolder, bool videoSubfolders)
+{
+    picturesFolder_ = picturesFolder;
+    videosFolder_ = videosFolder;
+    videoSubfolders_ = videoSubfolders;
 }
 
 QString StreamServer::friendlyName() const
@@ -510,7 +583,8 @@ void StreamServer::readSocket(QTcpSocket *socket)
     }
     socket->setProperty("buffer", QByteArray());
     const DlnaHttpResult result = handleDlnaRequest(database_, request, socket->peerAddress().toString(), policy_,
-                                                    friendlyName_, uuid_, baseUrl(), updateId_);
+                                                    friendlyName_, uuid_, baseUrl(), updateId_, picturesFolder_,
+                                                    videosFolder_, videoSubfolders_);
     QByteArray header = QByteArray("HTTP/1.1 ") + QByteArray::number(result.status) + " ";
     if (result.status == 200) {
         header += "OK";

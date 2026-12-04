@@ -96,6 +96,9 @@ void OptionsDialog::load(const Settings &settings)
     output_->setText(settings.outputDevice);
     rescan_->setChecked(settings.rescanOnStartup);
     embeddedArt_->setChecked(settings.readEmbeddedArt);
+    picturesFolder_->setText(settings.picturesFolder);
+    videosFolder_->setText(settings.videosFolder);
+    videoSubfolders_->setChecked(settings.videoIncludeSubfolders);
     online_->setChecked(settings.onlineArtLookup);
     albumAfterScan_->setChecked(settings.updateAlbumInfoAfterScan);
     artSize_->setValue(settings.artMaxEdge);
@@ -140,6 +143,9 @@ Settings OptionsDialog::collect() const
     settings.outputDevice = output_->text().trimmed();
     settings.rescanOnStartup = rescan_->isChecked();
     settings.readEmbeddedArt = embeddedArt_->isChecked();
+    settings.picturesFolder = picturesFolder_->text().trimmed();
+    settings.videosFolder = videosFolder_->text().trimmed();
+    settings.videoIncludeSubfolders = videoSubfolders_->isChecked();
     settings.onlineArtLookup = online_->isChecked();
     settings.updateAlbumInfoAfterScan = albumAfterScan_->isChecked();
     settings.privacyOnlineLookups = settings.onlineArtLookup;
@@ -234,9 +240,39 @@ void OptionsDialog::addLibrary(QTabWidget *tabs)
     neverDelete_ = new QCheckBox(QStringLiteral("Never delete or modify music files on this computer"), this);
     neverDelete_->setChecked(true);
     neverDelete_->setEnabled(false);
+    picturesFolder_ = new QLineEdit(this);
+    picturesFolder_->setPlaceholderText(QStringLiteral("Default: Pictures folder"));
+    videosFolder_ = new QLineEdit(this);
+    videosFolder_->setPlaceholderText(QStringLiteral("Default: Videos folder"));
+    auto *pictureBrowse = new QPushButton(QStringLiteral("Pictures..."), this);
+    auto *videoBrowse = new QPushButton(QStringLiteral("Videos..."), this);
+    auto *pictureRow = new QHBoxLayout;
+    pictureRow->addWidget(picturesFolder_, 1);
+    pictureRow->addWidget(pictureBrowse);
+    auto *videoRow = new QHBoxLayout;
+    videoRow->addWidget(videosFolder_, 1);
+    videoRow->addWidget(videoBrowse);
+    videoSubfolders_ = new QCheckBox(QStringLiteral("Include video subfolders"), this);
     layout->addWidget(rescan_);
     layout->addWidget(embeddedArt_);
     layout->addWidget(neverDelete_);
+    layout->addWidget(new QLabel(QStringLiteral("Pictures folder"), this));
+    layout->addLayout(pictureRow);
+    layout->addWidget(new QLabel(QStringLiteral("Videos folder (top level only unless subfolders are included)"), this));
+    layout->addLayout(videoRow);
+    layout->addWidget(videoSubfolders_);
+    connect(pictureBrowse, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getExistingDirectory(this, QStringLiteral("Pictures folder"));
+        if (!path.isEmpty()) {
+            picturesFolder_->setText(path);
+        }
+    });
+    connect(videoBrowse, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getExistingDirectory(this, QStringLiteral("Videos folder"));
+        if (!path.isEmpty()) {
+            videosFolder_->setText(path);
+        }
+    });
     layout->addWidget(new QLabel(QStringLiteral("Audio types: MP3, FLAC, Ogg, Opus, M4A, AAC, MP4, WMA, WAV."), this));
     connect(add, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getExistingDirectory(this, QStringLiteral("Add folder to library"));

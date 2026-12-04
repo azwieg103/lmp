@@ -10,6 +10,7 @@
 #include "StreamServer.h"
 #include "Dialogs.h"
 #include "Manifest.h"
+#include "MediaLibrary.h"
 #include "Paths.h"
 #include "PlaybackEngine.h"
 #include "Playlists.h"
@@ -45,6 +46,8 @@
 #include <QInputDialog>
 #include <QPlainTextEdit>
 #include <QImage>
+#include <QImageReader>
+#include <QListView>
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
@@ -375,6 +378,7 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
     buildUi();
+    connect(player_, &PlaybackEngine::videoFrameReady, nowPlaying_, &NowPlayingView::setVideoFrame);
     buildMenus();
     loadSettings();
     openLibrary();
@@ -447,6 +451,7 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
     rebuildLibraryTree();
+    refreshMediaFiles();
     if (qEnvironmentVariable("LMP_NO_RESCAN") != QLatin1String("1") && preferences_.rescanOnStartup) {
         rescan();
     }
@@ -509,6 +514,14 @@ void MainWindow::buildUi()
     emptyLabel_->setWordWrap(true);
     emptyLabel_->setStyleSheet(QStringLiteral("color: #d6e4f5; padding: 8px;"));
     tracks_ = new TrackTable(this);
+    mediaGrid_ = new QListWidget(this);
+    mediaGrid_->setViewMode(QListView::IconMode);
+    mediaGrid_->setResizeMode(QListView::Adjust);
+    mediaGrid_->setMovement(QListView::Static);
+    mediaGrid_->setSpacing(8);
+    mediaGrid_->setWordWrap(true);
+    mediaGrid_->setIconSize(QSize(160, 120));
+    mediaGrid_->hide();
     tracks_->setColumnCount(7);
     tracks_->setHorizontalHeaderLabels({QStringLiteral("#"), QStringLiteral("Title"), QStringLiteral("Artist"),
                                          QStringLiteral("Album"), QStringLiteral("Genre"), QStringLiteral("Year"),
@@ -635,6 +648,18 @@ void MainWindow::buildUi()
     centerLayout->addWidget(libraryCover_, 0, Qt::AlignLeft);
     centerLayout->addWidget(emptyLabel_);
     centerLayout->addWidget(tracks_, 1);
+    centerLayout->addWidget(mediaGrid_, 1);
+    connect(mediaGrid_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
+        if (!item) {
+            return;
+        }
+        const QString path = item->data(Qt::UserRole).toString();
+        if (mode_ == ViewMode::Pictures) {
+            showPictureViewer(mediaGrid_->row(item));
+        } else if (mode_ == ViewMode::Videos) {
+            playVideoPath(path);
+        }
+    });
     centerLayout->addLayout(libraryButtons);
 
     nowPlaying_ = new NowPlayingView(this);
@@ -1061,6 +1086,10 @@ void MainWindow::rebuildLibraryTree()
         item->setData(0, Qt::UserRole, QStringLiteral("folder"));
         item->setData(0, Qt::UserRole + 1, folder.id);
     }
+    auto *pictures = new QTreeWidgetItem(library, {QStringLiteral("Pictures")});
+    pictures->setData(0, Qt::UserRole, QStringLiteral("pictures"));
+    auto *videos = new QTreeWidgetItem(library, {QStringLiteral("Videos")});
+    videos->setData(0, Qt::UserRole, QStringLiteral("videos"));
     auto *playlists = new QTreeWidgetItem(library, {QStringLiteral("Playlists")});
     playlists->setData(0, Qt::UserRole, QStringLiteral("playlists"));
     for (const PlaylistRecord &playlist : db_.playlists()) {
@@ -1154,8 +1183,139 @@ void MainWindow::updateSpaceLabel()
                              .arg(reserved));
 }
 
+void MainWindow::refreshMediaFiles()
+{
+    const QString pictures = resolveMediaFolder(preferences_.picturesFolder, true);
+    const QString videos = resolveMediaFolder(preferences_.videosFolder, false);
+    pictureFiles_ = listMediaFiles(pictures, pictureExtensions(), true);
+    videoFiles_ = listMediaFiles(videos, videoExtensions(), preferences_.videoIncludeSubfolders);
+    if (stream_) {
+        stream_->setMediaFolders(pictures, videos, preferences_.videoIncludeSubfolders);
+    }
+}
+
+void MainWindow::showMediaLibrary(bool pictures)
+{
+    tracks_->hide();
+    if (libraryCover_) {
+        libraryCover_->hide();
+    }
+    mediaGrid_->show();
+    mediaGrid_->clear();
+    mediaGrid_->setViewMode(pictures ? QListView::IconMode : QListView::ListMode);
+    mediaGrid_->setIconSize(pictures ? QSize(160, 120) : QSize(24, 24));
+    const QStringList files = pictures ? pictureFiles_ : videoFiles_;
+    const QString query = search_->text().trimmed();
+    for (const QString &path : files) {
+        const QString name = QFileInfo(path).fileName();
+        if (!query.isEmpty() && !name.contains(query, Qt::CaseInsensitive)) {
+            continue;
+        }
+        auto *item = new QListWidgetItem(name, mediaGrid_);
+        item->setData(Qt::UserRole, path);
+        if (pictures) {
+            QImageReader reader(path);
+            reader.setAutoTransform(true);
+            const QSize source = reader.size();
+            if (source.isValid()) {
+                reader.setScaledSize(source.scaled(160, 120, Qt::KeepAspectRatio));
+            }
+            const QImage image = reader.read();
+            if (!image.isNull()) {
+                item->setIcon(QPixmap::fromImage(image));
+            }
+        }
+    }
+    header_->setText(pictures ? QStringLiteral("Pictures") : QStringLiteral("Videos"));
+    emptyLabel_->setText(pictures ? QStringLiteral("No pictures in the Pictures folder.")
+                                  : (preferences_.videoIncludeSubfolders
+                                         ? QStringLiteral("No videos in the Videos folder.")
+                                         : QStringLiteral("No videos in the top level of the Videos folder.")));
+    emptyLabel_->setVisible(mediaGrid_->count() == 0);
+}
+
+void MainWindow::showPictureViewer(int index)
+{
+    if (pictureFiles_.isEmpty() || index < 0 || index >= pictureFiles_.size()) {
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Pictures"));
+    dialog.resize(900, 640);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *image = new QLabel(&dialog);
+    image->setAlignment(Qt::AlignCenter);
+    image->setMinimumSize(640, 420);
+    layout->addWidget(image, 1);
+    auto *buttons = new QHBoxLayout;
+    auto *previous = new QPushButton(QStringLiteral("Previous"), &dialog);
+    auto *next = new QPushButton(QStringLiteral("Next"), &dialog);
+    auto *slideshow = new QPushButton(QStringLiteral("Slideshow"), &dialog);
+    slideshow->setCheckable(true);
+    auto *close = new QPushButton(QStringLiteral("Close"), &dialog);
+    buttons->addWidget(previous);
+    buttons->addWidget(next);
+    buttons->addWidget(slideshow);
+    buttons->addStretch(1);
+    buttons->addWidget(close);
+    layout->addLayout(buttons);
+    int current = index;
+    const auto paint = [&] {
+        const QString path = pictureFiles_.at(current);
+        QPixmap pixmap(path);
+        image->setPixmap(pixmap.scaled(image->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        dialog.setWindowTitle(QFileInfo(path).fileName());
+    };
+    QTimer timer(&dialog);
+    timer.setInterval(4000);
+    connect(&timer, &QTimer::timeout, &dialog, [&] {
+        current = (current + 1) % pictureFiles_.size();
+        paint();
+    });
+    connect(previous, &QPushButton::clicked, &dialog, [&] {
+        current = (current - 1 + pictureFiles_.size()) % pictureFiles_.size();
+        paint();
+    });
+    connect(next, &QPushButton::clicked, &dialog, [&] {
+        current = (current + 1) % pictureFiles_.size();
+        paint();
+    });
+    connect(slideshow, &QPushButton::toggled, &dialog, [&](bool on) { on ? timer.start() : timer.stop(); });
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    paint();
+    dialog.exec();
+}
+
+void MainWindow::playVideoPath(const QString &path)
+{
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        setStatus(QStringLiteral("That video is missing."));
+        return;
+    }
+    showNowPlaying();
+    nowPlayingTitle_ = QFileInfo(path).completeBaseName();
+    header_->setText(nowPlayingTitle_);
+    if (nowPlaying_) {
+        nowPlaying_->setTrack(nowPlayingTitle_, QString());
+        nowPlaying_->setVideoMode(true);
+    }
+    player_->playVideo(path);
+}
+
 void MainWindow::reloadTracks()
 {
+    if (mode_ == ViewMode::Pictures || mode_ == ViewMode::Videos) {
+        showMediaLibrary(mode_ == ViewMode::Pictures);
+        return;
+    }
+    if (mediaGrid_) {
+        mediaGrid_->hide();
+    }
+    tracks_->show();
+    if (libraryCover_) {
+        libraryCover_->show();
+    }
+    emptyLabel_->setText(QStringLiteral("No music in the library. Use File → Add folder to library."));
     tracks_->setRowCount(0);
     const bool playlistMode = mode_ == ViewMode::Playlist;
     playlistUp_->setVisible(playlistMode);
@@ -1238,6 +1398,9 @@ void MainWindow::reloadTracks()
 
 void MainWindow::showNowPlaying()
 {
+    if (nowPlaying_) {
+        nowPlaying_->setVideoMode(false);
+    }
     nowPlayingActive_ = true;
     centerStack_->setCurrentWidget(nowPlaying_);
     header_->setText(nowPlayingTitle_.isEmpty() ? QStringLiteral("Now Playing") : nowPlayingTitle_);
@@ -1276,6 +1439,10 @@ void MainWindow::onNavChanged()
     } else if (role == QLatin1String("playlist")) {
         mode_ = ViewMode::Playlist;
         playlistId_ = item->data(0, Qt::UserRole + 1).toLongLong();
+    } else if (role == QLatin1String("pictures")) {
+        mode_ = ViewMode::Pictures;
+    } else if (role == QLatin1String("videos")) {
+        mode_ = ViewMode::Videos;
     } else if (role == QLatin1String("device")) {
         mode_ = ViewMode::Device;
         const QString key = item->data(0, Qt::UserRole + 1).toString();
@@ -1542,7 +1709,11 @@ void MainWindow::onPlaybackEnded()
 
 void MainWindow::onPlayerError(const QString &message)
 {
+    qWarning("%s", qPrintable(message));
     setStatus(message);
+    if (nowPlaying_) {
+        nowPlaying_->setVideoMode(false);
+    }
 }
 
 void MainWindow::onPosition(qint64 position, qint64 duration)
@@ -1762,6 +1933,10 @@ void MainWindow::exportPlaylist()
 
 void MainWindow::rescan()
 {
+    refreshMediaFiles();
+    if (mode_ == ViewMode::Pictures || mode_ == ViewMode::Videos) {
+        showMediaLibrary(mode_ == ViewMode::Pictures);
+    }
     if (scanning_ || !db_.isOpen()) {
         return;
     }
@@ -1826,6 +2001,7 @@ void MainWindow::options()
     preferences_ = dialog.settings();
     saveSettings();
     loadSettings();
+    refreshMediaFiles();
     if (stream_) {
         applyStreamSettings();
     }
@@ -2290,6 +2466,9 @@ void MainWindow::applyStreamSettings()
     policy.allowed = preferences_.streamAllowed;
     policy.denied = preferences_.streamDenied;
     stream_->setPolicy(policy);
+    stream_->setMediaFolders(resolveMediaFolder(preferences_.picturesFolder, true),
+                             resolveMediaFolder(preferences_.videosFolder, false),
+                             preferences_.videoIncludeSubfolders);
     streamToggle_->blockSignals(true);
     streamToggle_->setChecked(preferences_.streamEnabled);
     streamToggle_->blockSignals(false);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "CoverArt.h"
+#include "MediaLibrary.h"
 #include "Metadata.h"
 #include "CdRip.h"
 #include "Database.h"
@@ -1432,6 +1433,88 @@ private:
     }
 };
 
+class TestMediaLibrary : public QObject {
+    Q_OBJECT
+private slots:
+    void videosStayAtTheTopLevelUnlessAsked()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = dir.path();
+        const QString nested = root + QStringLiteral("/holiday");
+        QVERIFY(QDir().mkpath(nested));
+        const QByteArray payload("unchanged-bytes");
+        const auto write = [&payload](const QString &path) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(payload) == payload.size();
+        };
+        QVERIFY(write(root + QStringLiteral("/top.jpg")));
+        QVERIFY(write(root + QStringLiteral("/clip.mp4")));
+        QVERIFY(write(nested + QStringLiteral("/deep.jpg")));
+        QVERIFY(write(nested + QStringLiteral("/deep.mp4")));
+        QVERIFY(write(root + QStringLiteral("/notes.txt")));
+        QVERIFY(write(root + QStringLiteral("/.hidden.jpg")));
+        const QFileInfo before(root + QStringLiteral("/clip.mp4"));
+        const qint64 size = before.size();
+        const QDateTime modified = before.lastModified();
+
+        const QStringList pictures = lmp::listMediaFiles(root, lmp::pictureExtensions(), true);
+        const QStringList topVideos = lmp::listMediaFiles(root, lmp::videoExtensions(), false);
+        const QStringList allVideos = lmp::listMediaFiles(root, lmp::videoExtensions(), true);
+        QCOMPARE(pictures.size(), 2);
+        QCOMPARE(topVideos, QStringList({root + QStringLiteral("/clip.mp4")}));
+        QCOMPARE(allVideos.size(), 2);
+        QVERIFY(!topVideos.contains(nested + QStringLiteral("/deep.mp4")));
+        QCOMPARE(lmp::resolveMediaFolder(QString(), true).isEmpty(), false);
+        QCOMPARE(lmp::resolveMediaFolder(root, false), QFileInfo(root).absoluteFilePath());
+        QVERIFY(lmp::mediaFileAllowed(root + QStringLiteral("/top.jpg"), root, root, false));
+        QVERIFY(lmp::mediaFileAllowed(nested + QStringLiteral("/deep.jpg"), root, root, false));
+        QVERIFY(!lmp::mediaFileAllowed(nested + QStringLiteral("/deep.mp4"), root, root, false));
+        QVERIFY(lmp::mediaFileAllowed(nested + QStringLiteral("/deep.mp4"), root, root, true));
+        QVERIFY(!lmp::mediaFileAllowed(root + QStringLiteral("/notes.txt"), root, root, true));
+
+        const QFileInfo after(root + QStringLiteral("/clip.mp4"));
+        QCOMPARE(after.size(), size);
+        QCOMPARE(after.lastModified(), modified);
+
+        lmp::Database db;
+        QString error;
+        QVERIFY2(db.open(root + QStringLiteral("/library.db"), &error), qPrintable(error));
+        const QByteArray soap =
+            "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>"
+            "<u:Browse xmlns:u=\"urn:schemas-upnp-org:service:ContentDirectory:1\">"
+            "<ObjectID>videos</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>"
+            "<StartingIndex>0</StartingIndex><RequestedCount>0</RequestedCount>"
+            "</u:Browse></s:Body></s:Envelope>";
+        const QByteArray browse =
+            "POST /control/contentdirectory HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            "SOAPAction: \"urn:schemas-upnp-org:service:ContentDirectory:1#Browse\"\r\n"
+            "Content-Length: " + QByteArray::number(soap.size()) + "\r\n\r\n" + soap;
+        lmp::HttpRequest request = lmp::parseHttpRequest(browse);
+        request.complete = true;
+        const lmp::DlnaHttpResult listed = lmp::handleDlnaRequest(
+            &db, request, QStringLiteral("127.0.0.1"), {}, QStringLiteral("Zwiegnet LMP"),
+            QStringLiteral("uuid"), QStringLiteral("http://127.0.0.1:9"), 1, root, root, false);
+        QCOMPARE(listed.status, 200);
+        const QString body = QString::fromUtf8(listed.body);
+        QVERIFY(body.contains(QStringLiteral("clip.mp4")));
+        QVERIFY(body.contains(QStringLiteral("videoItem")));
+        QVERIFY(!body.contains(QStringLiteral("deep.mp4")));
+
+        const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(root + QStringLiteral("/top.jpg")));
+        lmp::HttpRequest picture = lmp::parseHttpRequest(
+            "GET /library/" + encoded.toUtf8() + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        const lmp::DlnaHttpResult image = lmp::handleDlnaRequest(
+            &db, picture, QStringLiteral("127.0.0.1"), {}, QStringLiteral("Zwiegnet LMP"),
+            QStringLiteral("uuid"), QStringLiteral("http://127.0.0.1:9"), 1, root, root, false);
+        QCOMPARE(image.status, 200);
+        QCOMPARE(image.filePath, QFileInfo(root + QStringLiteral("/top.jpg")).absoluteFilePath());
+        QFile still(root + QStringLiteral("/top.jpg"));
+        QVERIFY(still.open(QIODevice::ReadOnly));
+        QCOMPARE(still.readAll(), payload);
+    }
+};
+
 class TestMetadata : public QObject {
     Q_OBJECT
 private slots:
@@ -1593,6 +1676,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&settingsModel, argc, argv);
     TestMetadata metadata;
     status |= QTest::qExec(&metadata, argc, argv);
+    TestMediaLibrary mediaLibrary;
+    status |= QTest::qExec(&mediaLibrary, argc, argv);
     return status;
 }
 

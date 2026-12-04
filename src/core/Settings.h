@@ -32,6 +32,9 @@ struct Settings {
     bool writeFolderJpgOnExplicitUpdate = true;
     bool writeTagsToFiles = false;
     QString acoustidClient;
+    QString picturesFolder;
+    QString videosFolder;
+    bool videoIncludeSubfolders = false;
 
     QString ripFolder;
     QString ripPattern = QStringLiteral("%albumartist%/%album%/%track% %title%");

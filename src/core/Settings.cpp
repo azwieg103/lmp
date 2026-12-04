@@ -62,6 +62,9 @@ Settings Settings::load(QSettings &store)
     settings.writeFolderJpgOnExplicitUpdate = store.value(QStringLiteral("writeFolderJpg"), true).toBool();
     settings.writeTagsToFiles = store.value(QStringLiteral("writeTagsToFiles"), false).toBool();
     settings.acoustidClient = store.value(QStringLiteral("acoustidClient")).toString().trimmed();
+    settings.picturesFolder = store.value(QStringLiteral("picturesFolder")).toString().trimmed();
+    settings.videosFolder = store.value(QStringLiteral("videosFolder")).toString().trimmed();
+    settings.videoIncludeSubfolders = store.value(QStringLiteral("videoIncludeSubfolders"), false).toBool();
 
     settings.ripFolder = store.value(QStringLiteral("ripFolder")).toString();
     settings.ripPattern = store.value(QStringLiteral("ripPattern"), settings.ripPattern).toString();
@@ -118,6 +121,9 @@ void Settings::save(QSettings &store) const
     store.setValue(QStringLiteral("writeFolderJpg"), settings.writeFolderJpgOnExplicitUpdate);
     store.setValue(QStringLiteral("writeTagsToFiles"), settings.writeTagsToFiles);
     store.setValue(QStringLiteral("acoustidClient"), settings.acoustidClient);
+    store.setValue(QStringLiteral("picturesFolder"), settings.picturesFolder);
+    store.setValue(QStringLiteral("videosFolder"), settings.videosFolder);
+    store.setValue(QStringLiteral("videoIncludeSubfolders"), settings.videoIncludeSubfolders);
     store.setValue(QStringLiteral("ripFolder"), settings.ripFolder);
     store.setValue(QStringLiteral("ripPattern"), settings.ripPattern);
     store.setValue(QStringLiteral("ripFormat"), settings.ripFormat);

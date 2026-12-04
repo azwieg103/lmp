@@ -94,6 +94,7 @@ fi
 - Share the library read-only with DLNA TVs while LMP is open, including Play To.
 - Add a tabbed Options window and CD ripping with MusicBrainz disc lookup.
 - Update wrong or missing album and track info from MusicBrainz, with a review list and undo.
+- Add Pictures and Videos libraries. Videos stay at the top of the folder unless subfolders are enabled.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.1.0-1
 - Look up missing album covers from MusicBrainz and the Cover Art Archive.
 - Brand the player with the Zwiegnet logo and a cohesive blue chrome.

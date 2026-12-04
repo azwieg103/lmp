@@ -19,6 +19,7 @@ class QComboBox;
 class QFileSystemWatcher;
 class QLabel;
 class QLineEdit;
+class QListWidget;
 class QMenu;
 class QProgressBar;
 class QPushButton;
@@ -47,7 +48,7 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 
 private:
-    enum class ViewMode { All, Artist, Album, Genre, Playlist, Device };
+    enum class ViewMode { All, Artist, Album, Genre, Playlist, Device, Pictures, Videos };
 
     void buildUi();
     void buildMenus();
@@ -57,6 +58,10 @@ private:
     void rebuildLibraryTree();
     void refreshDevices();
     void reloadTracks();
+    void refreshMediaFiles();
+    void showMediaLibrary(bool pictures);
+    void showPictureViewer(int index);
+    void playVideoPath(const QString &path);
     void playRow(int row);
     void playCurrent();
     void rebuildOrder(int startRow);
@@ -147,6 +152,9 @@ private:
     MetadataService *metadata_ = nullptr;
     StreamServer *stream_ = nullptr;
     QTableWidget *tracks_ = nullptr;
+    QListWidget *mediaGrid_ = nullptr;
+    QStringList pictureFiles_;
+    QStringList videoFiles_;
     QTableWidget *playList_ = nullptr;
     QTableWidget *burnList_ = nullptr;
     QTableWidget *syncList_ = nullptr;

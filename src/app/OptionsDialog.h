@@ -51,6 +51,9 @@ private:
     QCheckBox *rescan_ = nullptr;
     QCheckBox *embeddedArt_ = nullptr;
     QCheckBox *neverDelete_ = nullptr;
+    QLineEdit *picturesFolder_ = nullptr;
+    QLineEdit *videosFolder_ = nullptr;
+    QCheckBox *videoSubfolders_ = nullptr;
     QCheckBox *online_ = nullptr;
     QCheckBox *albumAfterScan_ = nullptr;
     QSpinBox *artSize_ = nullptr;
