@@ -196,6 +196,8 @@ private:
     QLabel *emptyLabel_ = nullptr;
     QLabel *libraryCover_ = nullptr;
     QLabel *nowPlayingCover_ = nullptr;
+    QImage sideVideo_;
+    QString sideArtPath_;
     QToolButton *trackInfoToggle_ = nullptr;
     QWidget *trackInfoBody_ = nullptr;
     QLabel *trackInfoArt_ = nullptr;
@@ -206,8 +208,6 @@ private:
     NowPlayingView *nowPlaying_ = nullptr;
     QStackedWidget *centerStack_ = nullptr;
     QSplitter *mainSplitter_ = nullptr;
-    QWidget *browseHost_ = nullptr;
-    QVBoxLayout *browseLayout_ = nullptr;
     QWidget *libraryPage_ = nullptr;
     QVBoxLayout *libraryLayout_ = nullptr;
     QWidget *nowPlayingPage_ = nullptr;

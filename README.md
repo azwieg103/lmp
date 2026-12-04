@@ -40,7 +40,7 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 - Tags stored: title, artist, album artist, album, genre, year, track number, disc number, duration, and embedded artwork.
 - Missing covers can be filled from MusicBrainz and the Cover Art Archive. See below.
 - The library is a SQLite database at `$XDG_DATA_HOME/lmp/library.db` (normally `~/.local/share/lmp/library.db`). It is opened from that file on every launch. A scan updates changed files and does not throw the library away. With no folders configured yet, LMP watches `~/Music`, and `/data/Music` when that directory exists.
-- The center of the window is the song that is playing (art, video, or visualization, plus that artist's albums in a horizontal row). **View → Library** moves the track list into the center and puts the video or visualization at the top of the right **Now Playing** tab. Previous, play, stop, next, and the seek bar live in that pane for every center view, with Shuffle, Repeat, and volume at the bottom. Clicking the seek groove jumps to that time, and a time bubble follows the pointer. The window has no separate transport bar along the bottom. Media keys still use the Play menu shortcuts.
+- The left pane is always the full-height navigation tree. Choosing an artist, album, playlist, or the other library nodes changes only the center. The center is either the visualization (or the video, when the file has picture) or the list: album covers, the track table, playlist editing, or picture and video thumbnails. **View → Visualization**, the Visualization button, or a double-click on the item that is already playing returns to the picture. The right pane always shows what is playing: video or album art, the song, the seek bar, previous/play/stop/next, the queue, and Shuffle, Repeat, and volume. Clicking the seek groove jumps to that time, and a time bubble follows the pointer. Panes do not trade contents. Only splitter widths are restored. Media keys still use the Play menu shortcuts.
 - **File → New playlist** (and the + beside Playlists) saves a `.wpl` in `/data/Music/Playlists` when that folder can be created, otherwise `~/Music/Playlists`. That folder is part of the library scan. Rename, drag to reorder, and add or remove tracks, and the file is written again. **Delete playlist** moves only the playlist file to the Trash. **Tools → Find duplicate playlists** and **Remove duplicate entries** do the same. Music files are not deleted.
 - Playback controls: play/pause, stop, previous, next, seek, volume, mute, shuffle, and repeat (off, all, one).
 - **View → Visualizations** chooses Album art, Bars and Waves, or Alchemy. Bars and Waves is the default. See below.
@@ -121,7 +121,7 @@ With the profile off, the relationship file remains `WMPInfo.xml`. With it on, L
 
 Windows Media Player's Now Playing view is the graphics window: visualizations such as Bars and Waves and Alchemy, or album art when the visualization is turned off. LMP does the same thing in the center of the window.
 
-Starting playback switches to Now Playing. **View → Library**, or a click in the navigation pane, returns to the track list without stopping the music. **View → Now Playing** opens the graphics window again.
+Choosing something in the navigation tree shows it in the center and leaves playback running. **View → Visualization** opens the graphics window again.
 
 | View → Visualizations | What you see |
 | --- | --- |
@@ -231,7 +231,7 @@ The binary RPM is named:
 lmp-<version>-ZWIEGNET.<N>.el10.x86_64.rpm
 ```
 
-For this version that is `lmp-1.2.7-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of 1.2.7 become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
+For this version that is `lmp-1.2.8-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of 1.2.8 become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
 
 The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon.
 
