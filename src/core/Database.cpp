@@ -271,6 +271,32 @@ bool Database::openFresh(const QString &filePath, QString *error)
         }
         return false;
     }
+    const char *googleSql[] = {
+        "CREATE TABLE IF NOT EXISTS youtube_links ("
+        " local_playlist_id INTEGER PRIMARY KEY,"
+        " remote_id TEXT NOT NULL, remote_title TEXT)",
+        "CREATE TABLE IF NOT EXISTS youtube_map ("
+        " local_playlist_id INTEGER NOT NULL,"
+        " local_track_id INTEGER,"
+        " video_id TEXT, playlist_item_id TEXT, etag TEXT, title TEXT,"
+        " position INTEGER NOT NULL DEFAULT 0)",
+        "CREATE TABLE IF NOT EXISTS youtube_search_cache ("
+        " query_key TEXT PRIMARY KEY, video_id TEXT, channel TEXT, title TEXT,"
+        " duration_ms INTEGER, confidence INTEGER)",
+        "CREATE TABLE IF NOT EXISTS youtube_quota (day TEXT PRIMARY KEY, units INTEGER NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS photo_albums ("
+        " folder_path TEXT PRIMARY KEY, album_id TEXT NOT NULL, title TEXT)",
+        "CREATE TABLE IF NOT EXISTS photo_map ("
+        " path TEXT PRIMARY KEY, sha256 TEXT, media_item_id TEXT, album_id TEXT)",
+    };
+    for (const char *sql : googleSql) {
+        if (!query.exec(QString::fromUtf8(sql))) {
+            if (error) {
+                *error = query.lastError().text();
+            }
+            return false;
+        }
+    }
     for (const auto &column : added) {
         if (deviceColumns.contains(column.first)) {
             continue;

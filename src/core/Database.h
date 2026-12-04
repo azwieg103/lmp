@@ -190,6 +190,47 @@ public:
     bool movePlaylistItem(qint64 playlistId, int fromIndex, int toIndex);
     QList<PlaylistItemRecord> playlistItems(qint64 playlistId) const;
 
+    struct YoutubeLink {
+        qint64 localPlaylistId = 0;
+        QString remoteId;
+        QString remoteTitle;
+    };
+    struct YoutubeMapRow {
+        qint64 localPlaylistId = 0;
+        qint64 localTrackId = 0;
+        QString videoId;
+        QString playlistItemId;
+        QString etag;
+        QString title;
+        int position = 0;
+    };
+    struct PhotoAlbumLink {
+        QString folderPath;
+        QString albumId;
+        QString title;
+    };
+    struct PhotoMapRow {
+        QString path;
+        QString sha256;
+        QString mediaItemId;
+        QString albumId;
+    };
+    bool setYoutubeLink(const YoutubeLink &link);
+    YoutubeLink youtubeLink(qint64 localPlaylistId) const;
+    QList<YoutubeLink> youtubeLinks() const;
+    bool replaceYoutubeMap(qint64 localPlaylistId, const QList<YoutubeMapRow> &rows);
+    QList<YoutubeMapRow> youtubeMap(qint64 localPlaylistId) const;
+    bool rememberYoutubeSearch(const QString &queryKey, const QString &videoId, const QString &channel, const QString &title,
+                               qint64 durationMs, int confidence);
+    bool youtubeSearchCache(const QString &queryKey, QString *videoId, QString *channel, int *confidence, qint64 *durationMs) const;
+    int youtubeUnitsUsed(const QString &day) const;
+    bool addYoutubeUnits(const QString &day, int units);
+    bool setPhotoAlbumLink(const PhotoAlbumLink &link);
+    PhotoAlbumLink photoAlbumLink(const QString &folderPath) const;
+    bool replacePhotoMap(const QString &albumId, const QList<PhotoMapRow> &rows);
+    QList<PhotoMapRow> photoMap(const QString &albumId) const;
+    bool unlinkPhoto(const QString &path);
+
     bool saveDevice(const DeviceRecord &device);
     DeviceRecord device(const QString &volumeKey) const;
     bool hasDevice(const QString &volumeKey) const;

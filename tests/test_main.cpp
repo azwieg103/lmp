@@ -16,6 +16,9 @@
 #include "PlaylistResolve.h"
 #include "Playlists.h"
 #include "Volume.h"
+#include "YouTubeSync.h"
+#include "PhotosSync.h"
+#include "GoogleClient.h"
 #include "PlaybackEngine.h"
 
 #include <QImage>
@@ -2061,6 +2064,102 @@ private slots:
     }
 };
 
+class ScriptedGoogle final : public lmp::HttpTransport {
+public:
+    QList<lmp::HttpReply> script;
+    int index = 0;
+    lmp::HttpReply send(const QString &, const QUrl &, const QByteArray &, const QByteArray &, const QByteArray &,
+                        const QList<QPair<QByteArray, QByteArray>> &) override
+    {
+        if (index >= script.size()) {
+            lmp::HttpReply miss;
+            miss.status = 0;
+            miss.error = QStringLiteral("no scripted reply");
+            return miss;
+        }
+        return script.at(index++);
+    }
+};
+
+class TestGoogle : public QObject {
+    Q_OBJECT
+private slots:
+    void youtubeConflictKeepsTheUnion()
+    {
+        lmp::YoutubeSyncInput input;
+        lmp::YoutubeSong base;
+        base.videoId = QStringLiteral("aaa");
+        base.localTrackId = 1;
+        input.snapshot = {base};
+        lmp::YoutubeSong local = base;
+        lmp::YoutubeSong added;
+        added.localTrackId = 2;
+        added.title = QStringLiteral("So What");
+        input.localNow = {local, added};
+        lmp::YoutubeSong remoteOnly;
+        remoteOnly.videoId = QStringLiteral("bbb");
+        remoteOnly.title = QStringLiteral("Blue Train");
+        input.remoteNow = {base, remoteOnly};
+        const lmp::YoutubeSyncPlan plan = lmp::planYoutubeSync(input);
+        QVERIFY(plan.conflict);
+        QCOMPARE(plan.push.size(), 1);
+        QCOMPARE(plan.pull.size(), 1);
+        QCOMPARE(plan.dropLocal.size(), 0);
+        QCOMPARE(plan.dropRemote.size(), 0);
+    }
+
+    void photosNeverDeletesTheLocalFile()
+    {
+        lmp::PhotoLocal file;
+        file.path = QStringLiteral("/pics/a.jpg");
+        file.sha256 = QStringLiteral("abc");
+        lmp::PhotoRemote gone;
+        gone.mediaItemId = QStringLiteral("m1");
+        lmp::PhotoMapped link;
+        link.path = file.path;
+        link.sha256 = file.sha256;
+        link.mediaItemId = gone.mediaItemId;
+        lmp::PhotoRemote extra;
+        extra.mediaItemId = QStringLiteral("m2");
+        const lmp::PhotoSyncPlan plan = lmp::planPhotoSync({file}, {extra}, {link});
+        QCOMPARE(plan.unlinkPaths, QStringList{file.path});
+        QCOMPARE(plan.download.size(), 1);
+        QCOMPARE(plan.removeFromAlbum.size(), 0);
+        QVERIFY(lmp::photoHashAlreadyStored(file.sha256, {file}));
+        QCOMPARE(lmp::pickerDownloadUrl(QStringLiteral("https://lh3.googleusercontent.com/x")),
+                 QStringLiteral("https://lh3.googleusercontent.com/x=d"));
+    }
+
+    void quotaAndSearchUseTheMockedApi()
+    {
+        const lmp::ApiStatus quota = lmp::parseGoogleStatus(403, R"({"error":{"errors":[{"reason":"quotaExceeded"}]}})");
+        QVERIFY(quota.quotaReached);
+        QCOMPARE(quota.error, QStringLiteral("YouTube quota reached, resume tomorrow."));
+        const QUrl auth = lmp::googleAuthorizationUrl(QStringLiteral("client"), QStringLiteral("http://127.0.0.1:9/"),
+                                                      QStringLiteral("state"), QByteArray("challenge"),
+                                                      {lmp::youtubeScope(), lmp::photosPickerScope()});
+        QVERIFY(auth.toString().contains(QStringLiteral("include_granted_scopes=true")));
+        QVERIFY(auth.toString().contains(QStringLiteral("photoslibrary")) == false);
+        QVERIFY(auth.toString().contains(lmp::photosPickerScope()));
+
+        ScriptedGoogle http;
+        lmp::HttpReply search;
+        search.status = 200;
+        search.body = R"({"items":[{"id":{"videoId":"v1"},"snippet":{"title":"So What","channelTitle":"Miles Davis - Topic"}}]})";
+        lmp::HttpReply videos;
+        videos.status = 200;
+        videos.body = R"({"items":[{"id":"v1","snippet":{"title":"So What","channelTitle":"Miles Davis - Topic"},"contentDetails":{"duration":"PT9M22S"}}]})";
+        http.script = {search, videos};
+        lmp::GoogleClient client(&http);
+        client.setAccessToken("token");
+        const QList<lmp::YoutubeCandidate> hits = client.youtubeSearch(QStringLiteral("Miles Davis - So What"), 562000);
+        QCOMPARE(hits.size(), 1);
+        QVERIFY(hits.first().confidence >= 75);
+        QVERIFY(!hits.first().needsReview);
+        QCOMPARE(client.unitsSpent(), lmp::YoutubeQuota::kSearchCost + lmp::YoutubeQuota::kListCost);
+    }
+};
+
 int main(int argc, char **argv)
 {
     // Qt 6.10 refuses QSqlDatabase unless a QCoreApplication already exists.
@@ -2108,6 +2207,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&volumeGain, argc, argv);
     TestVideoFrames videoFrames;
     status |= QTest::qExec(&videoFrames, argc, argv);
+    TestGoogle google;
+    status |= QTest::qExec(&google, argc, argv);
     return status;
 }
 

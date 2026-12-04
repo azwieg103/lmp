@@ -69,6 +69,15 @@ struct Settings {
     QStringList pathMapOld;
     QStringList pathMapNew;
 
+    QString googleClientId;
+    bool googleYouTube = false;
+    bool googlePhotos = false;
+    bool googleYouTubeAuto = false;
+    int googleYouTubeMinutes = 0;
+    bool googleIncludeLiked = false;
+    QString googleAccountLabel;
+    QString googlePhotosFolder;
+
     static Settings defaults();
     static Settings load(QSettings &store);
     void save(QSettings &store) const;

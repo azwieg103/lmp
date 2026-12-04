@@ -61,6 +61,7 @@ OptionsDialog::OptionsDialog(const Settings &settings, const QStringList &folder
     addPrivacy(tabs);
     addPerformance(tabs);
     addAdvanced(tabs);
+    addGoogle(tabs);
     folders_->addItems(folders);
     load(settings);
     auto *buttons = new QHBoxLayout;
@@ -138,6 +139,15 @@ void OptionsDialog::load(const Settings &settings)
     port_->setValue(settings.streamPort);
     logLevel_->setCurrentIndex(settings.logLevel);
     cachePath_->setText(settings.cachePath);
+    googleClientId_->setText(settings.googleClientId);
+    googleYouTube_->setChecked(settings.googleYouTube);
+    googlePhotos_->setChecked(settings.googlePhotos);
+    googleAuto_->setChecked(settings.googleYouTubeAuto);
+    googleMinutes_->setValue(settings.googleYouTubeMinutes);
+    googleLiked_->setChecked(settings.googleIncludeLiked);
+    googlePhotosFolder_->setText(settings.googlePhotosFolder);
+    googleAccount_->setText(settings.googleAccountLabel.isEmpty() ? QStringLiteral("Not signed in")
+                                                                  : settings.googleAccountLabel);
     raw_->setPlainText(settings.toIni());
 }
 
@@ -198,6 +208,14 @@ Settings OptionsDialog::collect() const
     settings.logLevel = logLevel_->currentIndex();
     settings.cachePath = cachePath_->text().trimmed();
     settings.theme = QStringLiteral("zwiegnet-blue");
+    settings.googleClientId = googleClientId_->text().trimmed();
+    settings.googleYouTube = googleYouTube_->isChecked();
+    settings.googlePhotos = googlePhotos_->isChecked();
+    settings.googleYouTubeAuto = googleAuto_->isChecked();
+    settings.googleYouTubeMinutes = googleMinutes_->value();
+    settings.googleIncludeLiked = googleLiked_->isChecked();
+    settings.googlePhotosFolder = googlePhotosFolder_->text().trimmed();
+    settings.googleAccountLabel = original_.googleAccountLabel;
     return settings;
 }
 
@@ -541,6 +559,71 @@ void OptionsDialog::addAdvanced(QTabWidget *tabs)
         original_ = parsed;
         load(parsed);
     });
+}
+
+void OptionsDialog::addGoogle(QTabWidget *tabs)
+{
+    QWidget *widget = page(tabs, QStringLiteral("Google Account"));
+    auto *layout = new QVBoxLayout(widget);
+    auto *help = new QLabel(QStringLiteral(
+        "Create one OAuth desktop client in Google Cloud (APIs: YouTube Data API v3 and Photos Library API). "
+        "Paste the client ID and secret here. They are not built into Linux Media Player. "
+        "The secret and the refresh token are stored in KWallet or GNOME Keyring, not in the settings file. "
+        "Turn on YouTube playlists, Google Photos, or both. Signing in asks only for the features you enabled, "
+        "and a later sign-in can add the other without a second client."),
+                            widget);
+    help->setWordWrap(true);
+    layout->addWidget(help);
+    auto *form = new QFormLayout;
+    googleClientId_ = new QLineEdit(widget);
+    googleSecret_ = new QLineEdit(widget);
+    googleSecret_->setEchoMode(QLineEdit::Password);
+    googleSecret_->setPlaceholderText(QStringLiteral("Stored in the keyring when you click OK"));
+    googleAccount_ = new QLabel(QStringLiteral("Not signed in"), widget);
+    googleYouTube_ = new QCheckBox(QStringLiteral("YouTube playlists"), widget);
+    googlePhotos_ = new QCheckBox(QStringLiteral("Google Photos"), widget);
+    googleAuto_ = new QCheckBox(QStringLiteral("Sync linked YouTube playlists automatically"), widget);
+    googleMinutes_ = new QSpinBox(widget);
+    googleMinutes_->setRange(0, 1440);
+    googleMinutes_->setSuffix(QStringLiteral(" min"));
+    googleMinutes_->setSpecialValueText(QStringLiteral("startup only"));
+    googleLiked_ = new QCheckBox(QStringLiteral("Include Liked Music"), widget);
+    googlePhotosFolder_ = new QLineEdit(widget);
+    googlePhotosFolder_->setPlaceholderText(QStringLiteral("~/Pictures/Google Photos"));
+    form->addRow(QStringLiteral("Client ID"), googleClientId_);
+    form->addRow(QStringLiteral("Client secret"), googleSecret_);
+    form->addRow(QStringLiteral("Account"), googleAccount_);
+    form->addRow(QString(), googleYouTube_);
+    form->addRow(QString(), googlePhotos_);
+    form->addRow(QString(), googleAuto_);
+    form->addRow(QStringLiteral("Repeat every"), googleMinutes_);
+    form->addRow(QString(), googleLiked_);
+    form->addRow(QStringLiteral("Photos import folder"), googlePhotosFolder_);
+    layout->addLayout(form);
+    auto *buttons = new QHBoxLayout;
+    auto *signIn = new QPushButton(QStringLiteral("Sign in with Google"), widget);
+    auto *signOut = new QPushButton(QStringLiteral("Sign out"), widget);
+    buttons->addWidget(signIn);
+    buttons->addWidget(signOut);
+    buttons->addStretch(1);
+    layout->addLayout(buttons);
+    layout->addStretch(1);
+    connect(googleSecret_, &QLineEdit::textEdited, this, [this] { googleSecretEdited_ = true; });
+    connect(signIn, &QPushButton::clicked, this, &OptionsDialog::googleSignInRequested);
+    connect(signOut, &QPushButton::clicked, this, &OptionsDialog::googleSignOutRequested);
+}
+
+void OptionsDialog::setGoogleAccount(const QString &label)
+{
+    original_.googleAccountLabel = label;
+    if (googleAccount_) {
+        googleAccount_->setText(label.isEmpty() ? QStringLiteral("Not signed in") : label);
+    }
+}
+
+QString OptionsDialog::googleClientSecret() const
+{
+    return googleSecret_ ? googleSecret_->text() : QString();
 }
 
 } // namespace lmp

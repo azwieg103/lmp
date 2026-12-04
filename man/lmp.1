@@ -1,4 +1,4 @@
-.TH LMP 1 "December 2026" "lmp 1.2.10" "Linux Media Player"
+.TH LMP 1 "December 2026" "lmp 1.3.0" "Linux Media Player"
 .SH NAME
 lmp \- play a music library and sync it to a USB drive
 .SH SYNOPSIS
@@ -214,6 +214,29 @@ are already mounted somewhere other than the usual removable path.
 The Burn tab keeps a list of tracks. Optical burning is not implemented;
 .B Export M3U
 writes the list as a playlist.
+.SH GOOGLE
+.B "Tools > Options > Google Account"
+stores one OAuth desktop client ID. The client secret and refresh token go to
+the desktop keyring (KWallet or GNOME Keyring), not to
+.IR lmp.conf .
+YouTube playlists and Google Photos can be turned on separately and share that
+sign-in.
+.PP
+Linked playlists sync both ways. A match of
+.B "artist - title"
+that is an official, Topic, or VEVO video within 15 seconds is taken
+automatically. Other matches are asked. YouTube-only rows open in the browser
+and are not downloaded. If both copies changed, the union is kept.
+Search spends 100 units of the 10,000-unit daily quota.
+.PP
+Since 31 March 2025 the Photos Library API only sees albums and media
+.B created by Linux Media Player .
+.B "Pictures > Sync with Google Photos album"
+creates that kind of album. Pictures already in your library are imported with
+.BR "Import from Google Photos" ,
+which asks you to pick them in Google. Downloads are skipped when the file
+hash is already stored. LMP does not delete picture files, and it does not
+delete photos from Google. Removing a picture from an app album only unlinks it.
 .SH FILES
 .TP
 .I $XDG_DATA_HOME/lmp/library.db

@@ -4,10 +4,10 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 **No warranty or support is provided.** Packages from this repository are supplied as-is.
 
-Current release **1.2.10** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
+Current release **1.3.0** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
 
 ```bash
-sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.2.10-ZWIEGNET.1.el10/lmp-1.2.10-ZWIEGNET.1.el10.x86_64.rpm
+sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.3.0-ZWIEGNET.1.el10/lmp-1.3.0-ZWIEGNET.1.el10.x86_64.rpm
 ```
 
 ![Linux Media Player library](docs/lmp-library.png)
@@ -18,7 +18,8 @@ The volume slider runs from 0 to 200 percent (100, 125, 150, or 200 in Options).
 
 ## Changelog
 
-- **1.2.10** — Video with a picture stream is drawn in the center instead of the album-art panel, with a thumbnail in Now Playing. The 10-second skip buttons fit their labels.
+- **1.3.0** — Two-way YouTube playlist sync and Google Photos sync for albums LMP created, plus import through the Photos picker. One Google sign-in.
+- **1.2.10** — Video with a picture stream is drawn in the center instead of the album-art panel, with a thumbnail in Now Playing. The 10-second skip buttons fit their labels. The launcher icon is `com.zwiegnet.lmp`.
 - **1.2.9** — Volume to 200 percent with a soft limiter, and library video in the center with full-screen transport.
 - **1.2.8** — Fixed three-pane layout: navigation tree, center visualization or list, Now Playing on the right. Current logo in About and notifications.
 - **1.2.7** — Transport, seek bubble, and playlist create/delete/dedupe in the Now Playing pane.
@@ -200,6 +201,16 @@ Writing the files:
 
 Corrected titles, artists, album names, numbers, year, and genre are stored in the library database. The values that were there before the first correction are kept so **Review album info** can revert a track. The music file is rewritten only when **Write corrected tags back to the music file** is checked. That box is off by default. LMP never deletes the file. If `fpcalc` from the `chromaprint` package is installed and an AcoustID client key is set (Options, or `LMP_ACOUSTID_CLIENT`), a fingerprint can raise or lower the confidence. AlmaLinux 10 does not require that package; the MusicBrainz duration match works without it.
 
+## Google account
+
+Options → Google Account takes one OAuth desktop client that you create in Google Cloud. Linux Media Player does not ship a client secret. Paste the client ID and secret, then choose **YouTube playlists**, **Google Photos**, or both. **Sign in with Google** opens the system browser and returns through a local `127.0.0.1` address. A later sign-in can add the other feature without a second client. The secret and the refresh token are stored in KWallet or GNOME Keyring.
+
+YouTube sync is two-way for playlists you link. A local song is searched as `artist - title`. Official, Topic, and VEVO results that are within 15 seconds of the track length are used automatically. Weaker matches ask first. Songs that exist only on YouTube stay in the playlist as grey **YouTube only** rows and open in the browser. They are not downloaded. If both sides changed since the last sync, LMP keeps the union and says so. Search uses 100 units of the 10,000-unit daily quota, and results are cached. When the quota is gone, sync stops with “YouTube quota reached, resume tomorrow.”
+
+Google Photos is narrower than it used to be. Since 31 March 2025 the Photos Library API only returns media and albums **created by this app**. LMP cannot browse the rest of your library. Right-click **Pictures** and choose **Sync with Google Photos album** to create an album that belongs to LMP, upload pictures that are new on this computer, and download pictures that LMP added to that album from another device. A picture removed from the album in Google is unlinked here and left on disk. A picture removed from the folder is taken out of the album and is not deleted from Google. LMP never deletes picture files.
+
+**Import from Google Photos** uses the Photos Picker. You choose any existing photos, videos, or albums in a Google window. LMP downloads those files into `~/Pictures/Google Photos` (or the folder you set) while the picker links are still valid, about an hour, and skips a file whose contents are already there.
+
 ## What is not implemented
 
 - Optical disc burning. The Burn tab keeps and exports a list; **Start Burn** says burning is not available.
@@ -248,13 +259,13 @@ The binary RPM is named:
 lmp-<version>-ZWIEGNET.<N>.el10.x86_64.rpm
 ```
 
-Current version: **1.2.10**.
+Current version: **1.3.0**.
 
 ```bash
-sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.2.10-ZWIEGNET.1.el10/lmp-1.2.10-ZWIEGNET.1.el10.x86_64.rpm
+sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.3.0-ZWIEGNET.1.el10/lmp-1.3.0-ZWIEGNET.1.el10.x86_64.rpm
 ```
 
-For this version that is `lmp-1.2.10-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of the same version become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
+For this version that is `lmp-1.3.0-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of the same version become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
 
 The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon.
 

@@ -2,6 +2,8 @@
 
 #include "MainWindow.h"
 
+#include "GoogleSession.h"
+
 #include "Mpris.h"
 
 #include "Session.h"
@@ -48,6 +50,7 @@
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDesktopServices>
+#include "KeychainStore.h"
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -510,6 +513,16 @@ MainWindow::MainWindow(QWidget *parent)
     setWindowTitle(QStringLiteral("Linux Media Player"));
     resize(1180, 740);
     player_ = new PlaybackEngine(this);
+    google_ = new GoogleSession(&db_, this);
+    googleTimer_ = new QTimer(this);
+    connect(google_, &GoogleSession::statusMessage, this, &MainWindow::setStatus);
+    connect(google_, &GoogleSession::libraryChanged, this, [this] { rebuildLibraryTree(); });
+    connect(google_, &GoogleSession::playlistSaved, this, &MainWindow::savePlaylistFile);
+    connect(googleTimer_, &QTimer::timeout, this, [this] {
+        if (preferences_.googleYouTube && preferences_.googleYouTubeAuto) {
+            setStatus(google_->syncAllYoutube(this));
+        }
+    });
     mpris_ = new MprisService(this);
     connect(mpris_, &MprisService::volumeRequested, this, &MainWindow::setVolume);
     covers_ = new CoverArtService(&db_, this);
@@ -1152,6 +1165,11 @@ void MainWindow::buildUi()
         }
         QTableWidgetItem *idItem = tracks_->item(item->row(), 0);
         const qint64 id = idItem ? idItem->data(Qt::UserRole).toLongLong() : 0;
+        const QString path = idItem ? idItem->data(Qt::UserRole + 2).toString() : QString();
+        if (path.startsWith(QLatin1String("https://www.youtube.com/"))) {
+            QDesktopServices::openUrl(QUrl(path));
+            return;
+        }
         const bool alreadyPlaying = queuePos_ >= 0 && queuePos_ < order_.size() && id > 0
             && queue_.at(order_.at(queuePos_)).trackId == id;
         if (alreadyPlaying) {
@@ -1271,12 +1289,37 @@ void MainWindow::buildUi()
                     updateAlbumArt(group.albumArtist, group.album, true);
                 }
             });
+        } else if (role == QLatin1String("pictures")) {
+            menu.addAction(QStringLiteral("Sync with Google Photos album"), this, [this] {
+                const QString folder = preferences_.picturesFolder.trimmed().isEmpty()
+                    ? QDir::homePath() + QStringLiteral("/Pictures")
+                    : preferences_.picturesFolder.trimmed();
+                setStatus(google_->syncPicturesFolder(folder, this));
+            });
+            menu.addAction(QStringLiteral("Import from Google Photos..."), this, [this] {
+                const QString folder = preferences_.googlePhotosFolder.trimmed().isEmpty()
+                    ? QDir::homePath() + QStringLiteral("/Pictures/Google Photos")
+                    : preferences_.googlePhotosFolder.trimmed();
+                setStatus(google_->importFromPicker(folder, this));
+            });
+        } else if (role == QLatin1String("youtube-playlist")) {
+            const QString remoteId = item->data(0, Qt::UserRole + 1).toString();
+            const QString title = item->text(0);
+            menu.addAction(QStringLiteral("Import to local"), this, [this, remoteId, title] {
+                setStatus(google_->importYoutubePlaylist(remoteId, title, this));
+            });
         } else if (role == QLatin1String("playlist")) {
             const qint64 playlistId = item->data(0, Qt::UserRole + 1).toLongLong();
             menu.addAction(QStringLiteral("Rename..."), this, [this, playlistId] { renamePlaylistById(playlistId); });
             menu.addAction(QStringLiteral("Remove duplicate entries"), this, [this, playlistId] { removeDuplicateEntries(playlistId); });
             menu.addAction(QStringLiteral("Fix paths..."), this, [this, playlistId] { fixPlaylists(playlistId); });
             menu.addAction(QStringLiteral("Delete playlist"), this, [this, playlistId] { deletePlaylistById(playlistId); });
+            menu.addAction(QStringLiteral("Link to YouTube playlist..."), this, [this, playlistId] {
+                setStatus(google_->linkYoutubePlaylist(playlistId, this));
+            });
+            menu.addAction(QStringLiteral("Sync now"), this, [this, playlistId] {
+                setStatus(google_->syncYoutubePlaylist(playlistId, this));
+            });
         } else if (role == QLatin1String("playlists")) {
             menu.addAction(QStringLiteral("New playlist..."), this, &MainWindow::createPlaylist);
         } else {
@@ -1449,6 +1492,13 @@ void MainWindow::buildMenus()
     tools->addAction(QStringLiteral("&Review album info..."), this, &MainWindow::reviewAlbumInfo);
     tools->addAction(QStringLiteral("&Rescan library"), this, &MainWindow::rescan);
     tools->addAction(QStringLiteral("&Fix playlists..."), this, [this] { fixPlaylists(0); });
+    tools->addAction(QStringLiteral("Sync &YouTube playlists"), this, [this] { setStatus(google_->syncAllYoutube(this)); });
+    tools->addAction(QStringLiteral("Import from &Google Photos..."), this, [this] {
+        const QString folder = preferences_.googlePhotosFolder.trimmed().isEmpty()
+            ? QDir::homePath() + QStringLiteral("/Pictures/Google Photos")
+            : preferences_.googlePhotosFolder.trimmed();
+        setStatus(google_->importFromPicker(folder, this));
+    });
     tools->addAction(QStringLiteral("Find &duplicate playlists..."), this, &MainWindow::findDuplicatePlaylists);
     tools->addSeparator();
     tools->addAction(QStringLiteral("Sync entire &library"), this, &MainWindow::syncEntireLibrary);
@@ -1558,6 +1608,18 @@ void MainWindow::loadSettings()
     }
     applyVisualization(preferences_.visualization);
     syncSideControls();
+    if (google_) {
+        google_->apply(preferences_);
+    }
+    if (googleTimer_) {
+        googleTimer_->stop();
+        if (preferences_.googleYouTube && preferences_.googleYouTubeAuto) {
+            QTimer::singleShot(1500, this, [this] { setStatus(google_->syncAllYoutube(this)); });
+            if (preferences_.googleYouTubeMinutes > 0) {
+                googleTimer_->start(preferences_.googleYouTubeMinutes * 60000);
+            }
+        }
+    }
 }
 
 void MainWindow::saveSettings()
@@ -1680,6 +1742,22 @@ void MainWindow::rebuildLibraryTree()
         auto *item = new QTreeWidgetItem(playlists, {playlist.name});
         item->setData(0, Qt::UserRole, QStringLiteral("playlist"));
         item->setData(0, Qt::UserRole + 1, playlist.id);
+    }
+    auto *youtube = new QTreeWidgetItem(playlists, {QStringLiteral("YouTube")});
+    youtube->setData(0, Qt::UserRole, QStringLiteral("youtube"));
+    for (const Database::YoutubeLink &link : db_.youtubeLinks()) {
+        QString title = link.remoteTitle;
+        if (title.isEmpty()) {
+            for (const PlaylistRecord &playlist : db_.playlists()) {
+                if (playlist.id == link.localPlaylistId) {
+                    title = playlist.name;
+                }
+            }
+        }
+        auto *item = new QTreeWidgetItem(youtube, {title.isEmpty() ? link.remoteId : title});
+        item->setData(0, Qt::UserRole, QStringLiteral("youtube-playlist"));
+        item->setData(0, Qt::UserRole + 1, link.remoteId);
+        item->setData(0, Qt::UserRole + 2, link.localPlaylistId);
     }
     deviceRoot_ = new QTreeWidgetItem(nav_, {QStringLiteral("Devices")});
     deviceRoot_->setData(0, Qt::UserRole, QStringLiteral("devices"));
@@ -2144,6 +2222,14 @@ void MainWindow::reloadTracks()
         }
         tracks_->setItem(i, 5, new QTableWidgetItem(yearText));
         tracks_->setItem(i, 6, new QTableWidgetItem(formatClock(track.durationMs)));
+        if (track.path.startsWith(QLatin1String("https://www.youtube.com/"))) {
+            const QColor grey(QStringLiteral("#8AA0C4"));
+            for (int column = 0; column < 7; ++column) {
+                if (QTableWidgetItem *cell = tracks_->item(i, column)) {
+                    cell->setForeground(grey);
+                }
+            }
+        }
     }
     tracks_->resizeColumnsToContents();
     if (libraryCover_) {
@@ -3865,10 +3951,51 @@ void MainWindow::options()
         folders.append(folder.path);
     }
     OptionsDialog dialog(preferences_, folders, this);
+    if (google_) {
+        google_->apply(preferences_);
+        dialog.setGoogleAccount(google_->accountLabel().isEmpty() ? preferences_.googleAccountLabel : google_->accountLabel());
+    }
+    connect(&dialog, &OptionsDialog::googleSignInRequested, this, [this, &dialog] {
+        if (dialog.googleSecretEdited() && !dialog.googleClientSecret().isEmpty()) {
+            KeychainStore keys;
+            QString error;
+            keys.write(QStringLiteral("google-client-secret"), dialog.googleClientSecret(), &error);
+        }
+        preferences_.googleClientId = dialog.settings().googleClientId;
+        preferences_.googleYouTube = dialog.settings().googleYouTube;
+        preferences_.googlePhotos = dialog.settings().googlePhotos;
+        if (google_) {
+            google_->apply(preferences_);
+            const QString error = google_->signIn(&dialog);
+            dialog.setGoogleAccount(error.isEmpty() ? google_->accountLabel() : error);
+            if (error.isEmpty()) {
+                preferences_.googleAccountLabel = google_->accountLabel();
+            }
+        }
+    });
+    connect(&dialog, &OptionsDialog::googleSignOutRequested, this, [this, &dialog] {
+        if (google_) {
+            google_->signOut();
+            preferences_.googleAccountLabel.clear();
+            dialog.setGoogleAccount({});
+        }
+    });
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
+    const QString secret = dialog.googleClientSecret();
+    const bool secretEdited = dialog.googleSecretEdited();
     preferences_ = dialog.settings();
+    if (secretEdited && !secret.isEmpty()) {
+        KeychainStore keys;
+        QString error;
+        if (!keys.write(QStringLiteral("google-client-secret"), secret, &error)) {
+            setStatus(error);
+        }
+    }
+    if (google_) {
+        google_->apply(preferences_);
+    }
     if (dialog.clearHistoryRequested()) {
         db_.clearPlayHistory();
     }

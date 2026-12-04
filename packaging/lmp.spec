@@ -14,10 +14,13 @@ BuildRequires:  gstreamer1-devel
 BuildRequires:  gstreamer1-plugins-base-devel
 BuildRequires:  taglib-devel
 BuildRequires:  desktop-file-utils
+BuildRequires:  qtkeychain-qt6-devel
 
 Requires:       qt6-qtbase
 Requires:       qt6-qtbase-gui
 Requires:       qt6-qtwayland
+Requires:       qtkeychain-qt6
+Requires:       libsecret
 Requires:       taglib
 Requires:       gstreamer1
 Requires:       gstreamer1-plugins-base
@@ -94,6 +97,8 @@ update-desktop-database %{_datadir}/applications || :
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.3.0-1
+- Sync YouTube playlists both ways, and sync Pictures with Google Photos albums created by LMP.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.10-1
 - Draw a video in the center when the file has a picture stream, including on Wayland, and keep a thumbnail in the Now Playing pane.
 - Install the launcher icon as com.zwiegnet.lmp so KDE does not keep the old green tile cached under the name lmp.

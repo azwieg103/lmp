@@ -36,6 +36,7 @@ class QStackedWidget;
 class QVBoxLayout;
 class QSystemTrayIcon;
 class QTabWidget;
+class QTimer;
 class QTableWidget;
 class QThreadPool;
 class QTimer;
@@ -50,6 +51,7 @@ class MetadataService;
 class NowPlayingView;
 class PlaybackEngine;
 class StreamServer;
+class GoogleSession;
 class TransportBar;
 
 class MainWindow : public QMainWindow {
@@ -191,6 +193,8 @@ private:
     Database db_;
     Settings preferences_;
     PlaybackEngine *player_ = nullptr;
+    GoogleSession *google_ = nullptr;
+    QTimer *googleTimer_ = nullptr;
     MprisService *mpris_ = nullptr;
     bool playingVideo_ = false;
     bool centerVideo_ = false;
