@@ -64,6 +64,10 @@ void NowPlayingView::setVideoMode(bool on)
     if (!on) {
         videoFrame_ = QImage();
     }
+    if (on) {
+        previousArrow_->hide();
+        nextArrow_->hide();
+    }
     update();
 }
 
@@ -226,8 +230,10 @@ void NowPlayingView::resizeEvent(QResizeEvent *event)
 
 void NowPlayingView::enterEvent(QEnterEvent *event)
 {
-    previousArrow_->show();
-    nextArrow_->show();
+    if (!videoMode_) {
+        previousArrow_->show();
+        nextArrow_->show();
+    }
     placeArrows();
     QWidget::enterEvent(event);
 }

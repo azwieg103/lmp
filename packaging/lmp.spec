@@ -94,6 +94,8 @@ fi
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.9-1
+- Raise the volume slider to 200 percent with a soft limiter, and play library videos in the center.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.8-1
 - Keep the left pane a full-height navigation tree. The center is the visualization or the list, and the right pane always shows what is playing.
 - Use album art in track notifications, and the recolored Zwiegnet logo when a track has no art.

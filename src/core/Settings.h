@@ -15,6 +15,7 @@ struct Settings {
     int startupView = 1;
     int visualization = 1;
     int volume = 80;
+    int maxVolume = 200;
     bool shuffle = false;
     int repeatMode = 0;
     bool crossfade = false;

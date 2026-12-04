@@ -20,6 +20,7 @@ public:
     void setPlaying(bool playing);
     void setPosition(qint64 positionMs, qint64 durationMs);
     void setVolume(int percent);
+    void setVolumeCeiling(int percent);
     void setMuted(bool muted);
     void setShuffle(bool on);
     void setRepeatMode(int mode);
@@ -32,6 +33,8 @@ signals:
     void playPauseClicked();
     void stopClicked();
     void previousClicked();
+    void rewindClicked();
+    void forwardClicked();
     void nextClicked();
     void seekRequested(qint64 positionMs);
     void volumeChanged(int percent);
@@ -51,14 +54,17 @@ private:
     void previewSeek(int sliderValue);
 
     QPushButton *previous_ = nullptr;
+    QPushButton *rewind_ = nullptr;
     QPushButton *play_ = nullptr;
     QPushButton *stop_ = nullptr;
+    QPushButton *forward_ = nullptr;
     QPushButton *next_ = nullptr;
     QPushButton *shuffle_ = nullptr;
     QPushButton *repeat_ = nullptr;
     QPushButton *mute_ = nullptr;
     QSlider *seek_ = nullptr;
     QSlider *volume_ = nullptr;
+    QLabel *volumeReadout_ = nullptr;
     QLabel *elapsed_ = nullptr;
     QLabel *duration_ = nullptr;
     QWidget *seekRow_ = nullptr;

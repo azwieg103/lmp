@@ -1,4 +1,4 @@
-.TH LMP 1 "December 2026" "lmp 1.2.8" "Linux Media Player"
+.TH LMP 1 "December 2026" "lmp 1.2.9" "Linux Media Player"
 .SH NAME
 lmp \- play a music library and sync it to a USB drive
 .SH SYNOPSIS
@@ -21,16 +21,26 @@ The window carries the Zwiegnet arch logo and a blue library chrome. The left
 pane is always the full-height navigation tree (Library, Recently Played,
 Recently Added, Music, Artist, Album, Genre, Folders, Pictures, Videos,
 Playlists, and Devices). Choosing an entry changes only the center. The center
-is either the visualization, or the video when the file has picture, or the
+is either the visualization, the video when a video is playing, or the
 list (album covers, tracks, playlist editing, or picture and video thumbnails).
+Double-click, Enter, or Play on a video thumbnail plays that file in the center.
+Double-click the picture, or press
+.B F
+or
+.B F11 ,
+for full screen (Escape leaves it). While a video is playing, visualization
+choices are unavailable and cannot replace the picture. For an audio-only track,
 .B "View > Visualization" ,
 the Visualization button, or a double-click on the item that is already playing
-returns to the picture.
+returns to the visualization.
 .PP
-The right pane always shows what is playing: the video, or album art when the
-file is audio only, then the song, a seek bar with elapsed and total time
-(click the groove to jump; a time bubble follows the pointer), previous, play,
-stop, and next, the queue, and Shuffle, Repeat, and volume. The panes do not
+The right pane always shows what is playing: a still from the video, or album
+art when the file is audio only, then the song, a seek bar with elapsed and
+total time (click the groove to jump; a time bubble follows the pointer),
+previous, rewind, play, stop, fast forward, and next, the queue, and Shuffle,
+Repeat, and volume. Volume runs from 0 to the chosen maximum (100, 125, 150,
+or 200 percent). Above 100 percent the extra gain is limited so it does not
+clip. The panes do not
 trade contents. Only splitter widths are restored.
 Media keys keep working through the Play menu shortcuts.
 .B File > New playlist

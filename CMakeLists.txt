@@ -64,6 +64,7 @@ set(LMP_APP_SOURCES
     src/app/PlaylistFixDialog.cpp
     src/app/Thumbnails.cpp
     src/app/MainWindow.cpp
+    src/app/Mpris.cpp
     data/lmp.qrc
 )
 
