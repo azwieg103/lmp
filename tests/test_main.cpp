@@ -813,6 +813,148 @@ private slots:
     }
 };
 
+class TestLibrarySafety : public QObject {
+    Q_OBJECT
+private slots:
+    void libraryRemovalDoesNotTouchSourceFiles()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.path() + QStringLiteral("/keep.mp3");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray bytes("keep-me");
+        file.write(bytes);
+        file.close();
+
+        lmp::Database db;
+        QString error;
+        QVERIFY2(db.open(dir.path() + QStringLiteral("/library.db"), &error), qPrintable(error));
+        const qint64 folder = db.addFolder(dir.path());
+        lmp::TrackRecord track;
+        track.folderId = folder;
+        track.path = path;
+        track.title = QStringLiteral("Keep");
+        track.artist = QStringLiteral("Ada");
+        const qint64 id = db.upsertTrack(track);
+        QVERIFY(id > 0);
+        const qint64 playlist = db.createPlaylist(QStringLiteral("Road"), &error);
+        QVERIFY(db.addToPlaylist(playlist, id));
+        QCOMPARE(db.playlistItems(playlist).size(), 1);
+        QVERIFY(db.removePlaylistItem(db.playlistItems(playlist).first().itemId));
+        QVERIFY(db.removeTrack(id));
+        QVERIFY(db.syncFolder(folder, {}));
+        QVERIFY(db.removeFolder(folder));
+
+        QFile still(path);
+        QVERIFY(still.open(QIODevice::ReadOnly));
+        QCOMPARE(still.readAll(), bytes);
+    }
+
+    void folderSyncKeepsGrowingAndRespectsTheVehicleCap()
+    {
+        QTemporaryDir library;
+        QTemporaryDir device;
+        QVERIFY(library.isValid());
+        QVERIFY(device.isValid());
+        const QString first = library.path() + QStringLiteral("/a.mp3");
+        const QString second = library.path() + QStringLiteral("/b.mp3");
+        const QString third = library.path() + QStringLiteral("/c.mp3");
+        for (const QString &path : {first, second, third}) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("audio");
+        }
+
+        lmp::Database db;
+        QString error;
+        QVERIFY2(db.open(library.path() + QStringLiteral("/library.db"), &error), qPrintable(error));
+        const qint64 folder = db.addFolder(library.path());
+        lmp::TrackRecord record;
+        record.folderId = folder;
+        record.path = first;
+        record.title = QStringLiteral("Alpha");
+        record.albumArtist = QStringLiteral("Ada");
+        record.album = QStringLiteral("Ones");
+        record.trackNumber = 1;
+        QVERIFY(db.upsertTrack(record) > 0);
+        record.path = second;
+        record.title = QStringLiteral("Beta");
+        record.trackNumber = 2;
+        QVERIFY(db.upsertTrack(record) > 0);
+
+        lmp::DeviceRecord deviceRecord;
+        deviceRecord.volumeKey = QStringLiteral("STICK");
+        deviceRecord.displayName = QStringLiteral("Car");
+        QVERIFY(db.saveDevice(deviceRecord));
+        QVERIFY(db.setDeviceSyncFolders(QStringLiteral("STICK"), {folder}));
+        QCOMPARE(db.deviceSyncFolders(QStringLiteral("STICK")), QList<qint64>{folder});
+
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("partner");
+        options.deviceName = QStringLiteral("Car");
+        QList<lmp::TrackMeta> tracks;
+        int order = 0;
+        for (const lmp::TrackRecord &row : db.tracksForFolder(folder)) {
+            lmp::TrackMeta meta;
+            meta.libraryKey = row.path;
+            meta.sourcePath = row.path;
+            meta.title = row.title;
+            meta.albumArtist = row.albumArtist;
+            meta.artist = row.albumArtist;
+            meta.album = row.album;
+            meta.trackNumber = row.trackNumber;
+            meta.extension = QStringLiteral("mp3");
+            meta.sizeBytes = 5;
+            meta.sourceMtime = 1;
+            meta.playlistName = QStringLiteral("Music");
+            meta.orderInPlaylist = order++;
+            tracks.append(meta);
+        }
+        QCOMPARE(tracks.size(), 2);
+        const lmp::SyncPlan firstPlan = lmp::buildSyncPlan(tracks, {}, options);
+        QCOMPARE(lmp::executeSyncPlan(device.path(), firstPlan, {}, nullptr).copied, 2);
+        QVERIFY(QFile::exists(device.path() + QStringLiteral("/Music/Ada/Ones/01 Alpha.mp3")));
+        QVERIFY(QFile::exists(device.path() + QStringLiteral("/Music/Ada/Ones/02 Beta.mp3")));
+        QVERIFY(QFile::exists(first));
+
+        record.path = third;
+        record.title = QStringLiteral("Gamma");
+        record.trackNumber = 3;
+        QVERIFY(db.upsertTrack(record) > 0);
+        tracks.clear();
+        order = 0;
+        for (const lmp::TrackRecord &row : db.tracksForFolder(folder)) {
+            lmp::TrackMeta meta;
+            meta.libraryKey = row.path;
+            meta.sourcePath = row.path;
+            meta.title = row.title;
+            meta.albumArtist = row.albumArtist;
+            meta.artist = row.albumArtist;
+            meta.album = row.album;
+            meta.trackNumber = row.trackNumber;
+            meta.extension = QStringLiteral("mp3");
+            meta.sizeBytes = 5;
+            meta.sourceMtime = 1;
+            meta.playlistName = QStringLiteral("Music");
+            meta.orderInPlaylist = order++;
+            tracks.append(meta);
+        }
+        const lmp::SyncPlan grown = lmp::buildSyncPlan(tracks, lmp::readManifest(device.path()).manifest, options);
+        QCOMPARE(grown.copies.size(), 1);
+        QCOMPARE(lmp::executeSyncPlan(device.path(), grown, {}, nullptr).copied, 1);
+        QVERIFY(QFile::exists(device.path() + QStringLiteral("/Music/Ada/Ones/03 Gamma.mp3")));
+        QVERIFY(QFile::exists(third));
+
+        lmp::VehicleProfile profile = lmp::typicalVehicleProfile();
+        profile.maxTracks = 1;
+        const lmp::SyncPlan limited = lmp::applyVehicleProfile(lmp::buildSyncPlan(tracks, {}, options), profile);
+        QCOMPARE(limited.copies.size(), 1);
+        QCOMPARE(limited.skipped.size(), 2);
+        QCOMPARE(limited.skipped.first().message, QStringLiteral("Exceeds vehicle limit"));
+    }
+};
+
 class TestVisualizer : public QObject {
     Q_OBJECT
 private slots:
@@ -1056,6 +1198,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&vehicle, argc, argv);
     TestVisualizer visualizer;
     status |= QTest::qExec(&visualizer, argc, argv);
+    TestLibrarySafety librarySafety;
+    status |= QTest::qExec(&librarySafety, argc, argv);
     return status;
 }
 

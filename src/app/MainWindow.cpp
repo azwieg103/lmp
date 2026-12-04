@@ -404,6 +404,13 @@ MainWindow::MainWindow(QWidget *parent)
         scanning_ = false;
         rebuildLibraryTree();
         setStatus(QStringLiteral("Library updated"));
+        const VolumeInfo volume = currentVolume();
+        if (!volume.volumeKey.isEmpty() && !syncing_) {
+            const DeviceRecord device = db_.device(volume.volumeKey);
+            if (device.syncEntireLibrary || !db_.deviceSyncFolders(volume.volumeKey).isEmpty()) {
+                startSync(savedSyncTracks(volume.volumeKey), true);
+            }
+        }
         if (covers_ && onlineArtEnabled()) {
             covers_->setEnabled(true);
             covers_->updateMissing();
@@ -677,22 +684,53 @@ void MainWindow::buildUi()
     nav_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(nav_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         QTreeWidgetItem *item = nav_->itemAt(pos);
-        if (!item || item->data(0, Qt::UserRole).toString() != QLatin1String("album")) {
+        if (!item) {
             return;
         }
-        const QString album = item->data(0, Qt::UserRole + 1).toString();
+        const QString role = item->data(0, Qt::UserRole).toString();
         QMenu menu(this);
-        menu.addAction(QStringLiteral("Find album info"), this, [this, album] {
-            const QList<Database::AlbumGroup> groups = groupsNamed(album);
-            if (!groups.isEmpty()) {
-                findAlbumInfo(groups.first().albumArtist, groups.first().album);
-            }
-        });
-        menu.addAction(QStringLiteral("Update album art"), this, [this, album] {
-            for (const Database::AlbumGroup &group : groupsNamed(album)) {
-                updateAlbumArt(group.albumArtist, group.album, true);
-            }
-        });
+        if (role == QLatin1String("library") || role == QLatin1String("music")) {
+            const VolumeInfo volume = currentVolume();
+            const bool syncingLibrary = !volume.volumeKey.isEmpty() && db_.device(volume.volumeKey).syncEntireLibrary;
+            menu.addAction(syncingLibrary ? QStringLiteral("Stop syncing entire library")
+                                          : QStringLiteral("Sync entire library"),
+                           this, [this, syncingLibrary] {
+                               if (syncingLibrary) {
+                                   VolumeInfo current = currentVolume();
+                                   if (current.volumeKey.isEmpty()) {
+                                       return;
+                                   }
+                                   rememberDevice(current);
+                                   DeviceRecord device = db_.device(current.volumeKey);
+                                   device.syncEntireLibrary = false;
+                                   db_.saveDevice(device);
+                                   startSync(savedSyncTracks(current.volumeKey), true);
+                                   return;
+                               }
+                               syncEntireLibrary();
+                           });
+        } else if (role == QLatin1String("folder")) {
+            const qint64 folderId = item->data(0, Qt::UserRole + 1).toLongLong();
+            const VolumeInfo volume = currentVolume();
+            const bool synced = !volume.volumeKey.isEmpty() && db_.deviceSyncFolders(volume.volumeKey).contains(folderId);
+            menu.addAction(synced ? QStringLiteral("Stop syncing this folder") : QStringLiteral("Sync this folder"),
+                           this, [this, folderId, synced] { syncFolder(folderId, !synced); });
+        } else if (role == QLatin1String("album")) {
+            const QString album = item->data(0, Qt::UserRole + 1).toString();
+            menu.addAction(QStringLiteral("Find album info"), this, [this, album] {
+                const QList<Database::AlbumGroup> groups = groupsNamed(album);
+                if (!groups.isEmpty()) {
+                    findAlbumInfo(groups.first().albumArtist, groups.first().album);
+                }
+            });
+            menu.addAction(QStringLiteral("Update album art"), this, [this, album] {
+                for (const Database::AlbumGroup &group : groupsNamed(album)) {
+                    updateAlbumArt(group.albumArtist, group.album, true);
+                }
+            });
+        } else {
+            return;
+        }
         menu.exec(nav_->viewport()->mapToGlobal(pos));
     });
     tracks_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -740,7 +778,7 @@ void MainWindow::buildUi()
         });
         menu.addSeparator();
         menu.addAction(QStringLiteral("Show in file manager"), this, &MainWindow::showInFolder);
-        menu.addAction(QStringLiteral("Delete from disk"), this, &MainWindow::deleteFromDisk);
+        menu.addAction(QStringLiteral("Remove from library"), this, &MainWindow::removeFromLibrary);
         menu.exec(tracks_->viewport()->mapToGlobal(pos));
     });
     connect(playList_, &QTableWidget::itemDoubleClicked, this, [this](QTableWidgetItem *item) {
@@ -818,6 +856,7 @@ void MainWindow::buildMenus()
     tools->addAction(QStringLiteral("Update missing album &art"), this, &MainWindow::updateMissingArt);
     tools->addAction(QStringLiteral("&Rescan library"), this, &MainWindow::rescan);
     tools->addSeparator();
+    tools->addAction(QStringLiteral("Sync entire &library"), this, &MainWindow::syncEntireLibrary);
     tools->addAction(QStringLiteral("Set up &sync..."), this, &MainWindow::setupSync);
     tools->addAction(QStringLiteral("Sync to &folder..."), this, &MainWindow::syncToFolder);
     tools->addAction(QStringLiteral("&Eject device"), this, &MainWindow::ejectDevice);
@@ -933,6 +972,13 @@ void MainWindow::rebuildLibraryTree()
         item->setData(0, Qt::UserRole, QStringLiteral("genre"));
         item->setData(0, Qt::UserRole + 1, name);
     }
+    auto *folders = new QTreeWidgetItem(library, {QStringLiteral("Folders")});
+    folders->setData(0, Qt::UserRole, QStringLiteral("folders"));
+    for (const Database::Folder &folder : db_.folders()) {
+        auto *item = new QTreeWidgetItem(folders, {folder.path});
+        item->setData(0, Qt::UserRole, QStringLiteral("folder"));
+        item->setData(0, Qt::UserRole + 1, folder.id);
+    }
     auto *playlists = new QTreeWidgetItem(library, {QStringLiteral("Playlists")});
     playlists->setData(0, Qt::UserRole, QStringLiteral("playlists"));
     for (const PlaylistRecord &playlist : db_.playlists()) {
@@ -947,6 +993,7 @@ void MainWindow::rebuildLibraryTree()
     artists->setExpanded(true);
     albums->setExpanded(true);
     genres->setExpanded(true);
+    folders->setExpanded(true);
     playlists->setExpanded(true);
     deviceRoot_->setExpanded(true);
     refreshDevices();
@@ -977,19 +1024,7 @@ void MainWindow::refreshDevices()
             && !autoSynced_.contains(volume.volumeKey) && !syncing_) {
             const DeviceRecord device = db_.device(volume.volumeKey);
             if (device.autoSync) {
-                QList<TrackMeta> tracks;
-                int priority = 0;
-                for (const DevicePlaylistRecord &playlist : db_.devicePlaylists(volume.volumeKey)) {
-                    int index = 0;
-                    for (const PlaylistItemRecord &item : db_.playlistItems(playlist.playlistId)) {
-                        TrackMeta meta = toMeta(item.track);
-                        meta.playlistName = playlist.name;
-                        meta.playlistPriority = priority;
-                        meta.orderInPlaylist = index++;
-                        tracks.append(meta);
-                    }
-                    ++priority;
-                }
+                const QList<TrackMeta> tracks = savedSyncTracks(volume.volumeKey);
                 if (!tracks.isEmpty()) {
                     autoSynced_.insert(volume.volumeKey);
                     deviceCombo_->setCurrentIndex(deviceCombo_->count() - 1);
@@ -1761,12 +1796,108 @@ void MainWindow::syncToFolder()
     deviceCombo_->setCurrentIndex(deviceCombo_->findData(volume.volumeKey));
 }
 
+QList<TrackMeta> MainWindow::savedSyncTracks(const QString &volumeKey) const
+{
+    QList<TrackMeta> tracks;
+    QSet<QString> seen;
+    int priority = 0;
+    auto append = [&](const TrackRecord &record, const QString &playlist, int playlistPriority, int order) {
+        if (record.id <= 0 || record.path.isEmpty() || seen.contains(record.path)) {
+            return;
+        }
+        seen.insert(record.path);
+        TrackMeta meta = toMeta(record);
+        meta.playlistName = playlist;
+        meta.playlistPriority = playlistPriority;
+        meta.orderInPlaylist = order;
+        tracks.append(meta);
+    };
+    for (const DevicePlaylistRecord &playlist : db_.devicePlaylists(volumeKey)) {
+        int index = 0;
+        for (const PlaylistItemRecord &item : db_.playlistItems(playlist.playlistId)) {
+            append(item.track, playlist.name, priority, index++);
+        }
+        ++priority;
+    }
+    const DeviceRecord device = db_.device(volumeKey);
+    if (device.syncEntireLibrary) {
+        int index = 0;
+        for (const TrackRecord &track : db_.allTracks()) {
+            append(track, QStringLiteral("Library"), priority, index++);
+        }
+        return tracks;
+    }
+    int index = 0;
+    for (qint64 folderId : db_.deviceSyncFolders(volumeKey)) {
+        QString name = QStringLiteral("Folder");
+        for (const Database::Folder &folder : db_.folders()) {
+            if (folder.id == folderId) {
+                name = QFileInfo(folder.path).fileName();
+                if (name.isEmpty()) {
+                    name = folder.path;
+                }
+                break;
+            }
+        }
+        for (const TrackRecord &track : db_.tracksForFolder(folderId)) {
+            append(track, name, priority, index++);
+        }
+    }
+    return tracks;
+}
+
+void MainWindow::rememberDevice(const VolumeInfo &volume)
+{
+    DeviceRecord device = db_.device(volume.volumeKey);
+    if (device.volumeKey.isEmpty()) {
+        device.volumeKey = volume.volumeKey;
+        device.displayName = volume.label;
+    }
+    device.mountHint = volume.mountPoint;
+    if (device.displayName.isEmpty()) {
+        device.displayName = volume.label;
+    }
+    db_.saveDevice(device);
+}
+
+void MainWindow::syncEntireLibrary()
+{
+    const VolumeInfo volume = currentVolume();
+    if (volume.volumeKey.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("Sync"), QStringLiteral("Choose a device or folder to sync to."));
+        return;
+    }
+    rememberDevice(volume);
+    DeviceRecord device = db_.device(volume.volumeKey);
+    device.syncEntireLibrary = true;
+    db_.saveDevice(device);
+    startSync(savedSyncTracks(volume.volumeKey), true);
+}
+
+void MainWindow::syncFolder(qint64 folderId, bool enabled)
+{
+    const VolumeInfo volume = currentVolume();
+    if (volume.volumeKey.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("Sync"), QStringLiteral("Choose a device or folder to sync to."));
+        return;
+    }
+    rememberDevice(volume);
+    QList<qint64> folders = db_.deviceSyncFolders(volume.volumeKey);
+    folders.removeAll(folderId);
+    if (enabled) {
+        folders.append(folderId);
+    }
+    db_.setDeviceSyncFolders(volume.volumeKey, folders);
+    startSync(savedSyncTracks(volume.volumeKey), true);
+}
+
 void MainWindow::startSync()
 {
     if (syncList_->rowCount() == 0) {
         loadPlaylistsIntoSyncList();
     }
     QList<TrackMeta> tracks;
+    QSet<QString> seen;
     for (int row = 0; row < syncList_->rowCount(); ++row) {
         QTableWidgetItem *item = syncList_->item(row, 0);
         if (!item) {
@@ -1781,11 +1912,21 @@ void MainWindow::startSync()
         meta.playlistPriority = 0;
         meta.orderInPlaylist = row;
         tracks.append(meta);
+        seen.insert(meta.libraryKey);
+    }
+    const VolumeInfo volume = currentVolume();
+    if (!volume.volumeKey.isEmpty()) {
+        for (const TrackMeta &meta : savedSyncTracks(volume.volumeKey)) {
+            if (!seen.contains(meta.libraryKey)) {
+                tracks.append(meta);
+                seen.insert(meta.libraryKey);
+            }
+        }
     }
     startSync(tracks);
 }
 
-void MainWindow::startSync(const QList<TrackMeta> &tracks)
+void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty)
 {
     if (syncing_) {
         return;
@@ -1795,7 +1936,7 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks)
         QMessageBox::information(this, QStringLiteral("Sync"), QStringLiteral("Choose a device or folder to sync to."));
         return;
     }
-    if (tracks.isEmpty()) {
+    if (tracks.isEmpty() && !allowEmpty) {
         QMessageBox::information(this, QStringLiteral("Sync"),
                                  QStringLiteral("Add songs or playlists to the sync list, or set up playlists to sync."));
         return;
@@ -1999,25 +2140,17 @@ void MainWindow::removeSelectedPlaylistItems()
     reloadTracks();
 }
 
-void MainWindow::deleteFromDisk()
+void MainWindow::removeFromLibrary()
 {
     const QList<qint64> ids = selectedTrackIds();
     if (ids.isEmpty()) {
         return;
     }
-    if (QMessageBox::question(this, QStringLiteral("Delete"),
-                              QStringLiteral("Delete %1 file(s) from disk? This cannot be undone.").arg(ids.size()))
-        != QMessageBox::Yes) {
-        return;
-    }
     for (qint64 id : ids) {
-        const TrackRecord track = db_.track(id);
-        if (!track.path.isEmpty()) {
-            QFile::remove(track.path);
-        }
         db_.removeTrack(id);
     }
     rebuildLibraryTree();
+    setStatus(QStringLiteral("Removed from the library. Files on this computer were not changed."));
 }
 
 void MainWindow::showInFolder()
@@ -2050,7 +2183,9 @@ void MainWindow::help()
                        "Right-click an album for Find album info or Update album art. "
                        "Tools can refresh every album that has no cover. "
                        "The Play, Burn, and Sync tabs are on the right. Drag songs onto Sync, or set up playlists "
-                       "with Set Up Sync, then click Start Sync.\n\n"
+                       "with Set Up Sync, then click Start Sync. Right-click a library folder, or choose "
+                       "Tools → Sync entire library, to keep that music on the device.\n\n"
+                       "Remove from library only drops the database entry. LMP does not delete your files.\n\n"
                        "Library data is stored in the XDG data directory under lmp/library.db.\n"
                        "See the lmp(1) manual page for sync behavior."));
 }

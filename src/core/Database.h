@@ -58,6 +58,7 @@ struct DeviceRecord {
     bool vehicleSkipArtwork = true;
     bool vehicleHideRelationship = true;
     bool vehicleSort = true;
+    bool syncEntireLibrary = false;
 };
 
 struct DevicePlaylistRecord {
@@ -91,6 +92,7 @@ public:
     QList<TrackRecord> tracksForArtist(const QString &name) const;
     QList<TrackRecord> tracksForAlbum(const QString &album) const;
     QList<TrackRecord> tracksForGenre(const QString &genre) const;
+    QList<TrackRecord> tracksForFolder(qint64 folderId) const;
     QList<TrackRecord> searchTracks(const QString &text) const;
     QStringList distinctArtists() const;
     QStringList distinctAlbums() const;
@@ -123,6 +125,8 @@ public:
     bool hasDevice(const QString &volumeKey) const;
     QList<DevicePlaylistRecord> devicePlaylists(const QString &volumeKey) const;
     bool setDevicePlaylists(const QString &volumeKey, const QList<QPair<qint64, int>> &ordered);
+    QList<qint64> deviceSyncFolders(const QString &volumeKey) const;
+    bool setDeviceSyncFolders(const QString &volumeKey, const QList<qint64> &folderIds);
 
 private:
     TrackRecord trackFromQuery(class QSqlQuery &query) const;

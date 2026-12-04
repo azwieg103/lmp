@@ -34,7 +34,8 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 - Playback controls: play/pause, stop, previous, next, seek, volume, mute, shuffle, and repeat (off, all, one).
 - Now Playing fills the library pane when playback starts. **View → Visualizations** chooses Album art, Bars and Waves, or Alchemy. Bars and Waves is the default. See below.
 - Playlists: create, rename, reorder, delete, and add from the library. Import and export `.wpl`, `.m3u`, and `.m3u8` (UTF-8, UTF-8 with BOM, and UTF-16, which is what some Windows Media Player exports use).
-- USB mass-storage sync, described below.
+- USB mass-storage sync, described below. A monitored folder, or the whole library, can be part of a device's sync set and is included again when new files appear.
+- Removing a song from the library or a playlist only changes the database. LMP does not delete files on this computer.
 - A Burn tab that holds a list. Disc burning itself is not implemented; the list can be exported as M3U.
 
 ## Sync behavior
@@ -99,6 +100,8 @@ Many head units fail a Windows Media Player stick with "max index", "too many fi
 | Playback order | The radio walks the FAT directory in the order entries were created, not alphabetical order. | Audio files are copied in artist / album / track order, then each folder is rewritten in that order so a FAT directory matches playback. |
 
 Turn it on per device in **Set Up Sync → Vehicle / car stereo compatibility**. The checkbox is off until you enable it, so a phone or a drive you only use on the PC keeps the normal Windows Media Player layout. The three presets fill the limits above; Custom accepts any of them, and **No limit** (0) lifts a single cap. When the selection still does not fit, the extra tracks are not copied. Their sync status is **Exceeds vehicle limit**, and the status bar plus a warning say how many were left off and which cap they hit. That is deliberate: writing the overflow produces a stick the car cannot index.
+
+Right-click a folder under **Library → Folders**, or choose **Tools → Sync entire library**, to put that music in the device's sync set. The same Windows Media Player layout is used, and an enabled vehicle profile still applies its caps. The choice is stored with the device, so a later sync — including the one after a library scan while that device is selected — copies files added to the folder and removes device copies that are no longer in the set. **Stop syncing this folder** or **Stop syncing entire library** takes the music back out of the set. None of these actions delete the files on the computer. **Remove from library** only drops the database row.
 
 With the profile off, the relationship file remains `WMPInfo.xml`. With it on, LMP reads either name and writes `.LMPSync.xml`.
 
@@ -209,6 +212,8 @@ The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop e
 - a tag change that moves the file to a new album folder and deletes the old one
 - SQLite playlists and device settings, WAV tag reading, and `lsblk` / mount parsing
 - spectrum levels mapped from decibels onto the Now Playing bars
+- removing a library track, playlist row, or watched folder leaves the source file in place
+- a folder sync that copies new files on the next sync and still obeys the vehicle track cap
 
 ## Usage notes
 

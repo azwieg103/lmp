@@ -62,7 +62,11 @@ private:
     void addTracksToSync(const QList<qint64> &ids, const QString &playlistName);
     void loadPlaylistsIntoSyncList();
     QList<qint64> selectedTrackIds() const;
-    void startSync(const QList<TrackMeta> &tracks);
+    void startSync(const QList<TrackMeta> &tracks, bool allowEmpty = false);
+    QList<TrackMeta> savedSyncTracks(const QString &volumeKey) const;
+    void rememberDevice(const VolumeInfo &volume);
+    void syncEntireLibrary();
+    void syncFolder(qint64 folderId, bool enabled);
     void applySyncResult();
     void updateSpaceLabel();
     VolumeInfo currentVolume() const;
@@ -101,7 +105,7 @@ private:
     void movePlaylistItemUp();
     void movePlaylistItemDown();
     void removeSelectedPlaylistItems();
-    void deleteFromDisk();
+    void removeFromLibrary();
     void showInFolder();
     void about();
     void help();

@@ -91,5 +91,6 @@ fi
 - Brand the player with the Zwiegnet logo and a cohesive blue chrome.
 - Add a per-device car stereo sync profile so a stick stays inside common head-unit index limits.
 - Add a Now Playing visualization view driven by the GStreamer spectrum element.
+- Never delete library files on the computer, and sync a whole folder or the library to a device.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.0.0-1
 - Initial Enterprise Linux 10 package.
