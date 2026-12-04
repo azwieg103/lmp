@@ -6,7 +6,9 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 ![Linux Media Player library](docs/lmp-library.png)
 
-The window uses the Zwiegnet arch mark from [zwiegnet.com](https://zwiegnet.com) (`img/zwiegnet.svg` and `img/zwiegnet.png` in the `azwieg103/zwiegnet` repository). The site's own colors are green `#11E365` on near-black `#0d1117`, not a blue. The player chrome stays a Windows Media Player blue (`#0e3a78` through `#1e6fd4`) across the menu bar, header, navigation pane, lists, and playback bar, with the logo's green as the header rule and the progress bar. The same SVG is the application icon.
+The application icon is the Zwiegnet arch mark, in white and `#11E365`, on the same glossy blue tile as the player (`#0e3a78` through `#1e6fd4`), with the Zwiegnet name on the tile. The header, window icon, and About box use that icon. The widget style is Fusion plus that stylesheet, so GNOME and KDE Plasma look the same. Qt does not follow Breeze or Adwaita for the player chrome.
+
+On a Wayland session the package requires `qt6-qtwayland`, so the window is a native Wayland client instead of an XWayland window. On X11 it uses the Xcb platform plugin that comes with Qt. Video frames, when a file has any, are copied out of a GStreamer appsink and painted in Now Playing. `xvimagesink`, `waylandsink`, `glimagesink`, and other windowed sinks are not used. Audio tries PipeWire, then PulseAudio, then ALSA. The spectrum visualizer is optional: if that element is missing, playback continues. A tray icon is shown when the desktop offers one (Plasma does; GNOME often does not). Track changes also send a FreeDesktop notification, which both GNOME and KDE display. These Wayland and X11 sessions were checked with an offscreen and Xvfb build; a full GNOME or Plasma login is still the place to confirm the live compositor.
 
 ## Toolkit
 
@@ -16,12 +18,12 @@ AlmaLinux 10 ships these in AppStream, with TagLib's development files in CRB:
 
 | Piece | Package | Role |
 | --- | --- | --- |
-| Qt 6 Widgets, SQL, Concurrent | `qt6-qtbase`, `qt6-qtbase-gui`, `qt6-qtbase-devel` | Classic menu bar, panes, and the SQLite driver |
+| Qt 6 Widgets, SQL, Concurrent | `qt6-qtbase`, `qt6-qtbase-gui`, `qt6-qtwayland`, `qt6-qtbase-devel` | Classic menu bar, panes, the SQLite driver, and a native Wayland window |
 | GStreamer | `gstreamer1`, `gstreamer1-plugins-base`, `gstreamer1-plugins-good` | Playback. Base covers WAV, FLAC, and Ogg Vorbis. Good includes the mpg123 MP3 decoder |
 | TagLib 1.13 | `taglib`, `taglib-devel` (CRB) | Artist, album, album artist, genre, year, track, disc, and embedded art |
 | SQLite | through Qt's `QSQLITE` driver | Library database |
 
-GTK 4 would also be packaged, but a Windows Media Player style menu bar, tree, and table is a closer fit for Qt Widgets than for a libadwaita layout. Qt Multimedia is not required; playback talks to GStreamer `playbin` directly, which is the plugin set already used by the EL desktop.
+GTK 4 would also be packaged, but a Windows Media Player style menu bar, tree, and table is a closer fit for Qt Widgets than for a libadwaita layout. Qt Multimedia is not required; playback talks to GStreamer `playbin` directly, which is the plugin set already used by the EL desktop. Now Playing does not attach glimagesink, xvimagesink, or a Qt video sink. If that window cannot be created, or the stream errors, LMP logs the failure and keeps the album-art visualizer on screen.
 
 WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). AAC (M4A) and WMA audio decoding need a decoder element such as one from `gstreamer1-plugins-bad-free` or a GStreamer libav plugin, when that package is available. Check with `gst-inspect-1.0 mpg123audiodec`, `avdec_aac`, or `avdec_wmav2`.
 
@@ -194,7 +196,7 @@ The binary RPM is named:
 lmp-<version>-ZWIEGNET.<N>.el10.x86_64.rpm
 ```
 
-For this version that is `lmp-1.1.0-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of 1.1.0 become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
+For this version that is `lmp-1.1.1-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of 1.1.1 become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
 
 The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon.
 

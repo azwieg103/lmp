@@ -136,6 +136,8 @@ private:
     QList<TrackRecord> tracksWhere(const QString &clause, const QVariantList &args) const;
     bool exec(class QSqlQuery &query, QString *error) const;
 
+    bool openFresh(const QString &filePath, QString *error);
+
     QString connectionName_;
     QSqlDatabase db_;
 };

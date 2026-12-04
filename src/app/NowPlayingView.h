@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QImage>
 #include <QPixmap>
 #include <QString>
 #include <QVector>
@@ -25,6 +26,7 @@ public:
     void setTrack(const QString &title, const QString &artist);
     void setAlbumArt(const QPixmap &art);
     void setMagnitudes(const QVector<float> &magnitudeDb);
+    void setVideoFrame(const QImage &frame);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -57,6 +59,7 @@ private:
     QVector<Particle> particles_;
     float phase_ = 0;
     QTimer *timer_ = nullptr;
+    QImage videoFrame_;
 };
 
 } // namespace lmp
