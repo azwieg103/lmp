@@ -30,4 +30,22 @@ bool writeM3uFile(const QString &filePath, const QList<PlaylistEntry> &entries, 
 
 PlaylistDocument readPlaylistFile(const QString &filePath);
 
+// /data/Music/Playlists when that tree can be created and written, otherwise ~/Music/Playlists.
+QString playlistSaveDirectory();
+
+struct PlaylistSnapshot {
+    qint64 id = 0;
+    QString name;
+    QString filePath;
+    QStringList trackPaths;
+};
+
+struct DuplicatePlaylistGroup {
+    QString reason;
+    QList<int> indexes;
+};
+
+// Groups playlists that contain the same songs in the same order, or share a name from different files.
+QList<DuplicatePlaylistGroup> duplicatePlaylistGroups(const QList<PlaylistSnapshot> &playlists);
+
 } // namespace lmp

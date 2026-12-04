@@ -111,6 +111,13 @@ private:
     void noteUserScrolled();
     bool followPlayback() const;
     void ensureDefaultFolders();
+    void ensurePlaylistFolder();
+    void savePlaylistFile(qint64 playlistId);
+    void newPlaylistFromSelection();
+    void renamePlaylistById(qint64 playlistId);
+    void deletePlaylistById(qint64 playlistId);
+    void removeDuplicateEntries(qint64 playlistId);
+    void findDuplicatePlaylists();
     void fitMiniPlayer();
     void syncSideControls();
     void importPlaylistFiles(const QStringList &paths, bool interactive);
