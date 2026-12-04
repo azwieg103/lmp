@@ -606,10 +606,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (nowPlaying_) {
             nowPlaying_->setVideoMode(true);
         }
-        // Same appsink frame as the center. Updating every frame keeps the
-        // right pane in sync through pause, seek, and the next picture.
-        sideVideo_ = frame;
-        fitMiniPlayer();
+        // The center owns video playback; the right pane retains album artwork.
     });
     connect(&scanWatcher_, &QFutureWatcher<QList<ScanResult>>::finished, this, [this] {
         if (closing_) {
@@ -2086,7 +2083,9 @@ void MainWindow::playVideoPath(const QString &path)
     playingVideo_ = true;
     centerVideo_ = true;
     videoPath_ = path;
+    sideArtPath_.clear();
     sideVideo_ = QImage();
+    fitMiniPlayer();
     nowPlayingTitle_ = QFileInfo(path).completeBaseName();
     header_->setText(nowPlayingTitle_);
     if (nowTitle_) {
@@ -2368,13 +2367,7 @@ void MainWindow::fitMiniPlayer()
         return;
     }
     const int width = qMax(160, miniSlot_->width() > 0 ? miniSlot_->width() : (sideTabs_ ? sideTabs_->width() : 220));
-    QSize frame = sideVideo_.size();
-    if (frame.isEmpty() && nowPlaying_) {
-        frame = nowPlaying_->videoFrameSize();
-    }
-    const double ratio = frame.width() > 0 && frame.height() > 0
-        ? static_cast<double>(frame.width()) / static_cast<double>(frame.height())
-        : 16.0 / 9.0;
+    const double ratio = youtubeActive_ ? 16.0 / 9.0 : 1.0;
     const int height = qBound(96, static_cast<int>(width / ratio), 280);
     if (miniSlot_->height() != height) {
         miniSlot_->setFixedHeight(height);
@@ -2383,11 +2376,8 @@ void MainWindow::fitMiniPlayer()
         return;
     }
     const QSize box(width, height);
-    const bool liveVideo = !sideVideo_.isNull() && (centerVideo_ || playingVideo_ || (player_ && player_->hasVideo()));
     QPixmap picture;
-    if (liveVideo) {
-        picture = QPixmap::fromImage(sideVideo_);
-    } else if (!sideArtPath_.isEmpty()) {
+    if (!sideArtPath_.isEmpty()) {
         picture.load(sideArtPath_);
     }
     if (picture.isNull()) {
@@ -5292,8 +5282,9 @@ void MainWindow::toggleVideoFullScreen()
         left->hide();
     }
     if (QWidget *right = mainSplitter_->widget(2)) {
-        right->hide();
+        right->show();
     }
+    fitMiniPlayer();
     showFullScreen();
     videoFullscreen_ = true;
     positionVideoOverlay();
@@ -5404,8 +5395,7 @@ void MainWindow::refreshCover()
         pixmap.load(path);
     }
     paintLabel(libraryCover_, pixmap);
-    const bool liveVideo = !sideVideo_.isNull() && (centerVideo_ || playingVideo_ || (player_ && player_->hasVideo()));
-    if (!liveVideo && !youtubeActive_ && queuePos_ >= 0 && queuePos_ < order_.size()) {
+    if (!youtubeActive_ && queuePos_ >= 0 && queuePos_ < order_.size()) {
         const QString playing = artForTrack(db_.track(queue_.at(order_.at(queuePos_)).trackId));
         QPixmap side;
         if (!playing.isEmpty()) {
