@@ -1770,8 +1770,21 @@ void MainWindow::rebuildLibraryTree()
     playlistHeaderLayout->addWidget(newPlaylistButton);
     nav_->setItemWidget(playlists, 0, playlistHeader);
     connect(newPlaylistButton, &QToolButton::clicked, this, &MainWindow::createPlaylist);
+    auto *local = new QTreeWidgetItem(playlists, {QStringLiteral("Local")});
+    local->setData(0, Qt::UserRole, QStringLiteral("local-playlists"));
+    const auto youtubeLinks = db_.youtubeLinks();
     for (const PlaylistRecord &playlist : db_.playlists()) {
-        auto *item = new QTreeWidgetItem(playlists, {playlist.name});
+        bool imported = false;
+        for (const Database::YoutubeLink &link : youtubeLinks) {
+            if (link.localPlaylistId == playlist.id) {
+                imported = true;
+                break;
+            }
+        }
+        if (imported) {
+            continue;
+        }
+        auto *item = new QTreeWidgetItem(local, {playlist.name});
         item->setData(0, Qt::UserRole, QStringLiteral("playlist"));
         item->setData(0, Qt::UserRole + 1, playlist.id);
     }
@@ -1800,6 +1813,8 @@ void MainWindow::rebuildLibraryTree()
     genres->setExpanded(true);
     folders->setExpanded(true);
     playlists->setExpanded(true);
+    local->setExpanded(true);
+    youtube->setExpanded(true);
     deviceRoot_->setExpanded(true);
     refreshDevices();
     reloadTracks();
