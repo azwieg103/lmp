@@ -6,6 +6,8 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 ![Linux Media Player library](docs/lmp-library.png)
 
+The window uses the Zwiegnet arch mark from [zwiegnet.com](https://zwiegnet.com) (`img/zwiegnet.svg` and `img/zwiegnet.png` in the `azwieg103/zwiegnet` repository). The site's own colors are green `#11E365` on near-black `#0d1117`, not a blue. The player chrome stays a Windows Media Player blue (`#0e3a78` through `#1e6fd4`) across the menu bar, header, navigation pane, lists, and playback bar, with the logo's green as the header rule and the progress bar. The same SVG is the application icon.
+
 ## Toolkit
 
 LMP uses **Qt 6 Widgets**, **GStreamer 1**, **TagLib**, and **SQLite**.

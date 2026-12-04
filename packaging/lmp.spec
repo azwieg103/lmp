@@ -76,9 +76,18 @@ fi
 %{_mandir}/man1/lmp.1*
 %{_datadir}/applications/lmp.desktop
 %{_datadir}/icons/hicolor/scalable/apps/lmp.svg
+%{_datadir}/icons/hicolor/16x16/apps/lmp.png
+%{_datadir}/icons/hicolor/22x22/apps/lmp.png
+%{_datadir}/icons/hicolor/24x24/apps/lmp.png
+%{_datadir}/icons/hicolor/32x32/apps/lmp.png
+%{_datadir}/icons/hicolor/48x48/apps/lmp.png
+%{_datadir}/icons/hicolor/64x64/apps/lmp.png
+%{_datadir}/icons/hicolor/128x128/apps/lmp.png
+%{_datadir}/icons/hicolor/256x256/apps/lmp.png
 
 %changelog
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.1.0-1
 - Look up missing album covers from MusicBrainz and the Cover Art Archive.
+- Brand the player with the Zwiegnet logo and a cohesive blue chrome.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.0.0-1
 - Initial Enterprise Linux 10 package.
