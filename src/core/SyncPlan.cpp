@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "SyncPlan.h"
+
+#include "Naming.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QHash>
+#include <QRandomGenerator>
+#include <QSet>
+#include <QUuid>
+#include <algorithm>
+#include <limits>
+
+namespace lmp {
+namespace {
+
+bool artKey(const QString &libraryKey)
+{
+    return libraryKey.startsWith(QLatin1String("lmp:art:"));
+}
+
+bool lessPriority(const TrackMeta &a, const TrackMeta &b)
+{
+    if (a.playlistPriority != b.playlistPriority) {
+        return a.playlistPriority < b.playlistPriority;
+    }
+    if (a.orderInPlaylist != b.orderInPlaylist) {
+        return a.orderInPlaylist < b.orderInPlaylist;
+    }
+    return a.libraryKey < b.libraryKey;
+}
+
+qint64 syncBudget(const SyncOptions &options)
+{
+    if (options.capacityBytes <= 0) {
+        return std::numeric_limits<qint64>::max();
+    }
+    int percent = options.reservedPercent;
+    if (percent < 0) {
+        percent = 0;
+    }
+    if (percent > 100) {
+        percent = 100;
+    }
+    if (options.capacityBytes > std::numeric_limits<qint64>::max() / 100) {
+        return options.capacityBytes;
+    }
+    return (options.capacityBytes * (100 - percent)) / 100;
+}
+
+void fisherYates(QList<TrackMeta> &items, quint32 seed)
+{
+    QRandomGenerator rng(seed);
+    for (int i = items.size() - 1; i > 0; --i) {
+        const int j = static_cast<int>(rng.bounded(static_cast<quint32>(i + 1)));
+        if (i != j) {
+            std::swap(items[i], items[j]);
+        }
+    }
+}
+
+QString parentDir(const QString &relative)
+{
+    const int slash = relative.lastIndexOf(QLatin1Char('/'));
+    if (slash < 0) {
+        return {};
+    }
+    return relative.left(slash);
+}
+
+} // namespace
+
+QString syncStatusText(SyncStatus status)
+{
+    switch (status) {
+    case SyncStatus::Copied:
+    case SyncStatus::Unchanged:
+        return QStringLiteral("Synchronized to device");
+    case SyncStatus::Removed:
+        return QStringLiteral("Removed from device");
+    case SyncStatus::SkippedNoSpace:
+        return QStringLiteral("Will not fit");
+    case SyncStatus::Error:
+        return QStringLiteral("Error");
+    }
+    return {};
+}
+
+SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest, const SyncOptions &options)
+{
+    SyncPlan plan;
+    plan.baseline = manifest;
+    plan.deviceName = options.deviceName.isEmpty() ? manifest.deviceName : options.deviceName;
+    plan.budgetBytes = syncBudget(options);
+
+    if (!manifest.partnershipId.isEmpty() && manifest.partnershipId != options.partnershipId && !options.takeOver) {
+        plan.fatalError = QStringLiteral(
+            "This device is paired with a different sync relationship. Adopt that relationship to sync.");
+        return plan;
+    }
+    plan.partnershipId = options.partnershipId;
+    if (plan.partnershipId.isEmpty()) {
+        plan.partnershipId = manifest.partnershipId;
+    }
+    if (plan.partnershipId.isEmpty()) {
+        plan.partnershipId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    }
+
+    QHash<QString, QStringList> membership;
+    for (const TrackMeta &track : tracks) {
+        if (!track.playlistName.isEmpty() && !track.libraryKey.isEmpty()) {
+            membership[track.playlistName].append(track.libraryKey);
+        }
+    }
+
+    QList<TrackMeta> ordered = tracks;
+    std::stable_sort(ordered.begin(), ordered.end(), lessPriority);
+    QList<TrackMeta> unique;
+    QSet<QString> seen;
+    for (const TrackMeta &track : ordered) {
+        if (track.libraryKey.isEmpty() || seen.contains(track.libraryKey)) {
+            continue;
+        }
+        seen.insert(track.libraryKey);
+        unique.append(track);
+    }
+
+    const qint64 unmanaged = options.unmanagedBytes > 0 ? options.unmanagedBytes : 0;
+    qint64 sum = unmanaged;
+    bool overflow = false;
+    for (const TrackMeta &track : unique) {
+        const qint64 size = track.sizeBytes > 0 ? track.sizeBytes : 0;
+        if (sum > std::numeric_limits<qint64>::max() - size) {
+            overflow = true;
+            break;
+        }
+        sum += size;
+    }
+    const bool shuffle = options.shuffleWhatSyncs && (overflow || sum > plan.budgetBytes);
+    if (shuffle) {
+        fisherYates(unique, options.shuffleSeed);
+    }
+
+    QList<TrackMeta> selected;
+    QList<TrackMeta> skipped;
+    qint64 used = unmanaged;
+    for (const TrackMeta &track : unique) {
+        const qint64 size = track.sizeBytes > 0 ? track.sizeBytes : 0;
+        if (used > plan.budgetBytes || size > plan.budgetBytes - used) {
+            skipped.append(track);
+        } else {
+            selected.append(track);
+            used += size;
+        }
+    }
+
+    QHash<QString, ManifestTrack> previous;
+    QList<ManifestTrack> previousArt;
+    for (const ManifestTrack &track : manifest.tracks) {
+        if (artKey(track.libraryKey)) {
+            previousArt.append(track);
+        } else {
+            previous.insert(track.libraryKey, track);
+        }
+    }
+
+    QSet<QString> usedLower;
+    for (const QString &blocked : options.blockedRelativePaths) {
+        usedLower.insert(QDir::cleanPath(blocked).toLower());
+    }
+
+    QList<TrackMeta> namingOrder = selected;
+    std::stable_sort(namingOrder.begin(), namingOrder.end(), lessPriority);
+
+    QHash<QString, QString> pathByKey;
+    QSet<QString> albumDirs;
+    QSet<QString> artDirsWritten;
+
+    for (const TrackMeta &track : namingOrder) {
+        const QString relative = assignTrackRelativePath(track, usedLower);
+        pathByKey.insert(track.libraryKey, relative);
+        albumDirs.insert(parentDir(relative));
+
+        const QString albumDir = parentDir(relative);
+        if (!track.artworkJpeg.isEmpty() && !artDirsWritten.contains(albumDir)) {
+            artDirsWritten.insert(albumDir);
+            const QString folderJpg = albumDir + QStringLiteral("/Folder.jpg");
+            const QString smallJpg = albumDir + QStringLiteral("/AlbumArtSmall.jpg");
+            if (!usedLower.contains(folderJpg.toLower())) {
+                PlannedArt art;
+                art.libraryKey = QStringLiteral("lmp:art:") + folderJpg;
+                art.relativePath = folderJpg;
+                art.jpeg = track.artworkJpeg;
+                plan.artwork.append(art);
+                usedLower.insert(folderJpg.toLower());
+            }
+            if (!usedLower.contains(smallJpg.toLower())) {
+                PlannedArt art;
+                art.libraryKey = QStringLiteral("lmp:art:") + smallJpg;
+                art.relativePath = smallJpg;
+                art.jpeg = track.artworkJpeg;
+                plan.artwork.append(art);
+                usedLower.insert(smallJpg.toLower());
+            }
+        }
+
+        const auto found = previous.constFind(track.libraryKey);
+        const bool samePath = found != previous.cend()
+            && found->relativePath.compare(relative, Qt::CaseInsensitive) == 0;
+        const bool sameContent = found != previous.cend() && found->sizeBytes == track.sizeBytes
+            && found->sourceMtime == track.sourceMtime;
+        if (found != previous.cend() && samePath && sameContent) {
+            SyncItemResult item;
+            item.libraryKey = track.libraryKey;
+            item.title = track.title;
+            item.relativePath = relative;
+            item.playlistName = track.playlistName;
+            item.sourcePath = track.sourcePath;
+            item.sizeBytes = track.sizeBytes;
+            item.sourceMtime = track.sourceMtime;
+            item.status = SyncStatus::Unchanged;
+            item.message = syncStatusText(SyncStatus::Unchanged);
+            plan.unchanged.append(item);
+        } else {
+            PlannedCopy copy;
+            copy.libraryKey = track.libraryKey;
+            copy.sourcePath = track.sourcePath;
+            copy.relativePath = relative;
+            copy.title = track.title;
+            copy.playlistName = track.playlistName;
+            copy.sizeBytes = track.sizeBytes > 0 ? track.sizeBytes : 0;
+            copy.sourceMtime = track.sourceMtime;
+            if (found != previous.cend()) {
+                copy.hadPrevious = true;
+                copy.previous = *found;
+                if (!samePath) {
+                    PlannedRemoval removal;
+                    removal.libraryKey = track.libraryKey;
+                    removal.relativePath = found->relativePath;
+                    removal.title = track.title;
+                    plan.removals.append(removal);
+                }
+            }
+            plan.copies.append(copy);
+            plan.bytesToCopy += copy.sizeBytes;
+        }
+    }
+
+    QSet<QString> selectedKeys;
+    for (const TrackMeta &track : selected) {
+        selectedKeys.insert(track.libraryKey);
+    }
+    QSet<QString> destinationLower;
+    for (const QString &path : pathByKey) {
+        destinationLower.insert(path.toLower());
+    }
+    for (const ManifestTrack &track : manifest.tracks) {
+        if (artKey(track.libraryKey)) {
+            continue;
+        }
+        if (!selectedKeys.contains(track.libraryKey)) {
+            if (destinationLower.contains(track.relativePath.toLower())) {
+                continue;
+            }
+            PlannedRemoval removal;
+            removal.libraryKey = track.libraryKey;
+            removal.relativePath = track.relativePath;
+            removal.title = track.title;
+            plan.removals.append(removal);
+        }
+    }
+
+    for (const ManifestTrack &art : previousArt) {
+        if (!albumDirs.contains(parentDir(art.relativePath))) {
+            PlannedRemoval removal;
+            removal.libraryKey = art.libraryKey;
+            removal.relativePath = art.relativePath;
+            removal.title = QFileInfo(art.relativePath).fileName();
+            plan.removals.append(removal);
+        }
+    }
+
+    QSet<QString> playlistPaths;
+    QStringList playlistNames = membership.keys();
+    std::sort(playlistNames.begin(), playlistNames.end());
+    for (const QString &name : playlistNames) {
+        QStringList keys;
+        QSet<QString> seenKeys;
+        for (const QString &key : membership.value(name)) {
+            if (!selectedKeys.contains(key) || seenKeys.contains(key)) {
+                continue;
+            }
+            seenKeys.insert(key);
+            keys.append(key);
+        }
+        if (keys.isEmpty()) {
+            continue;
+        }
+        PlannedPlaylist playlist;
+        playlist.name = name;
+        playlist.relativePath = assignPlaylistRelativePath(name, usedLower);
+        playlist.libraryKeys = keys;
+        playlistPaths.insert(playlist.relativePath.toLower());
+        plan.playlists.append(playlist);
+    }
+    for (const ManifestPlaylist &old : manifest.playlists) {
+        if (!playlistPaths.contains(old.relativePath.toLower())) {
+            PlannedRemoval removal;
+            removal.libraryKey = QStringLiteral("lmp:playlist:") + old.name;
+            removal.relativePath = old.relativePath;
+            removal.title = old.name;
+            plan.removals.append(removal);
+        }
+    }
+
+    for (const TrackMeta &track : skipped) {
+        SyncItemResult item;
+        item.libraryKey = track.libraryKey;
+        item.title = track.title;
+        item.playlistName = track.playlistName;
+        item.status = SyncStatus::SkippedNoSpace;
+        item.message = syncStatusText(SyncStatus::SkippedNoSpace);
+        plan.skipped.append(item);
+    }
+    return plan;
+}
+
+} // namespace lmp

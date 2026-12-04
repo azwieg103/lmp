@@ -1,0 +1,10 @@
+build/
+dist/
+rpmbuild/
+work/
+*.rpm
+*.srpm
+*.o
+*.user
+compile_commands.json
+.cache/

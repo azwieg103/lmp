@@ -1,0 +1,65 @@
+cmake_minimum_required(VERSION 3.16)
+
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" LMP_VERSION_FILE)
+string(STRIP "${LMP_VERSION_FILE}" LMP_VERSION_FILE)
+project(lmp VERSION ${LMP_VERSION_FILE} LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+set(CMAKE_AUTOUIC ON)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+endif()
+
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Sql Concurrent Test)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
+pkg_check_modules(TAGLIB REQUIRED IMPORTED_TARGET taglib)
+
+include(GNUInstallDirs)
+
+set(LMP_CORE_SOURCES
+    src/core/Naming.cpp
+    src/core/Playlists.cpp
+    src/core/Manifest.cpp
+    src/core/SyncPlan.cpp
+    src/core/SyncExecute.cpp
+    src/core/Paths.cpp
+    src/core/DeviceProbe.cpp
+    src/core/TagReader.cpp
+    src/core/Scanner.cpp
+    src/core/Database.cpp
+)
+
+add_library(lmp-core STATIC ${LMP_CORE_SOURCES})
+target_include_directories(lmp-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/core")
+target_link_libraries(lmp-core PUBLIC Qt6::Core Qt6::Sql PkgConfig::TAGLIB)
+target_compile_definitions(lmp-core PUBLIC LMP_VERSION="${PROJECT_VERSION}")
+
+set(LMP_APP_SOURCES
+    src/app/main.cpp
+    src/app/PlaybackEngine.cpp
+    src/app/TransportBar.cpp
+    src/app/Dialogs.cpp
+    src/app/MainWindow.cpp
+)
+
+add_executable(lmp ${LMP_APP_SOURCES})
+target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Concurrent PkgConfig::GST)
+target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}")
+
+add_executable(lmp-tests tests/test_main.cpp)
+target_link_libraries(lmp-tests PRIVATE lmp-core Qt6::Test Qt6::Gui)
+target_compile_definitions(lmp-tests PRIVATE LMP_VERSION="${PROJECT_VERSION}")
+
+enable_testing()
+add_test(NAME lmp-tests COMMAND lmp-tests)
+set_tests_properties(lmp-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+install(TARGETS lmp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES man/lmp.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+install(FILES data/lmp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES data/lmp.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)

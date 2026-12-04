@@ -1,0 +1,722 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "Database.h"
+#include "DeviceProbe.h"
+#include "Manifest.h"
+#include "Naming.h"
+#include "Paths.h"
+#include "Playlists.h"
+#include "Scanner.h"
+#include "SyncExecute.h"
+#include "SyncPlan.h"
+#include "TagReader.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <textidentificationframe.h>
+#include <wavfile.h>
+
+#include <QStringEncoder>
+
+class TestNaming : public QObject {
+    Q_OBJECT
+private slots:
+    void replacesInvalidCharacters()
+    {
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("AC/DC")), QStringLiteral("AC_DC"));
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("A:B*C?")), QStringLiteral("A_B_C_"));
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("Quote\"Here")), QStringLiteral("Quote_Here"));
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("A\x01""B")), QStringLiteral("A_B"));
+    }
+
+    void stripsTrailingDotsAndSpaces()
+    {
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("Album.")), QStringLiteral("Album"));
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("Hello ")), QStringLiteral("Hello"));
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("...")), QString());
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("   ")), QString());
+    }
+
+    void rewritesDotDotAndReservedNames()
+    {
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("..")), QStringLiteral(".._"));
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral(".")), QStringLiteral("._"));
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("CON")), QStringLiteral("CON_"));
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("com1")), QStringLiteral("com1_"));
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("LPT9")), QStringLiteral("LPT9_"));
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("COM10")), QStringLiteral("COM10"));
+    }
+
+    void keepsUnicode()
+    {
+        QCOMPARE(lmp::sanitizeComponent(QStringLiteral("Björk")), QStringLiteral("Björk"));
+    }
+
+    void laysOutAlbumArtistAlbumAndTrack()
+    {
+        lmp::TrackMeta meta;
+        meta.albumArtist = QStringLiteral("Album Artist");
+        meta.artist = QStringLiteral("Track Artist");
+        meta.album = QStringLiteral("The Album");
+        meta.title = QStringLiteral("Song");
+        meta.trackNumber = 3;
+        meta.extension = QStringLiteral("mp3");
+        QSet<QString> used;
+        QCOMPARE(lmp::assignTrackRelativePath(meta, used),
+                 QStringLiteral("Music/Album Artist/The Album/03 Song.mp3"));
+    }
+
+    void fallsBackWhenTagsAreMissing()
+    {
+        lmp::TrackMeta meta;
+        meta.artist = QStringLiteral("Singer");
+        meta.title = QStringLiteral("Only");
+        meta.extension = QStringLiteral(".flac");
+        QSet<QString> used;
+        QCOMPARE(lmp::assignTrackRelativePath(meta, used),
+                 QStringLiteral("Music/Singer/Unknown Album/Only.flac"));
+
+        lmp::TrackMeta empty;
+        empty.extension = QStringLiteral("wav");
+        empty.sourcePath = QStringLiteral("/library/My File.wav");
+        used.clear();
+        QCOMPARE(lmp::assignTrackRelativePath(empty, used),
+                 QStringLiteral("Music/Unknown Artist/Unknown Album/My File.wav"));
+    }
+
+    void numbersCollidingNames()
+    {
+        lmp::TrackMeta first;
+        first.title = QStringLiteral("Song");
+        first.album = QStringLiteral("Album");
+        first.artist = QStringLiteral("Artist");
+        first.trackNumber = 1;
+        first.extension = QStringLiteral("mp3");
+        lmp::TrackMeta second = first;
+        QSet<QString> used;
+        const QString a = lmp::assignTrackRelativePath(first, used);
+        const QString b = lmp::assignTrackRelativePath(second, used);
+        QCOMPARE(a, QStringLiteral("Music/Artist/Album/01 Song.mp3"));
+        QCOMPARE(b, QStringLiteral("Music/Artist/Album/01 Song (2).mp3"));
+    }
+
+    void avoidsBlockedPaths()
+    {
+        lmp::TrackMeta meta;
+        meta.title = QStringLiteral("Song");
+        meta.album = QStringLiteral("Album");
+        meta.artist = QStringLiteral("Artist");
+        meta.trackNumber = 1;
+        meta.extension = QStringLiteral("mp3");
+        QSet<QString> used;
+        used.insert(QStringLiteral("music/artist/album/01 song.mp3"));
+        QCOMPARE(lmp::assignTrackRelativePath(meta, used),
+                 QStringLiteral("Music/Artist/Album/01 Song (2).mp3"));
+    }
+};
+
+class TestPlaylists : public QObject {
+    Q_OBJECT
+private slots:
+    void wplDocumentMatchesFormat()
+    {
+        const QString xml = lmp::wplDocument(QStringLiteral("Road"),
+                                             {QStringLiteral("..\\Music\\Artist\\Album\\01 Song.mp3")});
+        QCOMPARE(xml, QStringLiteral(
+                     "<?wpl version=\"1.0\"?>\n"
+                     "<smil>\n"
+                     "    <head>\n"
+                     "        <meta name=\"Generator\" content=\"Linux Media Player -- 1.0\"/>\n"
+                     "        <meta name=\"ItemCount\" content=\"1\"/>\n"
+                     "        <author/>\n"
+                     "        <title>Road</title>\n"
+                     "    </head>\n"
+                     "    <body>\n"
+                     "        <seq>\n"
+                     "            <media src=\"..\\Music\\Artist\\Album\\01 Song.mp3\"/>\n"
+                     "        </seq>\n"
+                     "    </body>\n"
+                     "</smil>\n"));
+    }
+
+    void wplEscapesAndRoundTrips()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString mediaDir = dir.path() + QStringLiteral("/Music/A & B");
+        QVERIFY(QDir().mkpath(mediaDir));
+        const QString song = mediaDir + QStringLiteral("/01 Song.mp3");
+        QFile file(song);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("x");
+        file.close();
+        const QString playlistDir = dir.path() + QStringLiteral("/Playlists");
+        QVERIFY(QDir().mkpath(playlistDir));
+        const QString wpl = playlistDir + QStringLiteral("/Mix.wpl");
+        QString error;
+        QVERIFY(lmp::writeWplFile(wpl, QStringLiteral("A & B"),
+                                  {QStringLiteral("..\\Music\\A & B\\01 Song.mp3")}, &error));
+        const lmp::PlaylistDocument doc = lmp::readPlaylistFile(wpl);
+        QCOMPARE(doc.error, QString());
+        QCOMPARE(doc.name, QStringLiteral("A & B"));
+        QCOMPARE(doc.entries.size(), 1);
+        QCOMPARE(QFileInfo(doc.entries.first().path).absoluteFilePath(), QFileInfo(song).absoluteFilePath());
+    }
+
+    void readsUtf16M3u()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString song = dir.path() + QStringLiteral("/song.mp3");
+        QFile audio(song);
+        QVERIFY(audio.open(QIODevice::WriteOnly));
+        audio.write("x");
+        audio.close();
+        const QString text = QStringLiteral("#EXTM3U\n#EXTINF:4,Artist - Title\nsong.mp3\n");
+        QStringEncoder encoder(QStringEncoder::Utf16LE);
+        QByteArray bytes("\xff\xfe", 2);
+        bytes.append(encoder(text));
+        const QString m3u = dir.path() + QStringLiteral("/list.m3u");
+        QFile file(m3u);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(bytes);
+        file.close();
+        const lmp::PlaylistDocument doc = lmp::readPlaylistFile(m3u);
+        QCOMPARE(doc.entries.size(), 1);
+        QCOMPARE(doc.entries.first().title, QStringLiteral("Artist - Title"));
+        QCOMPARE(doc.entries.first().durationSeconds, 4);
+        QCOMPARE(QFileInfo(doc.entries.first().path).absoluteFilePath(), QFileInfo(song).absoluteFilePath());
+    }
+};
+
+class TestSync : public QObject {
+    Q_OBJECT
+private slots:
+    void copiesIntoWmpLayoutAndSkipsUnchanged()
+    {
+        QTemporaryDir library;
+        QTemporaryDir device;
+        QVERIFY(library.isValid());
+        QVERIFY(device.isValid());
+        const QString source = library.path() + QStringLiteral("/song.mp3");
+        writeBytes(source, 32);
+
+        lmp::TrackMeta track = meta(source, 32);
+        track.artworkJpeg = QByteArray::fromHex("ffd8ffd9");
+        track.playlistName = QStringLiteral("Road");
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("partner-1");
+        options.deviceName = QStringLiteral("Stick");
+
+        const lmp::SyncPlan plan = lmp::buildSyncPlan({track}, {}, options);
+        QCOMPARE(plan.fatalError, QString());
+        QCOMPARE(plan.copies.size(), 1);
+        QCOMPARE(plan.copies.first().relativePath, QStringLiteral("Music/The Band/Debut/01 Song.mp3"));
+        QCOMPARE(plan.playlists.size(), 1);
+        QCOMPARE(plan.artwork.size(), 2);
+
+        const lmp::SyncReport report = lmp::executeSyncPlan(device.path(), plan, {}, nullptr);
+        QCOMPARE(report.fatalError, QString());
+        QCOMPARE(report.copied, 1);
+        const QString song = device.path() + QStringLiteral("/Music/The Band/Debut/01 Song.mp3");
+        QVERIFY(QFile::exists(song));
+        QFile art(device.path() + QStringLiteral("/Music/The Band/Debut/Folder.jpg"));
+        QVERIFY(art.open(QIODevice::ReadOnly));
+        QCOMPARE(art.readAll(), QByteArray::fromHex("ffd8ffd9"));
+        QVERIFY(QFile::exists(device.path() + QStringLiteral("/Music/The Band/Debut/AlbumArtSmall.jpg")));
+        QVERIFY(QFile::exists(device.path() + QStringLiteral("/Playlists/Road.wpl")));
+        const QString wpl = QString::fromUtf8(readAll(device.path() + QStringLiteral("/Playlists/Road.wpl")));
+        QVERIFY(wpl.contains(QStringLiteral("..\\Music\\The Band\\Debut\\01 Song.mp3")));
+        QVERIFY(wpl.startsWith(QStringLiteral("<?wpl version=\"1.0\"?>")));
+
+        const lmp::ManifestLoad loaded = lmp::readManifest(device.path());
+        QVERIFY(loaded.error.isEmpty());
+        QVERIFY(loaded.exists);
+        const lmp::SyncPlan again = lmp::buildSyncPlan({track}, loaded.manifest, options);
+        QCOMPARE(again.copies.size(), 0);
+        QCOMPARE(again.unchanged.size(), 1);
+        QCOMPARE(again.removals.size(), 0);
+        const lmp::SyncReport second = lmp::executeSyncPlan(device.path(), again, {}, nullptr);
+        QCOMPARE(second.copied, 0);
+        QCOMPARE(second.unchanged, 1);
+        QVERIFY(QFile::exists(song));
+    }
+
+    void recopiesWhenSourceChangesAndDeletesWhenRemoved()
+    {
+        QTemporaryDir library;
+        QTemporaryDir device;
+        const QString source = library.path() + QStringLiteral("/song.mp3");
+        writeBytes(source, 16);
+        lmp::TrackMeta track = meta(source, 16);
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("partner-1");
+        lmp::executeSyncPlan(device.path(), lmp::buildSyncPlan({track}, {}, options), {}, nullptr);
+        lmp::Manifest manifest = lmp::readManifest(device.path()).manifest;
+
+        track.sourceMtime += 50;
+        const lmp::SyncPlan changed = lmp::buildSyncPlan({track}, manifest, options);
+        QCOMPARE(changed.copies.size(), 1);
+        QCOMPARE(lmp::executeSyncPlan(device.path(), changed, {}, nullptr).copied, 1);
+
+        manifest = lmp::readManifest(device.path()).manifest;
+        const lmp::SyncPlan removed = lmp::buildSyncPlan({}, manifest, options);
+        QVERIFY(removed.removals.size() >= 1);
+        const lmp::SyncReport report = lmp::executeSyncPlan(device.path(), removed, {}, nullptr);
+        QVERIFY(report.removed >= 1);
+        QVERIFY(!QFile::exists(device.path() + QStringLiteral("/Music/The Band/Debut/01 Song.mp3")));
+    }
+
+    void repairsADeletedDeviceFile()
+    {
+        QTemporaryDir library;
+        QTemporaryDir device;
+        const QString source = library.path() + QStringLiteral("/song.mp3");
+        writeBytes(source, 8);
+        lmp::TrackMeta track = meta(source, 8);
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("partner-1");
+        lmp::executeSyncPlan(device.path(), lmp::buildSyncPlan({track}, {}, options), {}, nullptr);
+        const QString song = device.path() + QStringLiteral("/Music/The Band/Debut/01 Song.mp3");
+        QVERIFY(QFile::remove(song));
+        const lmp::Manifest manifest = lmp::readManifest(device.path()).manifest;
+        const lmp::SyncPlan plan = lmp::buildSyncPlan({track}, manifest, options);
+        QCOMPARE(plan.unchanged.size(), 1);
+        const lmp::SyncReport report = lmp::executeSyncPlan(device.path(), plan, {}, nullptr);
+        QCOMPARE(report.copied, 1);
+        QVERIFY(QFile::exists(song));
+    }
+
+    void leavesUnmanagedFilesAlone()
+    {
+        QTemporaryDir library;
+        QTemporaryDir device;
+        QVERIFY(QDir().mkpath(device.path() + QStringLiteral("/Notes")));
+        const QString note = device.path() + QStringLiteral("/Notes/readme.txt");
+        writeBytes(note, 4);
+        const QString source = library.path() + QStringLiteral("/song.mp3");
+        writeBytes(source, 8);
+        lmp::TrackMeta track = meta(source, 8);
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("partner-1");
+        options.blockedRelativePaths = {QStringLiteral("Notes/readme.txt")};
+        lmp::executeSyncPlan(device.path(), lmp::buildSyncPlan({track}, {}, options), {}, nullptr);
+        const lmp::SyncPlan clear = lmp::buildSyncPlan({}, lmp::readManifest(device.path()).manifest, options);
+        lmp::executeSyncPlan(device.path(), clear, {}, nullptr);
+        QVERIFY(QFile::exists(note));
+        QCOMPARE(readAll(note).size(), 4);
+    }
+
+    void doesNotClobberAnUnmanagedFileAtTheTargetPath()
+    {
+        QTemporaryDir device;
+        QVERIFY(QDir().mkpath(device.path() + QStringLiteral("/Music/The Band/Debut")));
+        const QString occupied = device.path() + QStringLiteral("/Music/The Band/Debut/01 Song.mp3");
+        writeBytes(occupied, 3);
+        QTemporaryDir library;
+        const QString source = library.path() + QStringLiteral("/song.mp3");
+        writeBytes(source, 9);
+        lmp::TrackMeta track = meta(source, 9);
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("partner-1");
+        options.blockedRelativePaths = {QStringLiteral("Music/The Band/Debut/01 Song.mp3")};
+        const lmp::SyncPlan plan = lmp::buildSyncPlan({track}, {}, options);
+        QCOMPARE(plan.copies.first().relativePath, QStringLiteral("Music/The Band/Debut/01 Song (2).mp3"));
+        lmp::executeSyncPlan(device.path(), plan, {}, nullptr);
+        QCOMPARE(readAll(occupied).size(), 3);
+        QVERIFY(QFile::exists(device.path() + QStringLiteral("/Music/The Band/Debut/01 Song (2).mp3")));
+    }
+
+    void refusesPathsThatEscapeTheDevice()
+    {
+        QTemporaryDir device;
+        QTemporaryDir outside;
+        const QString victim = outside.path() + QStringLiteral("/secret.txt");
+        writeBytes(victim, 4);
+        lmp::SyncPlan plan;
+        plan.partnershipId = QStringLiteral("partner-1");
+        lmp::PlannedRemoval removal;
+        removal.libraryKey = QStringLiteral("evil");
+        removal.relativePath = QStringLiteral("../") + QFileInfo(victim).fileName();
+        // A relative path with .. must be rejected even when it would lexically
+        // resolve somewhere else. Use an explicit parent reference.
+        removal.relativePath = QStringLiteral("../secret.txt");
+        plan.removals.append(removal);
+        const QString root = device.path();
+        // Place a symlink inside the device that points at the outside file.
+        QFile::link(victim, root + QStringLiteral("/linked.txt"));
+        lmp::PlannedRemoval linked;
+        linked.libraryKey = QStringLiteral("link");
+        linked.relativePath = QStringLiteral("linked.txt");
+        plan.removals.append(linked);
+
+        const lmp::SyncReport report = lmp::executeSyncPlan(root, plan, {}, nullptr);
+        QVERIFY(QFile::exists(victim));
+        QCOMPARE(readAll(victim).size(), 4);
+        QVERIFY(report.errors >= 1);
+    }
+
+    void reservesSpaceAndHonorsPriority()
+    {
+        lmp::TrackMeta first = sized(QStringLiteral("big"), 600);
+        first.playlistPriority = 0;
+        first.playlistName = QStringLiteral("First");
+        lmp::TrackMeta second = sized(QStringLiteral("small"), 400);
+        second.playlistPriority = 1;
+        second.playlistName = QStringLiteral("Second");
+        lmp::SyncOptions options;
+        options.capacityBytes = 1000;
+        options.reservedPercent = 50;
+        options.partnershipId = QStringLiteral("partner-1");
+        const lmp::SyncPlan plan = lmp::buildSyncPlan({second, first}, {}, options);
+        QCOMPARE(plan.budgetBytes, 500);
+        QCOMPARE(plan.copies.size(), 1);
+        QCOMPARE(plan.copies.first().libraryKey, QStringLiteral("small"));
+        QCOMPARE(plan.skipped.size(), 1);
+        QCOMPARE(plan.skipped.first().libraryKey, QStringLiteral("big"));
+        QCOMPARE(plan.skipped.first().message, QStringLiteral("Will not fit"));
+    }
+
+    void higherPriorityWinsTheBudget()
+    {
+        lmp::TrackMeta high = sized(QStringLiteral("high"), 600);
+        high.playlistPriority = 0;
+        high.playlistName = QStringLiteral("High");
+        lmp::TrackMeta low = sized(QStringLiteral("low"), 500);
+        low.playlistPriority = 1;
+        low.playlistName = QStringLiteral("Low");
+        lmp::SyncOptions options;
+        options.capacityBytes = 1000;
+        options.partnershipId = QStringLiteral("partner-1");
+        const lmp::SyncPlan plan = lmp::buildSyncPlan({low, high}, {}, options);
+        QCOMPARE(plan.copies.size(), 1);
+        QCOMPARE(plan.copies.first().libraryKey, QStringLiteral("high"));
+        QCOMPARE(plan.skipped.first().libraryKey, QStringLiteral("low"));
+    }
+
+    void shuffleFillsOnlyWhenTheSetDoesNotFit()
+    {
+        QList<lmp::TrackMeta> tracks;
+        for (int i = 0; i < 3; ++i) {
+            tracks.append(sized(QStringLiteral("t%1").arg(i), 400));
+        }
+        lmp::SyncOptions fitting;
+        fitting.capacityBytes = 5000;
+        fitting.shuffleWhatSyncs = true;
+        fitting.shuffleSeed = 2;
+        fitting.partnershipId = QStringLiteral("partner-1");
+        const lmp::SyncPlan all = lmp::buildSyncPlan(tracks, {}, fitting);
+        QCOMPARE(all.copies.size(), 3);
+        QCOMPARE(all.skipped.size(), 0);
+
+        lmp::SyncOptions tight = fitting;
+        tight.capacityBytes = 500;
+        const lmp::SyncPlan once = lmp::buildSyncPlan(tracks, {}, tight);
+        const lmp::SyncPlan twice = lmp::buildSyncPlan(tracks, {}, tight);
+        QCOMPARE(once.copies.size(), 1);
+        QCOMPARE(once.copies.first().libraryKey, twice.copies.first().libraryKey);
+        bool differed = false;
+        for (quint32 seed = 1; seed < 30 && !differed; ++seed) {
+            tight.shuffleSeed = seed;
+            const lmp::SyncPlan sample = lmp::buildSyncPlan(tracks, {}, tight);
+            QCOMPARE(sample.copies.size(), 1);
+            QVERIFY(sample.copies.first().sizeBytes <= 500);
+            if (sample.copies.first().libraryKey != once.copies.first().libraryKey) {
+                differed = true;
+            }
+        }
+        QVERIFY(differed);
+    }
+
+    void rejectsAForeignPartnership()
+    {
+        lmp::Manifest manifest;
+        manifest.partnershipId = QStringLiteral("other-pc");
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("this-pc");
+        const lmp::SyncPlan refused = lmp::buildSyncPlan({}, manifest, options);
+        QVERIFY(!refused.fatalError.isEmpty());
+        QTemporaryDir device;
+        const lmp::SyncReport report = lmp::executeSyncPlan(device.path(), refused, {}, nullptr);
+        QCOMPARE(report.fatalError, refused.fatalError);
+        QVERIFY(!QFile::exists(device.path() + QStringLiteral("/WMPInfo.xml")));
+
+        options.takeOver = true;
+        const lmp::SyncPlan adopted = lmp::buildSyncPlan({}, manifest, options);
+        QCOMPARE(adopted.fatalError, QString());
+        QCOMPARE(adopted.partnershipId, QStringLiteral("this-pc"));
+    }
+
+    void renamesWhenTagsChangeThePath()
+    {
+        QTemporaryDir library;
+        QTemporaryDir device;
+        const QString source = library.path() + QStringLiteral("/song.mp3");
+        writeBytes(source, 12);
+        lmp::TrackMeta track = meta(source, 12);
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("partner-1");
+        lmp::executeSyncPlan(device.path(), lmp::buildSyncPlan({track}, {}, options), {}, nullptr);
+        lmp::Manifest manifest = lmp::readManifest(device.path()).manifest;
+        track.album = QStringLiteral("Later");
+        const lmp::SyncPlan moved = lmp::buildSyncPlan({track}, manifest, options);
+        QCOMPARE(moved.copies.size(), 1);
+        QCOMPARE(moved.copies.first().relativePath, QStringLiteral("Music/The Band/Later/01 Song.mp3"));
+        QVERIFY(!moved.removals.isEmpty());
+        lmp::executeSyncPlan(device.path(), moved, {}, nullptr);
+        QVERIFY(!QFile::exists(device.path() + QStringLiteral("/Music/The Band/Debut/01 Song.mp3")));
+        QVERIFY(QFile::exists(device.path() + QStringLiteral("/Music/The Band/Later/01 Song.mp3")));
+    }
+
+private:
+    static void writeBytes(const QString &path, int count)
+    {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) {
+            QFAIL("could not create a fixture file");
+        }
+        file.write(QByteArray(count, 'a'));
+    }
+
+    static QByteArray readAll(const QString &path)
+    {
+        QFile file(path);
+        file.open(QIODevice::ReadOnly);
+        return file.readAll();
+    }
+
+    static lmp::TrackMeta meta(const QString &source, int size)
+    {
+        lmp::TrackMeta track;
+        track.libraryKey = source;
+        track.sourcePath = source;
+        track.title = QStringLiteral("Song");
+        track.artist = QStringLiteral("Singer");
+        track.albumArtist = QStringLiteral("The Band");
+        track.album = QStringLiteral("Debut");
+        track.trackNumber = 1;
+        track.extension = QStringLiteral("mp3");
+        track.sizeBytes = size;
+        track.sourceMtime = QFileInfo(source).lastModified().toSecsSinceEpoch();
+        return track;
+    }
+
+    static lmp::TrackMeta sized(const QString &key, int size)
+    {
+        lmp::TrackMeta track;
+        track.libraryKey = key;
+        track.sourcePath = QStringLiteral("/library/") + key + QStringLiteral(".mp3");
+        track.title = key;
+        track.artist = QStringLiteral("Artist");
+        track.album = QStringLiteral("Album");
+        track.extension = QStringLiteral("mp3");
+        track.sizeBytes = size;
+        track.sourceMtime = 10;
+        return track;
+    }
+};
+
+class TestLibrary : public QObject {
+    Q_OBJECT
+private slots:
+    void storesTracksPlaylistsAndDevices()
+    {
+        QTemporaryDir dir;
+        lmp::Database db;
+        QString error;
+        QVERIFY(db.open(dir.path() + QStringLiteral("/library.db"), &error));
+        const qint64 folder = db.addFolder(dir.path());
+        QVERIFY(folder > 0);
+
+        lmp::TrackRecord track;
+        track.folderId = folder;
+        track.path = dir.path() + QStringLiteral("/a.mp3");
+        track.title = QStringLiteral("Alpha");
+        track.artist = QStringLiteral("Ada");
+        track.albumArtist = QStringLiteral("Ada");
+        track.album = QStringLiteral("Ones");
+        track.genre = QStringLiteral("Jazz");
+        track.trackNumber = 1;
+        track.year = 2020;
+        QVERIFY(db.upsertTrack(track) > 0);
+        lmp::TrackRecord other = track;
+        other.path = dir.path() + QStringLiteral("/b.mp3");
+        other.title = QStringLiteral("Beta");
+        other.trackNumber = 2;
+        QVERIFY(db.upsertTrack(other) > 0);
+        QCOMPARE(db.allTracks().size(), 2);
+        QCOMPARE(db.tracksForGenre(QStringLiteral("Jazz")).size(), 2);
+        QCOMPARE(db.searchTracks(QStringLiteral("Alp")).size(), 1);
+
+        const qint64 playlist = db.createPlaylist(QStringLiteral("Road"), &error);
+        QVERIFY(playlist > 0);
+        QVERIFY(db.addToPlaylist(playlist, db.trackByPath(track.path).id));
+        QVERIFY(db.addToPlaylist(playlist, db.trackByPath(other.path).id));
+        QVERIFY(db.addToPlaylist(playlist, db.trackByPath(track.path).id));
+        QCOMPARE(db.playlistItems(playlist).size(), 3);
+        QVERIFY(db.movePlaylistItem(playlist, 2, 0));
+        QCOMPARE(db.playlistItems(playlist).first().track.title, QStringLiteral("Alpha"));
+
+        QVERIFY(db.syncFolder(folder, {track}));
+        QCOMPARE(db.allTracks().size(), 1);
+
+        lmp::DeviceRecord device;
+        device.volumeKey = QStringLiteral("ABCD-1234");
+        device.displayName = QStringLiteral("Kingston");
+        device.reservedPercent = 15;
+        device.shuffleWhatSyncs = true;
+        device.autoSync = true;
+        device.partnershipId = QStringLiteral("partner-1");
+        QVERIFY(db.saveDevice(device));
+        QCOMPARE(db.device(device.volumeKey).reservedPercent, 15);
+        QVERIFY(db.device(device.volumeKey).shuffleWhatSyncs);
+        QVERIFY(db.setDevicePlaylists(device.volumeKey, {{playlist, 0}}));
+        QCOMPARE(db.devicePlaylists(device.volumeKey).first().name, QStringLiteral("Road"));
+    }
+
+    void readsWavTags()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + QStringLiteral("/clip.wav");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(wavPcm(8000, 1));
+        file.close();
+
+        TagLib::RIFF::WAV::File wav(QFile::encodeName(path).constData());
+        QVERIFY(wav.isValid());
+        auto *tag = wav.ID3v2Tag();
+        tag->setTitle("Hello");
+        tag->setArtist("Singer");
+        tag->setAlbum("Record");
+        tag->setGenre("Jazz");
+        tag->setYear(1999);
+        tag->setTrack(7);
+        auto *albumArtist = new TagLib::ID3v2::TextIdentificationFrame("TPE2", TagLib::String::UTF8);
+        albumArtist->setText(TagLib::String("The Band"));
+        tag->addFrame(albumArtist);
+        auto *disc = new TagLib::ID3v2::TextIdentificationFrame("TPOS", TagLib::String::UTF8);
+        disc->setText(TagLib::String("2/3"));
+        tag->addFrame(disc);
+        QVERIFY(wav.save());
+
+        const lmp::Tags tags = lmp::readTags(path);
+        QVERIFY(tags.ok);
+        QCOMPARE(tags.title, QStringLiteral("Hello"));
+        QCOMPARE(tags.artist, QStringLiteral("Singer"));
+        QCOMPARE(tags.albumArtist, QStringLiteral("The Band"));
+        QCOMPARE(tags.album, QStringLiteral("Record"));
+        QCOMPARE(tags.genre, QStringLiteral("Jazz"));
+        QCOMPARE(tags.year, 1999);
+        QCOMPARE(tags.trackNumber, 7);
+        QCOMPARE(tags.discNumber, 2);
+        QVERIFY(tags.durationMs >= 900);
+
+        const lmp::ScanResult scanned = lmp::scanTree(dir.path(), nullptr, {});
+        QCOMPARE(scanned.tracks.size(), 1);
+        QCOMPARE(scanned.tracks.first().tags.title, QStringLiteral("Hello"));
+    }
+
+    void dataDirHonorsOverride()
+    {
+        qputenv("LMP_DATA_DIR", "/tmp/lmp-test-data");
+        QCOMPARE(lmp::dataDirectory(), QStringLiteral("/tmp/lmp-test-data"));
+        qunsetenv("LMP_DATA_DIR");
+        QVERIFY(lmp::dataDirectory().endsWith(QStringLiteral("/lmp")));
+    }
+
+private:
+    static QByteArray wavPcm(int sampleRate, int seconds)
+    {
+        const int samples = sampleRate * seconds;
+        const int dataSize = samples * 2;
+        QByteArray bytes;
+        auto u32 = [&](quint32 value) {
+            bytes.append(char(value & 0xff));
+            bytes.append(char((value >> 8) & 0xff));
+            bytes.append(char((value >> 16) & 0xff));
+            bytes.append(char((value >> 24) & 0xff));
+        };
+        auto u16 = [&](quint16 value) {
+            bytes.append(char(value & 0xff));
+            bytes.append(char((value >> 8) & 0xff));
+        };
+        bytes.append("RIFF");
+        u32(36 + dataSize);
+        bytes.append("WAVE");
+        bytes.append("fmt ");
+        u32(16);
+        u16(1);
+        u16(1);
+        u32(sampleRate);
+        u32(sampleRate * 2);
+        u16(2);
+        u16(16);
+        bytes.append("data");
+        u32(dataSize);
+        bytes.append(QByteArray(dataSize, '\0'));
+        return bytes;
+    }
+};
+
+class TestDevices : public QObject {
+    Q_OBJECT
+private slots:
+    void parsesMountsAndLsblk()
+    {
+        const auto mounts = lmp::parseProcMounts(
+            QStringLiteral("/dev/sdb1 /run/media/user/My\\040Disk vfat rw 0 0\n"));
+        QCOMPARE(mounts.size(), 1);
+        QCOMPARE(mounts.first().mountPoint, QStringLiteral("/run/media/user/My Disk"));
+        QCOMPARE(mounts.first().fsType, QStringLiteral("vfat"));
+        QCOMPARE(lmp::diskParentName(QStringLiteral("sdb1")), QStringLiteral("sdb"));
+        QCOMPARE(lmp::diskParentName(QStringLiteral("nvme0n1p2")), QStringLiteral("nvme0n1"));
+        QCOMPARE(lmp::diskParentName(QStringLiteral("mmcblk0p1")), QStringLiteral("mmcblk0"));
+        QVERIFY(lmp::looksRemovable(false, false, QStringLiteral("usb"), false, QString()));
+        QVERIFY(!lmp::looksRemovable(false, false, QStringLiteral("sata"), false, QString()));
+        QVERIFY(lmp::mountPointExcluded(QStringLiteral("/")));
+        QVERIFY(!lmp::mountPointExcluded(QStringLiteral("/run/media/user/DISK")));
+        QVERIFY(!lmp::filesystemEligible(QStringLiteral("tmpfs")));
+        QVERIFY(lmp::filesystemEligible(QStringLiteral("exfat")));
+
+        const QByteArray json = R"({
+          "blockdevices": [{
+            "name": "sdb", "path": "/dev/sdb", "type": "disk", "rm": true, "tran": "usb",
+            "mountpoint": null,
+            "children": [{
+              "name": "sdb1", "path": "/dev/sdb1", "type": "part", "rm": true, "tran": "usb",
+              "fstype": "vfat", "label": "KINGSTON", "uuid": "ABCD-1234",
+              "mountpoint": "/run/media/user/KINGSTON"
+            }]
+          }]
+        })";
+        const auto volumes = lmp::parseLsblkJson(json);
+        QCOMPARE(volumes.size(), 1);
+        QCOMPARE(volumes.first().volumeKey, QStringLiteral("ABCD-1234"));
+        QCOMPARE(volumes.first().label, QStringLiteral("KINGSTON"));
+        QCOMPARE(volumes.first().parentDevice, QStringLiteral("/dev/sdb"));
+        QCOMPARE(volumes.first().mountPoint, QStringLiteral("/run/media/user/KINGSTON"));
+    }
+};
+
+int main(int argc, char **argv)
+{
+    int status = 0;
+    TestNaming naming;
+    status |= QTest::qExec(&naming, argc, argv);
+    TestPlaylists playlists;
+    status |= QTest::qExec(&playlists, argc, argv);
+    TestSync sync;
+    status |= QTest::qExec(&sync, argc, argv);
+    TestLibrary library;
+    status |= QTest::qExec(&library, argc, argv);
+    TestDevices devices;
+    status |= QTest::qExec(&devices, argc, argv);
+    return status;
+}
+
+#include "test_main.moc"
