@@ -5,12 +5,14 @@
 #include "Session.h"
 
 #include <QApplication>
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QCommandLineParser>
 #include <QTimer>
 
 int main(int argc, char *argv[])
 {
+    QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
     QApplication application(argc, argv);
     QApplication::setApplicationName(QStringLiteral("lmp"));
     QApplication::setApplicationDisplayName(QStringLiteral("Linux Media Player"));
@@ -28,7 +30,7 @@ int main(int argc, char *argv[])
                                   QStringLiteral("file"));
     parser.addOption(screenshot);
     QCommandLineOption view(QStringLiteral("view"),
-                            QStringLiteral("View to capture with --screenshot: library, now-playing, sync, options, or about."),
+                            QStringLiteral("View to capture with --screenshot: library, now-playing, sync, options, about, or youtube."),
                             QStringLiteral("name"));
     parser.addOption(view);
     QCommandLineOption play(QStringLiteral("play"),

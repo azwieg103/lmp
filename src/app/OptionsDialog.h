@@ -92,7 +92,6 @@ private:
     QLineEdit *googleClientId_ = nullptr;
     QLineEdit *googleSecret_ = nullptr;
     QCheckBox *googleYouTube_ = nullptr;
-    QCheckBox *googlePhotos_ = nullptr;
     QCheckBox *googleAuto_ = nullptr;
     QSpinBox *googleMinutes_ = nullptr;
     QCheckBox *googleLiked_ = nullptr;

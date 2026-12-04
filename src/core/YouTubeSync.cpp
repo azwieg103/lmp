@@ -2,6 +2,10 @@
 
 #include "YouTubeSync.h"
 
+#include <QJsonArray>
+#include <QSet>
+#include <QUrlQuery>
+
 #include <QCryptographicHash>
 #include <QRandomGenerator>
 #include <QUrl>
@@ -264,7 +268,92 @@ QByteArray pkceChallengeS256(const QByteArray &verifier)
 
 QString youtubeScope()
 {
-    return QStringLiteral("https://www.googleapis.com/auth/youtube");
+    return QStringLiteral("https://www.googleapis.com/auth/youtube.readonly");
+}
+
+QStringList googleAccountScopes(bool youtube)
+{
+    if (!youtube) {
+        return {};
+    }
+    return {QStringLiteral("openid"), QStringLiteral("email"), youtubeScope()};
+}
+
+QString expectedGoogleScopes()
+{
+    return googleAccountScopes(true).join(QLatin1Char(' '));
+}
+
+QString youtubeWatchUrl(const QString &videoId)
+{
+    return QStringLiteral("https://www.youtube.com/watch?v=%1").arg(videoId.trimmed());
+}
+
+QString youtubeVideoIdFromUrl(const QString &text)
+{
+    const QUrl url(text.trimmed());
+    const QString host = url.host().toLower();
+    if (host.contains(QLatin1String("youtu.be"))) {
+        QString id = url.path();
+        if (id.startsWith(QLatin1Char('/'))) {
+            id.remove(0, 1);
+        }
+        const int slash = id.indexOf(QLatin1Char('/'));
+        return slash >= 0 ? id.left(slash) : id;
+    }
+    if (host.contains(QLatin1String("youtube.com"))) {
+        const QString fromQuery = QUrlQuery(url).queryItemValue(QStringLiteral("v"));
+        if (!fromQuery.isEmpty()) {
+            return fromQuery;
+        }
+        const QString path = url.path();
+        const QStringList prefixes = {QStringLiteral("/embed/"), QStringLiteral("/shorts/"), QStringLiteral("/live/")};
+        for (const QString &prefix : prefixes) {
+            if (path.startsWith(prefix)) {
+                QString id = path.mid(prefix.size());
+                const int slash = id.indexOf(QLatin1Char('/'));
+                return slash >= 0 ? id.left(slash) : id;
+            }
+        }
+    }
+    return {};
+}
+
+QString youtubeThumbnailUrl(const QString &videoId)
+{
+    return QStringLiteral("https://i.ytimg.com/vi/%1/hqdefault.jpg").arg(videoId.trimmed());
+}
+
+YoutubeImportPlan planYoutubeImport(const QStringList &previousIds, const QList<YoutubeImportItem> &remote)
+{
+    YoutubeImportPlan plan;
+    QSet<QString> before;
+    for (const QString &id : previousIds) {
+        if (!id.isEmpty()) {
+            before.insert(id);
+        }
+    }
+    QSet<QString> after;
+    for (const YoutubeImportItem &item : remote) {
+        if (item.videoId.isEmpty() || after.contains(item.videoId)) {
+            continue;
+        }
+        after.insert(item.videoId);
+        plan.ordered.append(item);
+        if (!before.contains(item.videoId)) {
+            ++plan.added;
+        }
+    }
+    for (const QString &id : before) {
+        if (!after.contains(id)) {
+            ++plan.removed;
+        }
+    }
+    plan.report = QStringLiteral("Added %1, removed %2. %3 videos, in YouTube's order.")
+                      .arg(plan.added)
+                      .arg(plan.removed)
+                      .arg(plan.ordered.size());
+    return plan;
 }
 
 GoogleOAuthClient resolveGoogleOAuthClient(const QString &overrideId, const QString &overrideSecret,

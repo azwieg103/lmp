@@ -4,10 +4,10 @@ Linux Media Player (LMP) is a classic-style desktop music and video player for A
 
 **No warranty or support is provided.** Packages from this repository are supplied as-is.
 
-Current release **1.3.1** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
+Current release **1.4.0** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
 
 ```bash
-sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.3.1-ZWIEGNET.1.el10/lmp-1.3.1-ZWIEGNET.1.el10.x86_64.rpm
+sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.4.0-ZWIEGNET.1.el10/lmp-1.4.0-ZWIEGNET.1.el10.x86_64.rpm
 ```
 
 ![Linux Media Player library](docs/lmp-library.png)
@@ -18,6 +18,7 @@ The volume slider runs from 0 to 200 percent (100, 125, 150, or 200 in Options).
 
 ## Changelog
 
+- **1.4.0** — YouTube sync is one way, from YouTube into the library. Those videos play in the center with the official YouTube player. The right pane shows the thumbnail, title, and channel. Google Photos is gone.
 - **1.3.1** — Sign in with Google from the browser. The package can include the desktop OAuth client, so there is no client ID to paste. The playing video is drawn in the center and in Now Playing from the same frames. The About window stays readable at high display scaling.
 - **1.3.0** — Two-way YouTube playlist sync, and a stream-only Google Photos viewer. YouTube videos stay on YouTube. Photos you pick are shown in memory and are not saved.
 - **1.2.10** — Video with a picture stream is drawn in the center instead of the album-art panel, with a thumbnail in Now Playing. The 10-second skip buttons fit their labels. The launcher icon is `com.zwiegnet.lmp`.
@@ -206,13 +207,13 @@ Corrected titles, artists, album names, numbers, year, and genre are stored in t
 
 ## Google account
 
-Options → Google Account is a browser sign-in. Turn on **YouTube playlists**, **Google Photos**, or both, and click **Sign in with Google**. The system browser opens. Approve access, then return to Linux Media Player. The page shows the account email. **Sign out** clears it. The refresh token stays in KWallet or GNOME Keyring. The Photos Picker permission is requested only when Google Photos is turned on, including when you sign in again after YouTube was already connected.
+Options → Google Account is a browser sign-in. Turn on **YouTube playlists** and click **Sign in with Google**. The system browser opens. Approve read-only access, then return to Linux Media Player. The page shows the account email. **Sign out** clears it. The refresh token stays in KWallet or GNOME Keyring. A sign-in saved by an older release is dropped once, and LMP asks you to sign in again, because the permission is now read-only.
 
 The published package carries the project's OAuth desktop client, so you do not paste a client ID or secret. A build that was made without that client says so on this page. **Advanced** is collapsed. Open it only to use a different desktop client of your own. Clear the client ID there to return to the built-in client. Sign-in still uses PKCE and a `http://127.0.0.1` redirect.
 
-YouTube sync is two-way for playlist membership only. A local song is searched as `artist - title`. Official, Topic, and VEVO results that are within 15 seconds of the track length are used automatically. Weaker matches ask first. The video stays on YouTube. Songs that exist only on YouTube stay in the playlist as grey **YouTube only** rows and open in the browser. They are not downloaded. If both sides changed since the last sync, LMP keeps the union and says so. Search uses 100 units of the 10,000-unit daily quota, and results are cached. When the quota is gone, sync stops with “YouTube quota reached, resume tomorrow.”
+**Tools → Sync from YouTube now** copies the YouTube playlists you tick. **Sync from YouTube when Linux Media Player starts** repeats that copy without asking. Each one becomes a playlist named `YouTube - <name>`, saved as an `.m3u8` under the playlist folder (normally `/data/Music/Playlists` when that directory can be written, otherwise `~/Music/Playlists`). Each line is `https://www.youtube.com/watch?v=` plus the video ID, with the title and channel in `#EXTINF`. The next sync adds videos that appeared, drops videos that were removed on YouTube, and keeps YouTube's order. Playlists you made in LMP are not changed, and nothing is uploaded.
 
-Google Photos is a viewer, not a library sync. Since March 2025, third-party apps cannot index a Google Photos library. The Photos Library API no longer sees the albums and media you already have, so LMP does not browse, upload, or download that library. **Library → Pictures → Google Photos** and **Choose from Google Photos...** open Google's picker in the browser. You choose the photos and videos. LMP then shows thumbnails in the middle and plays the one you open. A photo is streamed into the center. A video is streamed into the player, with the same transport controls as a local video. The picture bytes stay in memory, with a size cap, for this run only. There is no Save, Export, or Sync action, and nothing is written to disk or sent back to Google. The addresses Google hands back last about 60 minutes. After that the view says **Google session expired - choose again**. Signing out clears the session.
+Double-click a YouTube row to play it in the center. The player is the official YouTube player, so the video is not downloaded. Play, pause, stop, previous, next, the 10-second skips, the seek bar, and volume all drive that player. Volume for a YouTube video stops at 100 percent, which is the player's own limit. The right Now Playing box shows the thumbnail, title, and channel. If the owner has blocked playback in another app, the center says so and offers **Open on YouTube**. Listing playlists uses the daily YouTube quota. When it is gone, sync stops with “YouTube quota reached, resume tomorrow.”
 
 ## What is not implemented
 
@@ -229,16 +230,17 @@ On AlmaLinux 10, enable CRB (TagLib's headers live there) and install the toolch
 ```bash
 sudo dnf install dnf-plugins-core
 sudo dnf config-manager --set-enabled crb
+sudo dnf install epel-release
 sudo dnf install gcc-c++ make cmake pkgconf-pkg-config \
-  qt6-qtbase-devel gstreamer1-devel gstreamer1-plugins-base-devel \
-  gstreamer1-plugins-base gstreamer1-plugins-good taglib-devel
+  qt6-qtbase-devel qt6-qtwebengine-devel gstreamer1-devel gstreamer1-plugins-base-devel \
+  gstreamer1-plugins-base gstreamer1-plugins-good taglib-devel qtkeychain-qt6-devel
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
 sudo cmake --install build
 ```
 
-Runtime packages for playback are `qt6-qtbase`, `qt6-qtbase-gui`, `gstreamer1`, `gstreamer1-plugins-base`, and `gstreamer1-plugins-good`. `udisks2` is used by **Eject**.
+Runtime packages for playback are `qt6-qtbase`, `qt6-qtbase-gui`, `qt6-qtwebengine`, `gstreamer1`, `gstreamer1-plugins-base`, and `gstreamer1-plugins-good`. `qt6-qtwebengine` is in EPEL 10. AlmaLinux 10 AppStream does not ship it. `udisks2` is used by **Eject**.
 
 A local build on another distribution needs the same libraries (Qt 6.4 or newer, GStreamer 1, TagLib 1.13). The unit tests do not need a display or a sound device. A local build has no built-in Google client unless you pass `-DLMP_GOOGLE_CLIENT_ID` and `-DLMP_GOOGLE_CLIENT_SECRET`. Do not commit those values.
 
@@ -247,9 +249,9 @@ A local build on another distribution needs the same libraries (Qt 6.4 or newer,
 Users of the published RPM click **Sign in with Google**. The client ID and secret are injected when GitHub Actions builds the RPM. They are not in this repository. Do this once:
 
 1. Open [Google Cloud Console](https://console.cloud.google.com/) and create or select a project, for example `Linux Media Player`.
-2. **APIs & Services → Library**. Enable **YouTube Data API v3**. Enable **Photos Picker API** (`photospicker.googleapis.com`).
+2. **APIs & Services → Library**. Enable **YouTube Data API v3**.
 3. **APIs & Services → OAuth consent screen**. Choose **External**. Set the app name to `Linux Media Player`, and set the user support email and developer contact to your address. If Google asks for an app home page, use `https://github.com/azwieg103/lmp`.
-4. Add these scopes: `openid`, `email` (`https://www.googleapis.com/auth/userinfo.email`), `https://www.googleapis.com/auth/youtube`, and `https://www.googleapis.com/auth/photospicker.mediaitems.readonly`.
+4. Add these scopes: `openid`, `email` (`https://www.googleapis.com/auth/userinfo.email`), and `https://www.googleapis.com/auth/youtube.readonly`.
 5. Add every Google account that should sign in as a **test user**. While the consent screen stays in **Testing**, only those accounts can sign in, and their refresh tokens expire after 7 days, so they sign in again. The YouTube scope is restricted. Publishing the app to everyone needs Google's OAuth verification. Testing plus test users is the setup that works before that review.
 6. **APIs & Services → Credentials → Create credentials → OAuth client ID**. Application type: **Desktop app**. Name: `Linux Media Player`. Create it and copy the client ID and client secret. A desktop client does not need a redirect URI. Linux Media Player uses PKCE and `http://127.0.0.1:<port>/`.
 7. On GitHub, open this repository's **Settings → Secrets and variables → Actions** and add two repository secrets: `LMP_GOOGLE_CLIENT_ID` and `LMP_GOOGLE_CLIENT_SECRET`. Do not commit either value. The next RPM build on `main` passes them into CMake. A build without the secrets still succeeds; that package shows the "no built-in Google sign-in client" message and can use **Advanced**.
@@ -261,9 +263,10 @@ Google treats a desktop client secret as non-confidential. It still stays out of
 Releases are AlmaLinux 10 RPMs, using the same layout as the GnuCOBOL packages in `azwieg103/gnucobol`: the spec is in `packaging/`, `scripts/build-rpm.sh` drives `rpmbuild`, and `.github/workflows/build-rpm.yml` builds in an `almalinux:10` container. The release field is `ZWIEGNET.N.el10`. A local build uses `ZWIEGNET.1.el10`. The workflow reads published GitHub releases and picks the next `N` for that version. There is no separate upstream snapshot; this repository is the source.
 
 ```bash
+sudo dnf install epel-release
 sudo dnf install gcc-c++ make cmake pkgconf-pkg-config rpm-build \
-  qt6-qtbase-devel gstreamer1-devel gstreamer1-plugins-base-devel \
-  taglib-devel desktop-file-utils
+  qt6-qtbase-devel qt6-qtwebengine-devel gstreamer1-devel gstreamer1-plugins-base-devel \
+  taglib-devel desktop-file-utils qtkeychain-qt6-devel
 # taglib-devel is in CRB:
 sudo dnf config-manager --set-enabled crb
 bash scripts/build-rpm.sh

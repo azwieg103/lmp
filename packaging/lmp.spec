@@ -15,11 +15,13 @@ BuildRequires:  gstreamer1-plugins-base-devel
 BuildRequires:  taglib-devel
 BuildRequires:  desktop-file-utils
 BuildRequires:  qtkeychain-qt6-devel
+BuildRequires:  qt6-qtwebengine-devel
 
 Requires:       qt6-qtbase
 Requires:       qt6-qtbase-gui
 Requires:       qt6-qtwayland
 Requires:       qtkeychain-qt6
+Requires:       qt6-qtwebengine
 Requires:       libsecret
 Requires:       taglib
 Requires:       gstreamer1
@@ -99,6 +101,10 @@ update-desktop-database %{_datadir}/applications || :
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.4.0-1
+- Copy YouTube playlists into the library, read-only. Local playlists are left alone.
+- Play those videos in the window with the official YouTube player, and show the thumbnail beside the title and channel.
+- Drop Google Photos and any saved sign-in that could change YouTube or open Photos.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.3.1-1
 - Sign in with Google from the browser. The package can carry a desktop OAuth client injected at build time.
 - Show the playing video in the center and in the Now Playing pane from the same frames.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "GoogleClient.h"
+#include "YouTubeSync.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -92,6 +93,14 @@ QList<YtPlaylistItem> parseYoutubePlaylistItems(const QByteArray &json, QString 
         const QJsonObject snippet = item.value(QStringLiteral("snippet")).toObject();
         row.title = snippet.value(QStringLiteral("title")).toString();
         row.channel = snippet.value(QStringLiteral("videoOwnerChannelTitle")).toString();
+        if (row.channel.isEmpty()) {
+            row.channel = snippet.value(QStringLiteral("channelTitle")).toString();
+        }
+        const QJsonObject thumbs = snippet.value(QStringLiteral("thumbnails")).toObject();
+        row.thumbnail = thumbs.value(QStringLiteral("high")).toObject().value(QStringLiteral("url")).toString();
+        if (row.thumbnail.isEmpty()) {
+            row.thumbnail = thumbs.value(QStringLiteral("medium")).toObject().value(QStringLiteral("url")).toString();
+        }
         row.position = snippet.value(QStringLiteral("position")).toInt();
         row.videoId = snippet.value(QStringLiteral("resourceId")).toObject().value(QStringLiteral("videoId")).toString();
         if (row.videoId.isEmpty()) {
@@ -104,64 +113,23 @@ QList<YtPlaylistItem> parseYoutubePlaylistItems(const QByteArray &json, QString 
     return list;
 }
 
-QList<YoutubeCandidate> parseYoutubeSearch(const QByteArray &json)
-{
-    QList<YoutubeCandidate> list;
-    for (const QJsonValue &value : objectOf(json).value(QStringLiteral("items")).toArray()) {
-        const QJsonObject item = value.toObject();
-        YoutubeCandidate hit;
-        hit.videoId = item.value(QStringLiteral("id")).toObject().value(QStringLiteral("videoId")).toString();
-        hit.title = item.value(QStringLiteral("snippet")).toObject().value(QStringLiteral("title")).toString();
-        hit.channel = item.value(QStringLiteral("snippet")).toObject().value(QStringLiteral("channelTitle")).toString();
-        if (!hit.videoId.isEmpty()) {
-            list.append(hit);
-        }
-    }
-    return list;
-}
-
 QList<YtVideoInfo> parseYoutubeVideos(const QByteArray &json)
 {
     QList<YtVideoInfo> list;
     for (const QJsonValue &value : objectOf(json).value(QStringLiteral("items")).toArray()) {
         const QJsonObject item = value.toObject();
-        YtVideoInfo info;
-        info.videoId = item.value(QStringLiteral("id")).toString();
-        info.title = item.value(QStringLiteral("snippet")).toObject().value(QStringLiteral("title")).toString();
-        info.channel = item.value(QStringLiteral("snippet")).toObject().value(QStringLiteral("channelTitle")).toString();
-        info.durationMs = parseIso8601DurationMs(
+        YtVideoInfo row;
+        row.videoId = item.value(QStringLiteral("id")).toString();
+        const QJsonObject snippet = item.value(QStringLiteral("snippet")).toObject();
+        row.title = snippet.value(QStringLiteral("title")).toString();
+        row.channel = snippet.value(QStringLiteral("channelTitle")).toString();
+        row.durationMs = parseIso8601DurationMs(
             item.value(QStringLiteral("contentDetails")).toObject().value(QStringLiteral("duration")).toString());
-        if (!info.videoId.isEmpty()) {
-            list.append(info);
+        if (!row.videoId.isEmpty()) {
+            list.append(row);
         }
     }
     return list;
-}
-
-QByteArray youtubeInsertBody(const QString &playlistId, const QString &videoId)
-{
-    QJsonObject resource;
-    resource.insert(QStringLiteral("kind"), QStringLiteral("youtube#video"));
-    resource.insert(QStringLiteral("videoId"), videoId);
-    QJsonObject snippet;
-    snippet.insert(QStringLiteral("playlistId"), playlistId);
-    snippet.insert(QStringLiteral("resourceId"), resource);
-    QJsonObject root;
-    root.insert(QStringLiteral("snippet"), snippet);
-    return QJsonDocument(root).toJson(QJsonDocument::Compact);
-}
-
-QByteArray youtubeCreatePlaylistBody(const QString &title)
-{
-    QJsonObject snippet;
-    snippet.insert(QStringLiteral("title"), title);
-    snippet.insert(QStringLiteral("description"), QStringLiteral("Linux Media Player"));
-    QJsonObject status;
-    status.insert(QStringLiteral("privacyStatus"), QStringLiteral("private"));
-    QJsonObject root;
-    root.insert(QStringLiteral("snippet"), snippet);
-    root.insert(QStringLiteral("status"), status);
-    return QJsonDocument(root).toJson(QJsonDocument::Compact);
 }
 
 GoogleClient::GoogleClient(HttpTransport *transport)
@@ -333,148 +301,31 @@ QList<YtPlaylistItem> GoogleClient::youtubeItems(const QString &playlistId)
     return all;
 }
 
-QList<YoutubeCandidate> GoogleClient::youtubeSearch(const QString &queryText, qint64 wantedMs)
+QList<YtVideoInfo> GoogleClient::youtubeVideoDetails(const QStringList &ids)
 {
-    QUrl url(QStringLiteral("https://www.googleapis.com/youtube/v3/search"));
-    QUrlQuery query;
-    query.addQueryItem(QStringLiteral("part"), QStringLiteral("snippet"));
-    query.addQueryItem(QStringLiteral("type"), QStringLiteral("video"));
-    query.addQueryItem(QStringLiteral("maxResults"), QStringLiteral("5"));
-    query.addQueryItem(QStringLiteral("q"), queryText);
-    url.setQuery(query);
-    const HttpReply reply = call(QStringLiteral("GET"), url, {}, {}, {}, YoutubeQuota::kSearchCost);
-    if (!status_.error.isEmpty()) {
-        return {};
-    }
-    QList<YoutubeCandidate> hits = parseYoutubeSearch(reply.body);
-    if (hits.isEmpty()) {
-        return {};
-    }
-    QStringList ids;
-    for (const YoutubeCandidate &hit : hits) {
-        ids.append(hit.videoId);
-    }
-    QUrl videos(QStringLiteral("https://www.googleapis.com/youtube/v3/videos"));
-    QUrlQuery videoQuery;
-    videoQuery.addQueryItem(QStringLiteral("part"), QStringLiteral("contentDetails,snippet"));
-    videoQuery.addQueryItem(QStringLiteral("id"), ids.join(QLatin1Char(',')));
-    videos.setQuery(videoQuery);
-    const HttpReply detail = call(QStringLiteral("GET"), videos, {}, {}, {}, YoutubeQuota::kListCost);
-    if (status_.error.isEmpty()) {
-        const QList<YtVideoInfo> infos = parseYoutubeVideos(detail.body);
-        for (YoutubeCandidate &hit : hits) {
-            for (const YtVideoInfo &info : infos) {
-                if (info.videoId == hit.videoId) {
-                    hit.durationMs = info.durationMs;
-                    if (!info.channel.isEmpty()) {
-                        hit.channel = info.channel;
-                    }
-                }
+    QList<YtVideoInfo> all;
+    for (int offset = 0; offset < ids.size(); offset += 50) {
+        QStringList slice;
+        for (int index = offset; index < ids.size() && index < offset + 50; ++index) {
+            if (!ids.at(index).isEmpty()) {
+                slice.append(ids.at(index));
             }
         }
-    }
-    const YoutubeCandidate best = pickYoutubeCandidate(hits, wantedMs);
-    QList<YoutubeCandidate> scored;
-    for (YoutubeCandidate hit : hits) {
-        hit.confidence = youtubeMatchConfidence(hit.channel, wantedMs, hit.durationMs);
-        hit.needsReview = hit.confidence < 75 || !durationWithinFifteenSeconds(wantedMs, hit.durationMs);
-        scored.append(hit);
-    }
-    Q_UNUSED(best);
-    return scored;
-}
-
-QString GoogleClient::createYoutubePlaylist(const QString &title)
-{
-    QUrl url(QStringLiteral("https://www.googleapis.com/youtube/v3/playlists"));
-    QUrlQuery query;
-    query.addQueryItem(QStringLiteral("part"), QStringLiteral("snippet,status"));
-    url.setQuery(query);
-    const HttpReply reply = call(QStringLiteral("POST"), url, youtubeCreatePlaylistBody(title),
-                                 QByteArray("application/json"), {}, YoutubeQuota::kWriteCost);
-    if (!status_.error.isEmpty()) {
-        return {};
-    }
-    return objectOf(reply.body).value(QStringLiteral("id")).toString();
-}
-
-QString GoogleClient::insertYoutubeItem(const QString &playlistId, const QString &videoId)
-{
-    QUrl url(QStringLiteral("https://www.googleapis.com/youtube/v3/playlistItems"));
-    QUrlQuery query;
-    query.addQueryItem(QStringLiteral("part"), QStringLiteral("snippet"));
-    url.setQuery(query);
-    const HttpReply reply = call(QStringLiteral("POST"), url, youtubeInsertBody(playlistId, videoId),
-                                 QByteArray("application/json"), {}, YoutubeQuota::kWriteCost);
-    if (!status_.error.isEmpty()) {
-        return {};
-    }
-    return objectOf(reply.body).value(QStringLiteral("id")).toString();
-}
-
-bool GoogleClient::deleteYoutubeItem(const QString &playlistItemId)
-{
-    QUrl url(QStringLiteral("https://www.googleapis.com/youtube/v3/playlistItems"));
-    QUrlQuery query;
-    query.addQueryItem(QStringLiteral("id"), playlistItemId);
-    url.setQuery(query);
-    call(QStringLiteral("DELETE"), url, {}, {}, {}, YoutubeQuota::kWriteCost);
-    return status_.error.isEmpty();
-}
-
-PickerSession GoogleClient::startPicker()
-{
-    const HttpReply reply = call(QStringLiteral("POST"), QUrl(QStringLiteral("https://photospicker.googleapis.com/v1/sessions")),
-                                 QByteArray("{}"), QByteArray("application/json"), {}, 0);
-    PickerSession session = parsePickerSession(reply.body);
-    if (!status_.error.isEmpty()) {
-        session.error = status_.error;
-        session.pickerUri.clear();
-    }
-    return session;
-}
-
-PickerSession GoogleClient::pollPicker(const QString &sessionId)
-{
-    const HttpReply reply = call(QStringLiteral("GET"),
-                                 QUrl(QStringLiteral("https://photospicker.googleapis.com/v1/sessions/%1").arg(sessionId)), {}, {},
-                                 {}, 0);
-    PickerSession session = parsePickerSession(reply.body);
-    if (!status_.error.isEmpty()) {
-        session.error = status_.error;
-    }
-    return session;
-}
-
-QList<PickedMedia> GoogleClient::pickerItems(const QString &sessionId)
-{
-    QList<PickedMedia> all;
-    QString page;
-    do {
-        QUrl url(QStringLiteral("https://photospicker.googleapis.com/v1/mediaItems"));
-        QUrlQuery query;
-        query.addQueryItem(QStringLiteral("sessionId"), sessionId);
-        query.addQueryItem(QStringLiteral("pageSize"), QStringLiteral("100"));
-        if (!page.isEmpty()) {
-            query.addQueryItem(QStringLiteral("pageToken"), page);
+        if (slice.isEmpty()) {
+            continue;
         }
+        QUrl url(QStringLiteral("https://www.googleapis.com/youtube/v3/videos"));
+        QUrlQuery query;
+        query.addQueryItem(QStringLiteral("part"), QStringLiteral("contentDetails,snippet"));
+        query.addQueryItem(QStringLiteral("id"), slice.join(QLatin1Char(',')));
         url.setQuery(query);
-        const HttpReply reply = call(QStringLiteral("GET"), url, {}, {}, {}, 0);
+        const HttpReply reply = call(QStringLiteral("GET"), url, {}, {}, {}, YoutubeQuota::kListCost);
         if (!status_.error.isEmpty()) {
             return all;
         }
-        all += parsePickerMedia(reply.body, &page);
-    } while (!page.isEmpty());
-    return all;
-}
-
-QByteArray GoogleClient::fetchAuthorized(const QUrl &url)
-{
-    const HttpReply reply = call(QStringLiteral("GET"), url, {}, {}, {}, 0);
-    if (!status_.error.isEmpty()) {
-        return {};
+        all += parseYoutubeVideos(reply.body);
     }
-    return reply.body;
+    return all;
 }
 
 } // namespace lmp

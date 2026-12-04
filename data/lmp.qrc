@@ -2,4 +2,7 @@
     <qresource prefix="/brand">
         <file alias="lmp-icon.png">brand/lmp-icon.png</file>
     </qresource>
+    <qresource prefix="/youtube">
+        <file alias="player.html">youtube-player.html</file>
+    </qresource>
 </RCC>

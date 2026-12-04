@@ -71,11 +71,12 @@ struct Settings {
 
     QString googleClientId;
     bool googleYouTube = false;
-    bool googlePhotos = false;
     bool googleYouTubeAuto = false;
     int googleYouTubeMinutes = 0;
     bool googleIncludeLiked = false;
     QString googleAccountLabel;
+    QString googleAuthScopes;
+    QStringList googleYoutubePlaylistIds;
 
     static Settings defaults();
     static Settings load(QSettings &store);
