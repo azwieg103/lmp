@@ -1,4 +1,4 @@
-.TH LMP 1 "December 2026" "lmp 1.0.0" "Linux Media Player"
+.TH LMP 1 "December 2026" "lmp 1.1.0" "Linux Media Player"
 .SH NAME
 lmp \- play a music library and sync it to a USB drive
 .SH SYNOPSIS
@@ -39,7 +39,22 @@ to watch a directory tree. LMP reads artist, album, album artist, genre, year,
 track number, disc number, and embedded artwork, then stores the result under
 the XDG data directory.
 .PP
-Double-click a track to play it. The Play tab shows the current queue. Shuffle
+Right-click an album and choose
+.B "Find album info"
+to pick a MusicBrainz release, or
+.B "Update album art"
+to take the best front cover automatically.
+.B "Tools > Update missing album art"
+does that for every album that has no artwork.
+Lookups use MusicBrainz and the Cover Art Archive, at most one request per second, and can be turned off in
+.BR "Tools > Options" .
+Automatic lookup after a library scan only fills the cache. An explicit update also writes
+.I Folder.jpg
+and
+.I AlbumArtSmall.jpg
+next to that album's files. Device sync writes those same two names into the album folder on the device.
+.PP
+Double-click a track to play it. The Play tab shows the current queue and its cover. Shuffle
 and repeat on the playback bar apply to that queue, not to device sync.
 .PP
 Drag tracks onto the Sync tab, or choose
@@ -70,7 +85,8 @@ Window geometry, volume, shuffle, repeat, and whether folders are rescanned
 at startup.
 .TP
 .I $XDG_CACHE_HOME/lmp/
-Cached embedded artwork.
+Cached embedded artwork and covers downloaded from the Cover Art Archive
+.RI ( coverart/ ).
 .TP
 .I <device>/Music/<Album Artist>/<Album>/<NN Title>.<ext>
 On-device audio layout. See

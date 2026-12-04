@@ -30,7 +30,7 @@ QString formatBytes(qint64 bytes)
 
 } // namespace
 
-OptionsDialog::OptionsDialog(const QStringList &folders, bool rescanOnStartup, QWidget *parent)
+OptionsDialog::OptionsDialog(const QStringList &folders, bool rescanOnStartup, bool onlineArt, QWidget *parent)
     : QDialog(parent)
 {
     setWindowTitle(QStringLiteral("Options"));
@@ -50,6 +50,9 @@ OptionsDialog::OptionsDialog(const QStringList &folders, bool rescanOnStartup, Q
     rescan_ = new QCheckBox(QStringLiteral("Rescan library folders when LMP starts"), this);
     rescan_->setChecked(rescanOnStartup);
     layout->addWidget(rescan_);
+    onlineArt_ = new QCheckBox(QStringLiteral("Look up missing album art online (MusicBrainz and Cover Art Archive)"), this);
+    onlineArt_->setChecked(onlineArt);
+    layout->addWidget(onlineArt_);
     auto *closeRow = new QHBoxLayout;
     closeRow->addStretch(1);
     auto *ok = new QPushButton(QStringLiteral("OK"), this);
@@ -82,6 +85,11 @@ QStringList OptionsDialog::folders() const
 bool OptionsDialog::rescanOnStartup() const
 {
     return rescan_->isChecked();
+}
+
+bool OptionsDialog::onlineArt() const
+{
+    return onlineArt_->isChecked();
 }
 
 DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<PlaylistRecord> &playlists,

@@ -27,6 +27,7 @@ class QTreeWidgetItem;
 
 namespace lmp {
 
+class CoverArtService;
 class PlaybackEngine;
 class TransportBar;
 
@@ -100,6 +101,13 @@ private:
     void showInFolder();
     void about();
     void help();
+    void updateMissingArt();
+    void updateAlbumArt(const QString &albumArtist, const QString &album, bool writeBesideFiles);
+    void findAlbumInfo(const QString &albumArtist, const QString &album);
+    void refreshCover();
+    QString coverForAlbum(const QString &album) const;
+    QList<Database::AlbumGroup> groupsNamed(const QString &album) const;
+    bool onlineArtEnabled() const;
 
     Database db_;
     PlaybackEngine *player_ = nullptr;
@@ -109,6 +117,9 @@ private:
     QLineEdit *search_ = nullptr;
     QLabel *header_ = nullptr;
     QLabel *emptyLabel_ = nullptr;
+    QLabel *libraryCover_ = nullptr;
+    QLabel *nowPlayingCover_ = nullptr;
+    CoverArtService *covers_ = nullptr;
     QTableWidget *tracks_ = nullptr;
     QTableWidget *playList_ = nullptr;
     QTableWidget *burnList_ = nullptr;

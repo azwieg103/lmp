@@ -27,6 +27,7 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 
 - Library folders are scanned for MP3, FLAC, Ogg Vorbis, Opus, M4A/AAC, MP4 audio, WMA, and WAV.
 - Tags stored: title, artist, album artist, album, genre, year, track number, disc number, duration, and embedded artwork.
+- Missing covers can be filled from MusicBrainz and the Cover Art Archive. See below.
 - The library is a SQLite database at `$XDG_DATA_HOME/lmp/library.db` (normally `~/.local/share/lmp/library.db`).
 - Playback controls: play/pause, stop, previous, next, seek, volume, mute, shuffle, and repeat (off, all, one).
 - Playlists: create, rename, reorder, delete, and add from the library. Import and export `.wpl`, `.m3u`, and `.m3u8` (UTF-8, UTF-8 with BOM, and UTF-16, which is what some Windows Media Player exports use).
@@ -78,6 +79,29 @@ The relationship file on the device is `WMPInfo.xml`. It records the partnership
 7. **Hyphens stay.** They are legal in file names. A report of Windows Media Player "removing a hyphen" was the album tag differing from a folder name the user had typed. Characters that are illegal in a Windows file name become `_`.
 8. **Path length.** Each component is limited to 127 characters, and the relative path is kept within 240 characters by shortening the file name. That stays inside the traditional 260-character path a FAT device still has to survive on older Windows and car stereos. Windows Media Player itself will use a longer name when the filesystem allows it.
 
+## Album artwork
+
+Windows Media Player's **Find album info** and **Update album info** asked Microsoft's online database for the release and its cover. LMP uses two open services instead:
+
+- [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API) to find a release from the album artist and album title.
+- The [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) `front-500` image for that release.
+
+Requests send `LinuxMediaPlayer/<version> ( https://github.com/azwieg103/lmp )` and are paced to one per second, which is MusicBrainz's published limit. The client prefers a release that has a front cover, then an Album (rather than a single), then the higher search score. If the first image is missing it tries up to three matches.
+
+After a library scan, albums that still have no embedded art are looked up in the background. The window stays usable. Right-click an album (or a track) and choose **Find album info** to pick the release, or **Update album art** to accept the best match. **Tools → Update missing album art** queues every album that has no cover. **Tools → Options** has **Look up missing album art online**; turn that off and none of these actions contact the network.
+
+Downloaded images are stored in `$XDG_CACHE_HOME/lmp/coverart/<release-id>.jpg` and the library rows point at that file. The cover is shown beside the track list and at the top of the Play tab.
+
+Writing the files:
+
+| When | What is written |
+| --- | --- |
+| Automatic lookup, or **Update missing album art** | Cache and the library only. Your music folders are not changed. |
+| **Find album info** or **Update album art** on one album | Cache, the library, and `Folder.jpg` plus `AlbumArtSmall.jpg` in each directory that holds that album's files. Windows Media Player wrote those two names when it applied album info. `AlbumArtSmall.jpg` is a 200-pixel JPEG; WMP's copy was a small thumbnail of the same picture. |
+| USB sync | `Folder.jpg` and `AlbumArtSmall.jpg` in the on-device album folder, from whatever art the library has (embedded or downloaded). That is the same pair the sync already wrote. |
+
+LMP does not rewrite artist, title, or year tags from MusicBrainz. Windows Media Player's "album info" could replace those fields from its own database. LMP only applies the cover.
+
 ## What is not implemented
 
 - Optical disc burning. The Burn tab keeps and exports a list; **Start Burn** says burning is not available.
@@ -126,7 +150,7 @@ The binary RPM is named:
 lmp-<version>-ZWIEGNET.<N>.el10.x86_64.rpm
 ```
 
-For this version that is `lmp-1.0.0-ZWIEGNET.1.el10.x86_64.rpm` on a local build. The script also copies the source RPM and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes the RPMs as a GitHub release. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
+For this version that is `lmp-1.1.0-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of 1.1.0 become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script also copies the source RPM and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes the RPMs as a GitHub release. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
 
 The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon.
 

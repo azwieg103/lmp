@@ -350,6 +350,68 @@ QStringList Database::distinctGenres() const
     return names;
 }
 
+QList<Database::AlbumGroup> Database::albumGroups() const
+{
+    QList<AlbumGroup> groups;
+    QSqlQuery query(db_);
+    query.exec(QStringLiteral(
+        "SELECT CASE WHEN album_artist IS NOT NULL AND album_artist != '' THEN album_artist ELSE artist END,"
+        " album, COUNT(*),"
+        " SUM(CASE WHEN artwork_path IS NULL OR artwork_path = '' THEN 1 ELSE 0 END)"
+        " FROM tracks WHERE missing = 0 AND album != ''"
+        " GROUP BY 1, album ORDER BY 1, album"));
+    while (query.next()) {
+        AlbumGroup group;
+        group.albumArtist = query.value(0).toString();
+        group.album = query.value(1).toString();
+        group.trackCount = query.value(2).toInt();
+        group.missingArt = query.value(3).toInt();
+        groups.append(group);
+    }
+    return groups;
+}
+
+QList<Database::AlbumGroup> Database::albumsMissingArt() const
+{
+    QList<AlbumGroup> missing;
+    for (const AlbumGroup &group : albumGroups()) {
+        if (group.missingArt > 0) {
+            missing.append(group);
+        }
+    }
+    return missing;
+}
+
+bool Database::setAlbumArtwork(const QString &albumArtist, const QString &album, const QString &artworkPath)
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral(
+        "UPDATE tracks SET artwork_path = ? WHERE missing = 0 AND album = ? AND ("
+        " (album_artist IS NOT NULL AND album_artist != '' AND album_artist = ?)"
+        " OR ((album_artist IS NULL OR album_artist = '') AND artist = ?))"));
+    query.addBindValue(artworkPath);
+    query.addBindValue(album);
+    query.addBindValue(albumArtist);
+    query.addBindValue(albumArtist);
+    return query.exec();
+}
+
+QString Database::albumArtworkPath(const QString &albumArtist, const QString &album) const
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral(
+        "SELECT artwork_path FROM tracks WHERE missing = 0 AND album = ? AND artwork_path != '' AND ("
+        " (album_artist IS NOT NULL AND album_artist != '' AND album_artist = ?)"
+        " OR ((album_artist IS NULL OR album_artist = '') AND artist = ?)) LIMIT 1"));
+    query.addBindValue(album);
+    query.addBindValue(albumArtist);
+    query.addBindValue(albumArtist);
+    if (query.exec() && query.next()) {
+        return query.value(0).toString();
+    }
+    return {};
+}
+
 bool Database::syncFolder(qint64 folderId, const QList<TrackRecord> &tracks)
 {
     QSqlQuery lookup(db_);

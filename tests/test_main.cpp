@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "CoverArt.h"
 #include "Database.h"
 #include "DeviceProbe.h"
 #include "Manifest.h"
@@ -16,6 +17,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
+#include <QUrlQuery>
 #include <QtTest>
 
 #include <textidentificationframe.h>
@@ -577,6 +579,14 @@ private slots:
         QVERIFY(db.device(device.volumeKey).shuffleWhatSyncs);
         QVERIFY(db.setDevicePlaylists(device.volumeKey, {{playlist, 0}}));
         QCOMPARE(db.devicePlaylists(device.volumeKey).first().name, QStringLiteral("Road"));
+
+        const QList<lmp::Database::AlbumGroup> missing = db.albumsMissingArt();
+        QCOMPARE(missing.size(), 1);
+        QCOMPARE(missing.first().album, QStringLiteral("Ones"));
+        QCOMPARE(missing.first().missingArt, 1);
+        QVERIFY(db.setAlbumArtwork(QStringLiteral("Ada"), QStringLiteral("Ones"), QStringLiteral("/cache/cover.jpg")));
+        QCOMPARE(db.albumArtworkPath(QStringLiteral("Ada"), QStringLiteral("Ones")), QStringLiteral("/cache/cover.jpg"));
+        QVERIFY(db.albumsMissingArt().isEmpty());
     }
 
     void readsWavTags()
@@ -704,6 +714,101 @@ private slots:
     }
 };
 
+class TestCoverArt : public QObject {
+    Q_OBJECT
+private slots:
+    void buildsMusicBrainzQuery()
+    {
+        const QUrl url = lmp::musicBrainzReleaseSearchUrl(QStringLiteral("AC/DC"), QStringLiteral("Say \"Hi\""));
+        QCOMPARE(url.host(), QStringLiteral("musicbrainz.org"));
+        const QUrlQuery query(url);
+        QCOMPARE(query.queryItemValue(QStringLiteral("fmt")), QStringLiteral("json"));
+        QCOMPARE(query.queryItemValue(QStringLiteral("limit")), QStringLiteral("8"));
+        QCOMPARE(query.queryItemValue(QStringLiteral("query")),
+                 QStringLiteral("release:\"Say \\\"Hi\\\"\" AND artist:\"AC/DC\""));
+        QCOMPARE(lmp::coverArtFrontUrl(QStringLiteral("abc")).toString(),
+                 QStringLiteral("https://coverartarchive.org/release/abc/front-500"));
+        QVERIFY(lmp::coverArtUserAgent().startsWith("LinuxMediaPlayer/"));
+        QVERIFY(lmp::coverArtUserAgent().contains("github.com/azwieg103/lmp"));
+    }
+
+    void prefersAReleaseWithFrontCover()
+    {
+        const QByteArray json = R"({
+          "releases": [
+            {"id":"no-art","title":"Kind of Blue","score":100,"date":"1959-08-17",
+             "artist-credit":[{"name":"Miles Davis"}],
+             "release-group":{"primary-type":"Single"},
+             "cover-art-archive":{"front":false}},
+            {"id":"with-art","title":"Kind of Blue","score":80,"date":"1959-08-17",
+             "artist-credit":[{"name":"Miles Davis"}],
+             "release-group":{"primary-type":"Album"},
+             "cover-art-archive":{"front":true}}
+          ]
+        })";
+        QString error;
+        const auto matches = lmp::parseMusicBrainzReleases(json, &error);
+        QCOMPARE(error, QString());
+        QCOMPARE(matches.size(), 2);
+        QCOMPARE(matches.first().mbid, QStringLiteral("with-art"));
+        QCOMPARE(matches.first().hasFront, true);
+    }
+
+    void downloadsTheFrontCoverAndFallsThroughA404()
+    {
+        QList<QUrl> urls;
+        QByteArray seenAgent;
+        lmp::CoverArtClient client([&](const QUrl &url, const QByteArray &agent) {
+            urls.append(url);
+            seenAgent = agent;
+            lmp::HttpResponse response;
+            response.status = 200;
+            if (url.host() == QLatin1String("musicbrainz.org")) {
+                response.body = R"({"releases":[
+                  {"id":"missing","title":"Blue","score":100,"artist-credit":[{"name":"A"}],
+                   "release-group":{"primary-type":"Album"},"cover-art-archive":{"front":true}},
+                  {"id":"present","title":"Blue","score":90,"artist-credit":[{"name":"A"}],
+                   "release-group":{"primary-type":"Album"},"cover-art-archive":{"front":true}}
+                ]})";
+            } else if (url.path().contains(QLatin1String("missing"))) {
+                response.status = 404;
+            } else {
+                response.body = QByteArray("jpeg-bytes");
+                response.contentType = QStringLiteral("image/jpeg");
+            }
+            return response;
+        });
+        const lmp::ArtResult result = client.lookupBest(QStringLiteral("A"), QStringLiteral("Blue"));
+        QVERIFY(result.found);
+        QCOMPARE(result.match.mbid, QStringLiteral("present"));
+        QCOMPARE(result.image, QByteArray("jpeg-bytes"));
+        QCOMPARE(seenAgent, lmp::coverArtUserAgent());
+        QCOMPARE(urls.size(), 3);
+        QVERIFY(urls.at(1).toString().contains(QLatin1String("/release/missing/front-500")));
+        QVERIFY(urls.at(2).toString().contains(QLatin1String("/release/present/front-500")));
+    }
+
+    void pacesRequestsOneSecondApart()
+    {
+        lmp::RequestPacer pacer;
+        pacer.setIntervalMs(1000);
+        qint64 now = 5000;
+        QList<qint64> slept;
+        pacer.setClock([&] { return now; });
+        pacer.setSleeper([&](qint64 ms) {
+            slept.append(ms);
+            now += ms;
+        });
+        pacer.acquire();
+        pacer.acquire();
+        QCOMPARE(slept, QList<qint64>{1000});
+        slept.clear();
+        now += 1000;
+        pacer.acquire();
+        QVERIFY(slept.isEmpty());
+    }
+};
+
 int main(int argc, char **argv)
 {
     // Qt 6.10 refuses QSqlDatabase unless a QCoreApplication already exists.
@@ -721,6 +826,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&library, argc, argv);
     TestDevices devices;
     status |= QTest::qExec(&devices, argc, argv);
+    TestCoverArt covers;
+    status |= QTest::qExec(&covers, argc, argv);
     return status;
 }
 

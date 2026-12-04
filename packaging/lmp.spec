@@ -78,5 +78,7 @@ fi
 %{_datadir}/icons/hicolor/scalable/apps/lmp.svg
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.1.0-1
+- Look up missing album covers from MusicBrainz and the Cover Art Archive.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.0.0-1
 - Initial Enterprise Linux 10 package.

@@ -14,7 +14,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Sql Concurrent Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql Concurrent Test)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
 pkg_check_modules(TAGLIB REQUIRED IMPORTED_TARGET taglib)
@@ -32,6 +32,7 @@ set(LMP_CORE_SOURCES
     src/core/TagReader.cpp
     src/core/Scanner.cpp
     src/core/Database.cpp
+    src/core/CoverArt.cpp
 )
 
 add_library(lmp-core STATIC ${LMP_CORE_SOURCES})
@@ -44,11 +45,12 @@ set(LMP_APP_SOURCES
     src/app/PlaybackEngine.cpp
     src/app/TransportBar.cpp
     src/app/Dialogs.cpp
+    src/app/CoverArtService.cpp
     src/app/MainWindow.cpp
 )
 
 add_executable(lmp ${LMP_APP_SOURCES})
-target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Concurrent PkgConfig::GST)
+target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent PkgConfig::GST)
 target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}")
 
 add_executable(lmp-tests tests/test_main.cpp)

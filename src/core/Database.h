@@ -85,6 +85,16 @@ public:
     QStringList distinctArtists() const;
     QStringList distinctAlbums() const;
     QStringList distinctGenres() const;
+    struct AlbumGroup {
+        QString albumArtist;
+        QString album;
+        int trackCount = 0;
+        int missingArt = 0;
+    };
+    QList<AlbumGroup> albumGroups() const;
+    QList<AlbumGroup> albumsMissingArt() const;
+    bool setAlbumArtwork(const QString &albumArtist, const QString &album, const QString &artworkPath);
+    QString albumArtworkPath(const QString &albumArtist, const QString &album) const;
     bool syncFolder(qint64 folderId, const QList<TrackRecord> &tracks);
     int pruneMissingLooseTracks();
 

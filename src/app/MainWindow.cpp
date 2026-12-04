@@ -2,6 +2,7 @@
 
 #include "MainWindow.h"
 
+#include "CoverArtService.h"
 #include "Dialogs.h"
 #include "Manifest.h"
 #include "Paths.h"
@@ -37,6 +38,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QPixmap>
 #include <QMessageBox>
 #include <QPointer>
 #include <QProcess>
@@ -305,6 +307,9 @@ MainWindow::MainWindow(QWidget *parent)
     setWindowTitle(QStringLiteral("Linux Media Player"));
     resize(1180, 740);
     player_ = new PlaybackEngine(this);
+    covers_ = new CoverArtService(&db_, this);
+    connect(covers_, &CoverArtService::statusMessage, this, &MainWindow::setStatus);
+    connect(covers_, &CoverArtService::artworkUpdated, this, &MainWindow::refreshCover);
     buildUi();
     buildMenus();
     loadSettings();
@@ -352,6 +357,10 @@ MainWindow::MainWindow(QWidget *parent)
         scanning_ = false;
         rebuildLibraryTree();
         setStatus(QStringLiteral("Library updated"));
+        if (covers_ && onlineArtEnabled()) {
+            covers_->setEnabled(true);
+            covers_->updateMissing();
+        }
     });
     connect(&syncWatcher_, &QFutureWatcher<SyncReport>::finished, this, [this] {
         syncing_ = false;
@@ -425,8 +434,13 @@ void MainWindow::buildUi()
     auto *playPage = new QWidget(this);
     auto *burnPage = new QWidget(this);
     auto *syncPage = new QWidget(this);
+    nowPlayingCover_ = new QLabel(playPage);
+    nowPlayingCover_->setFixedSize(120, 120);
+    nowPlayingCover_->setAlignment(Qt::AlignCenter);
+    nowPlayingCover_->setText(QStringLiteral("No art"));
     auto *playLayout = new QVBoxLayout(playPage);
     playLayout->setContentsMargins(6, 6, 6, 6);
+    playLayout->addWidget(nowPlayingCover_, 0, Qt::AlignHCenter);
     playLayout->addWidget(playList_);
     auto *playButtons = new QHBoxLayout;
     auto *clearPlay = new QPushButton(QStringLiteral("Clear"), playPage);
@@ -487,10 +501,15 @@ void MainWindow::buildUi()
     playlistDown_->setVisible(false);
     playlistRemove_->setVisible(false);
 
+    libraryCover_ = new QLabel(this);
+    libraryCover_->setFixedSize(160, 160);
+    libraryCover_->setAlignment(Qt::AlignCenter);
+    libraryCover_->setText(QStringLiteral("No art"));
     auto *center = new QWidget(this);
     auto *centerLayout = new QVBoxLayout(center);
     centerLayout->setContentsMargins(0, 0, 0, 0);
     centerLayout->addWidget(search_);
+    centerLayout->addWidget(libraryCover_, 0, Qt::AlignLeft);
     centerLayout->addWidget(emptyLabel_);
     centerLayout->addWidget(tracks_, 1);
     centerLayout->addLayout(libraryButtons);
@@ -588,6 +607,27 @@ void MainWindow::buildUi()
     connect(playlistUp_, &QPushButton::clicked, this, &MainWindow::movePlaylistItemUp);
     connect(playlistDown_, &QPushButton::clicked, this, &MainWindow::movePlaylistItemDown);
     connect(playlistRemove_, &QPushButton::clicked, this, &MainWindow::removeSelectedPlaylistItems);
+    nav_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(nav_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        QTreeWidgetItem *item = nav_->itemAt(pos);
+        if (!item || item->data(0, Qt::UserRole).toString() != QLatin1String("album")) {
+            return;
+        }
+        const QString album = item->data(0, Qt::UserRole + 1).toString();
+        QMenu menu(this);
+        menu.addAction(QStringLiteral("Find album info"), this, [this, album] {
+            const QList<Database::AlbumGroup> groups = groupsNamed(album);
+            if (!groups.isEmpty()) {
+                findAlbumInfo(groups.first().albumArtist, groups.first().album);
+            }
+        });
+        menu.addAction(QStringLiteral("Update album art"), this, [this, album] {
+            for (const Database::AlbumGroup &group : groupsNamed(album)) {
+                updateAlbumArt(group.albumArtist, group.album, true);
+            }
+        });
+        menu.exec(nav_->viewport()->mapToGlobal(pos));
+    });
     tracks_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(tracks_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         QMenu menu(this);
@@ -613,6 +653,24 @@ void MainWindow::buildUi()
                 }
             });
         }
+        menu.addAction(QStringLiteral("Find album info"), this, [this] {
+            const QList<qint64> ids = selectedTrackIds();
+            if (ids.isEmpty()) {
+                return;
+            }
+            const TrackRecord track = db_.track(ids.first());
+            const QString artist = track.albumArtist.isEmpty() ? track.artist : track.albumArtist;
+            findAlbumInfo(artist, track.album);
+        });
+        menu.addAction(QStringLiteral("Update album art"), this, [this] {
+            const QList<qint64> ids = selectedTrackIds();
+            if (ids.isEmpty()) {
+                return;
+            }
+            const TrackRecord track = db_.track(ids.first());
+            const QString artist = track.albumArtist.isEmpty() ? track.artist : track.albumArtist;
+            updateAlbumArt(artist, track.album, true);
+        });
         menu.addSeparator();
         menu.addAction(QStringLiteral("Show in file manager"), this, &MainWindow::showInFolder);
         menu.addAction(QStringLiteral("Delete from disk"), this, &MainWindow::deleteFromDisk);
@@ -667,6 +725,7 @@ void MainWindow::buildMenus()
 
     auto *tools = menuBar()->addMenu(QStringLiteral("&Tools"));
     tools->addAction(QStringLiteral("&Options..."), this, &MainWindow::options);
+    tools->addAction(QStringLiteral("Update missing album &art"), this, &MainWindow::updateMissingArt);
     tools->addAction(QStringLiteral("&Rescan library"), this, &MainWindow::rescan);
     tools->addSeparator();
     tools->addAction(QStringLiteral("Set up &sync..."), this, &MainWindow::setupSync);
@@ -683,6 +742,10 @@ void MainWindow::loadSettings()
     ensureDirectory(configDirectory());
     QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
     restoreGeometry(settings.value(QStringLiteral("geometry")).toByteArray());
+    const bool onlineArt = settings.value(QStringLiteral("onlineArtLookup"), true).toBool();
+    if (covers_) {
+        covers_->setEnabled(onlineArt);
+    }
     const int volume = settings.value(QStringLiteral("volume"), 80).toInt();
     shuffle_ = settings.value(QStringLiteral("shuffle"), false).toBool();
     repeatMode_ = settings.value(QStringLiteral("repeat"), 0).toInt();
@@ -939,6 +1002,7 @@ void MainWindow::reloadTracks()
     }
     tracks_->resizeColumnsToContents();
     emptyLabel_->setVisible(rows.isEmpty());
+    refreshCover();
     if (!syncing_) {
         setStatus(QStringLiteral("%1 tracks in the library").arg(db_.allTracks().size()));
     }
@@ -1049,6 +1113,19 @@ void MainWindow::playCurrent()
     }
     player_->playFile(item.path);
     header_->setText(item.artist.isEmpty() ? item.title : item.artist + QStringLiteral(" — ") + item.title);
+    const QString art = item.trackId > 0 ? db_.track(item.trackId).artworkPath : QString();
+    QPixmap playing;
+    if (!art.isEmpty()) {
+        playing.load(art);
+    }
+    if (playing.isNull()) {
+        nowPlayingCover_->setPixmap({});
+        nowPlayingCover_->setText(QStringLiteral("No art"));
+    } else {
+        nowPlayingCover_->setText({});
+        nowPlayingCover_->setPixmap(playing.scaled(nowPlayingCover_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    }
+    refreshCover();
     refillPlayList();
 }
 
@@ -1454,11 +1531,16 @@ void MainWindow::options()
         folders.append(folder.path);
     }
     QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    OptionsDialog dialog(folders, settings.value(QStringLiteral("rescanOnStartup"), true).toBool(), this);
+    OptionsDialog dialog(folders, settings.value(QStringLiteral("rescanOnStartup"), true).toBool(),
+                         settings.value(QStringLiteral("onlineArtLookup"), true).toBool(), this);
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
     settings.setValue(QStringLiteral("rescanOnStartup"), dialog.rescanOnStartup());
+    settings.setValue(QStringLiteral("onlineArtLookup"), dialog.onlineArt());
+    if (covers_) {
+        covers_->setEnabled(dialog.onlineArt());
+    }
     const QStringList chosen = dialog.folders();
     for (const Database::Folder &folder : db_.folders()) {
         if (!chosen.contains(folder.path)) {
@@ -1802,6 +1884,8 @@ void MainWindow::help()
     QMessageBox::information(
         this, QStringLiteral("Linux Media Player"),
         QStringLiteral("Add a music folder from the File menu. Double-click a song to play it.\n\n"
+                       "Right-click an album for Find album info or Update album art. "
+                       "Tools can refresh every album that has no cover. "
                        "The Play, Burn, and Sync tabs are on the right. Drag songs onto Sync, or set up playlists "
                        "with Set Up Sync, then click Start Sync.\n\n"
                        "Library data is stored in the XDG data directory under lmp/library.db.\n"
@@ -1811,6 +1895,86 @@ void MainWindow::help()
 void MainWindow::setStatus(const QString &text)
 {
     statusBar()->showMessage(text);
+}
+
+bool MainWindow::onlineArtEnabled() const
+{
+    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
+    return settings.value(QStringLiteral("onlineArtLookup"), true).toBool();
+}
+
+QList<Database::AlbumGroup> MainWindow::groupsNamed(const QString &album) const
+{
+    QList<Database::AlbumGroup> groups;
+    for (const Database::AlbumGroup &group : db_.albumGroups()) {
+        if (group.album == album) {
+            groups.append(group);
+        }
+    }
+    return groups;
+}
+
+QString MainWindow::coverForAlbum(const QString &album) const
+{
+    for (const Database::AlbumGroup &group : groupsNamed(album)) {
+        const QString path = db_.albumArtworkPath(group.albumArtist, group.album);
+        if (!path.isEmpty()) {
+            return path;
+        }
+    }
+    return {};
+}
+
+void MainWindow::refreshCover()
+{
+    if (!libraryCover_) {
+        return;
+    }
+    QString path;
+    if (mode_ == ViewMode::Album) {
+        path = coverForAlbum(filter_);
+    }
+    if (path.isEmpty() && queuePos_ >= 0 && queuePos_ < order_.size()) {
+        path = db_.track(queue_.at(order_.at(queuePos_)).trackId).artworkPath;
+    }
+    QPixmap pixmap;
+    if (!path.isEmpty()) {
+        pixmap.load(path);
+    }
+    if (pixmap.isNull()) {
+        libraryCover_->setPixmap({});
+        libraryCover_->setText(QStringLiteral("No art"));
+    } else {
+        libraryCover_->setText({});
+        libraryCover_->setPixmap(pixmap.scaled(libraryCover_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    }
+}
+
+void MainWindow::updateMissingArt()
+{
+    if (!covers_) {
+        return;
+    }
+    covers_->setEnabled(onlineArtEnabled());
+    covers_->updateMissing();
+}
+
+void MainWindow::updateAlbumArt(const QString &albumArtist, const QString &album, bool writeBesideFiles)
+{
+    if (!covers_) {
+        return;
+    }
+    covers_->setEnabled(onlineArtEnabled());
+    covers_->updateAlbum(albumArtist, album, writeBesideFiles);
+}
+
+void MainWindow::findAlbumInfo(const QString &albumArtist, const QString &album)
+{
+    if (!covers_) {
+        return;
+    }
+    covers_->setEnabled(onlineArtEnabled());
+    covers_->findAlbumInfo(albumArtist, album, this);
 }
 
 void MainWindow::movePlaylistBy(int delta)

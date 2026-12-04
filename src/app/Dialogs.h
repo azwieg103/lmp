@@ -18,13 +18,15 @@ namespace lmp {
 class OptionsDialog : public QDialog {
     Q_OBJECT
 public:
-    OptionsDialog(const QStringList &folders, bool rescanOnStartup, QWidget *parent = nullptr);
+    OptionsDialog(const QStringList &folders, bool rescanOnStartup, bool onlineArt, QWidget *parent = nullptr);
     QStringList folders() const;
     bool rescanOnStartup() const;
+    bool onlineArt() const;
 
 private:
     QListWidget *folders_ = nullptr;
     QCheckBox *rescan_ = nullptr;
+    QCheckBox *onlineArt_ = nullptr;
 };
 
 struct DeviceSetupResult {
