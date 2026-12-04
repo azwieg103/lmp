@@ -8,8 +8,8 @@
 
 namespace lmp {
 
-// Who may open the media server. Allow-all-local is the Windows Media Player
-// style default: every address on the home network, nobody on the public internet.
+// Who may open the media server. Allow-all-local is the home-network default:
+// every address on the LAN, nobody on the public internet.
 struct StreamPolicy {
     bool allowAllLocal = true;
     QStringList allowed;

@@ -55,6 +55,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileDialog>
+#include <QFont>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QEvent>
@@ -62,6 +63,7 @@
 #include <QHash>
 #include <QStyle>
 #include <QUrl>
+#include <QFont>
 #include <QHeaderView>
 #include <QScrollArea>
 #include <QSizePolicy>
@@ -581,7 +583,6 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
     buildUi();
-    connect(player_, &PlaybackEngine::videoFrameReady, nowPlaying_, &NowPlayingView::setVideoFrame);
     buildMenus();
     loadSettings();
     openLibrary();
@@ -598,15 +599,14 @@ MainWindow::MainWindow(QWidget *parent)
             if (nowPlaying_) {
                 nowPlaying_->setVideoMode(true);
             }
-            if (nowPlayingCover_ && sideVideo_.isNull()) {
-                nowPlayingCover_->setText(QStringLiteral("Video"));
-            }
             return;
         }
+        sideVideo_ = QImage();
         centerVideo_ = false;
         if (!playingVideo_ && nowPlaying_) {
             nowPlaying_->setVideoMode(false);
         }
+        fitMiniPlayer();
     });
     connect(player_, &PlaybackEngine::videoFrameReady, this, [this](const QImage &frame) {
         if (frame.isNull()) {
@@ -619,10 +619,10 @@ MainWindow::MainWindow(QWidget *parent)
         if (nowPlaying_) {
             nowPlaying_->setVideoMode(true);
         }
-        if (sideVideo_.isNull()) {
-            sideVideo_ = frame;
-            fitMiniPlayer();
-        }
+        // Same appsink frame as the center. Updating every frame keeps the
+        // right pane in sync through pause, seek, and the next picture.
+        sideVideo_ = frame;
+        fitMiniPlayer();
     });
     connect(&scanWatcher_, &QFutureWatcher<QList<ScanResult>>::finished, this, [this] {
         if (closing_) {
@@ -826,6 +826,10 @@ void MainWindow::buildUi()
     syncList_ = sync;
     playList_->setColumnCount(2);
     playList_->setHorizontalHeaderLabels({QStringLiteral("Title"), QStringLiteral("Artist")});
+    playList_->horizontalHeader()->setStretchLastSection(false);
+    playList_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    playList_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    playList_->horizontalHeader()->setMinimumSectionSize(64);
     burnList_->setColumnCount(2);
     burnList_->setHorizontalHeaderLabels({QStringLiteral("Title"), QStringLiteral("Artist")});
     syncList_->setColumnCount(3);
@@ -841,6 +845,7 @@ void MainWindow::buildUi()
     nowPlayingCover_->setAlignment(Qt::AlignCenter);
     nowPlayingCover_->setScaledContents(false);
     nowPlayingCover_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    nowPlayingCover_->setStyleSheet(QStringLiteral("background: #061833; color: #EAF2FF;"));
     nowPlayingCover_->setText(QStringLiteral("No art"));
     auto *playLayout = new QVBoxLayout(playPage);
     playLayout->setContentsMargins(0, 0, 0, 0);
@@ -2564,8 +2569,9 @@ void MainWindow::fitMiniPlayer()
         miniSlot_->setFixedHeight(height);
     }
     const QSize box(width, height);
+    const bool liveVideo = !sideVideo_.isNull() && (centerVideo_ || playingVideo_ || (player_ && player_->hasVideo()));
     QPixmap picture;
-    if (!sideVideo_.isNull()) {
+    if (liveVideo) {
         picture = QPixmap::fromImage(sideVideo_);
     } else if (!sideArtPath_.isEmpty()) {
         picture.load(sideArtPath_);
@@ -3288,8 +3294,11 @@ void MainWindow::playRow(int row)
         QueueItem entry;
         entry.trackId = item->data(Qt::UserRole).toLongLong();
         entry.path = item->data(Qt::UserRole + 2).toString();
-        entry.title = tracks_->item(i, 1) ? tracks_->item(i, 1)->text() : QString();
-        entry.artist = tracks_->item(i, 2) ? tracks_->item(i, 2)->text() : QString();
+        const TrackRecord stored = entry.trackId > 0 ? db_.track(entry.trackId) : TrackRecord{};
+        entry.title = !stored.title.trimmed().isEmpty() ? stored.title
+                      : (tracks_->item(i, 1) ? tracks_->item(i, 1)->text() : QString());
+        entry.artist = !stored.artist.trimmed().isEmpty() ? stored.artist
+                       : (tracks_->item(i, 2) ? tracks_->item(i, 2)->text() : QString());
         queue_.append(entry);
     }
     rebuildOrder(row);
@@ -3391,13 +3400,37 @@ void MainWindow::refillPlayList()
     playList_->setRowCount(order_.size());
     for (int i = 0; i < order_.size(); ++i) {
         const QueueItem &item = queue_.at(order_.at(i));
-        auto *title = new QTableWidgetItem(item.title);
+        QString titleText = item.title.trimmed();
+        QString artistText = item.artist.trimmed();
+        if (item.trackId > 0) {
+            const TrackRecord stored = db_.track(item.trackId);
+            if (!stored.title.trimmed().isEmpty()) {
+                titleText = stored.title.trimmed();
+            }
+            if (!stored.artist.trimmed().isEmpty()) {
+                artistText = stored.artist.trimmed();
+            }
+        }
+        if (artistText.isEmpty()) {
+            const int split = titleText.indexOf(QStringLiteral(" - "));
+            if (split > 0) {
+                artistText = titleText.left(split).trimmed();
+                titleText = titleText.mid(split + 3).trimmed();
+            }
+        }
+        if (titleText.isEmpty()) {
+            titleText = QFileInfo(item.path).completeBaseName();
+        }
+        auto *title = new QTableWidgetItem(titleText);
         title->setData(Qt::UserRole, item.trackId);
+        title->setToolTip(titleText);
         if (i == queuePos_) {
             title->setBackground(QColor(QStringLiteral("#1e4f9c")));
         }
+        auto *artist = new QTableWidgetItem(artistText);
+        artist->setToolTip(artistText);
         playList_->setItem(i, 0, title);
-        playList_->setItem(i, 1, new QTableWidgetItem(item.artist));
+        playList_->setItem(i, 1, artist);
     }
     filterSideLists();
     if (libraryFillsCenter_) {
@@ -3567,11 +3600,13 @@ void MainWindow::stop()
     }
     playingVideo_ = false;
     centerVideo_ = false;
+    sideVideo_ = QImage();
     player_->stop();
     if (nowPlaying_) {
         nowPlaying_->setVideoMode(false);
         nowPlaying_->setMagnitudes({});
     }
+    fitMiniPlayer();
     if (mpris_) {
         mpris_->setPlaybackStatus(QStringLiteral("Stopped"));
     }
@@ -5021,6 +5056,81 @@ void MainWindow::refreshPlayTo()
     }
 }
 
+QDialog *makeAboutDialog(QWidget *parent)
+{
+    auto *dialog = new QDialog(parent);
+    dialog->setWindowTitle(QStringLiteral("About Linux Media Player"));
+    dialog->setMinimumWidth(520);
+    dialog->setSizeGripEnabled(false);
+
+    const qreal dpr = qMax(1.0, dialog->devicePixelRatioF());
+    constexpr int logical = 112;
+    const QPixmap source(QStringLiteral(":/brand/lmp-icon.png"));
+    QPixmap mark = source.scaled(qRound(logical * dpr), qRound(logical * dpr), Qt::KeepAspectRatio,
+                                 Qt::SmoothTransformation);
+    mark.setDevicePixelRatio(dpr);
+    auto *icon = new QLabel(dialog);
+    icon->setPixmap(mark);
+    icon->setFixedSize(logical, logical);
+    icon->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
+    icon->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+
+    QString version = QCoreApplication::applicationVersion();
+    if (version.isEmpty()) {
+        version = QStringLiteral(LMP_VERSION);
+    }
+    auto *title = new QLabel(QStringLiteral("Linux Media Player"), dialog);
+    QFont titleFont = title->font();
+    titleFont.setBold(true);
+    if (titleFont.pointSizeF() > 0) {
+        titleFont.setPointSizeF(titleFont.pointSizeF() + 4);
+    }
+    title->setFont(titleFont);
+    title->setWordWrap(false);
+
+    auto *versionLabel = new QLabel(QStringLiteral("Version %1").arg(version), dialog);
+    versionLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+    auto *description = new QLabel(QStringLiteral("A classic-style desktop music and video player for Linux."), dialog);
+    description->setWordWrap(true);
+    description->setMinimumWidth(360);
+
+    auto *copyright = new QLabel(QStringLiteral("Copyright Zwiegnet"), dialog);
+    auto *links = new QLabel(dialog);
+    links->setTextFormat(Qt::RichText);
+    links->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    links->setOpenExternalLinks(true);
+    links->setText(QStringLiteral(
+        "<a href=\"https://github.com/azwieg103/lmp\">github.com/azwieg103/lmp</a>"
+        "&nbsp;&nbsp;&nbsp;"
+        "<a href=\"https://zwiegnet.com\">zwiegnet.com</a>"));
+
+    auto *column = new QVBoxLayout;
+    column->setSpacing(6);
+    column->addWidget(title);
+    column->addWidget(versionLabel);
+    column->addSpacing(4);
+    column->addWidget(description);
+    column->addWidget(copyright);
+    column->addWidget(links);
+    column->addStretch(1);
+
+    auto *row = new QHBoxLayout;
+    row->setSpacing(18);
+    row->addWidget(icon, 0, Qt::AlignTop);
+    row->addLayout(column, 1);
+
+    auto *layout = new QVBoxLayout(dialog);
+    layout->setContentsMargins(20, 18, 20, 12);
+    layout->setSizeConstraint(QLayout::SetMinimumSize);
+    layout->addLayout(row);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::accept);
+    dialog->setWindowIcon(QIcon(mark));
+    return dialog;
+}
+
 QPixmap MainWindow::documentationShot(const QString &view)
 {
     const QByteArray sampleDir = qgetenv("LMP_SAMPLE_DIR");
@@ -5080,6 +5190,16 @@ QPixmap MainWindow::documentationShot(const QString &view)
         QApplication::processEvents();
         return grab();
     }
+    if (view == QLatin1String("about")) {
+        QDialog *dialog = makeAboutDialog(this);
+        dialog->show();
+        dialog->adjustSize();
+        QApplication::processEvents();
+        const QPixmap shot = dialog->grab();
+        dialog->close();
+        dialog->deleteLater();
+        return shot;
+    }
     if (view == QLatin1String("options")) {
         QStringList folders;
         for (const Database::Folder &folder : db_.folders()) {
@@ -5099,39 +5219,9 @@ QPixmap MainWindow::documentationShot(const QString &view)
 
 void MainWindow::about()
 {
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("About Linux Media Player"));
-    const qreal dpr = qMax(1.0, dialog.devicePixelRatioF());
-    constexpr int logical = 112;
-    const QPixmap source(QStringLiteral(":/brand/lmp-icon.png"));
-    QPixmap mark = source.scaled(qRound(logical * dpr), qRound(logical * dpr), Qt::KeepAspectRatio,
-                                 Qt::SmoothTransformation);
-    mark.setDevicePixelRatio(dpr);
-    auto *icon = new QLabel(&dialog);
-    icon->setFixedSize(logical, logical);
-    icon->setAlignment(Qt::AlignCenter);
-    icon->setPixmap(mark);
-    QString version = QCoreApplication::applicationVersion();
-    if (version.isEmpty()) {
-        version = QStringLiteral(LMP_VERSION);
-    }
-    auto *text = new QLabel(QStringLiteral("Linux Media Player %1\n\nA Windows Media Player style music player from Zwiegnet "
-                                           "for AlmaLinux / Enterprise Linux 10.\n\nQt 6, GStreamer, TagLib, and SQLite.\n\n"
-                                           "https://zwiegnet.com")
-                                .arg(version),
-                            &dialog);
-    text->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    text->setWordWrap(true);
-    auto *row = new QHBoxLayout;
-    row->addWidget(icon, 0, Qt::AlignTop);
-    row->addWidget(text, 1);
-    auto *layout = new QVBoxLayout(&dialog);
-    layout->addLayout(row);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, &dialog);
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    dialog.setWindowIcon(QIcon(mark));
-    dialog.exec();
+    QDialog *dialog = makeAboutDialog(this);
+    dialog->exec();
+    delete dialog;
 }
 
 void MainWindow::help()
@@ -5433,7 +5523,8 @@ void MainWindow::refreshCover()
         pixmap.load(path);
     }
     paintLabel(libraryCover_, pixmap);
-    if (queuePos_ >= 0 && queuePos_ < order_.size()) {
+    const bool liveVideo = !sideVideo_.isNull() && (centerVideo_ || playingVideo_ || (player_ && player_->hasVideo()));
+    if (!liveVideo && queuePos_ >= 0 && queuePos_ < order_.size()) {
         const QString playing = artForTrack(db_.track(queue_.at(order_.at(queuePos_)).trackId));
         QPixmap side;
         if (!playing.isEmpty()) {

@@ -28,7 +28,7 @@ int main(int argc, char *argv[])
                                   QStringLiteral("file"));
     parser.addOption(screenshot);
     QCommandLineOption view(QStringLiteral("view"),
-                            QStringLiteral("View to capture with --screenshot: library, now-playing, sync, or options."),
+                            QStringLiteral("View to capture with --screenshot: library, now-playing, sync, options, or about."),
                             QStringLiteral("name"));
     parser.addOption(view);
     QCommandLineOption play(QStringLiteral("play"),

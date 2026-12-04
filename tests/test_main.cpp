@@ -1914,7 +1914,7 @@ private slots:
         QVERIFY(lmp::libraryFileErrorIsCorrupt(QStringLiteral("file is not a database")));
     }
 
-    void windowsWplResolvesWithoutAHardCodedHome()
+    void wplResolvesWithoutAHardCodedHome()
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

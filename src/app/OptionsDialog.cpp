@@ -459,7 +459,7 @@ void OptionsDialog::addAppearance(QTabWidget *tabs)
     theme->addItem(QStringLiteral("Zwiegnet blue"));
     theme->setEnabled(false);
     form->addRow(QStringLiteral("Theme"), theme);
-    form->addRow(new QLabel(QStringLiteral("The window uses the WMP blue chrome (#0e3a78–#1e6fd4) and the "
+    form->addRow(new QLabel(QStringLiteral("The window uses the player blue chrome (#0e3a78–#1e6fd4) and the "
                                            "Zwiegnet green #11E365. Now Playing visualizations use the same colors. "
                                            "Choose the default visualization on the Player tab."),
                             this));

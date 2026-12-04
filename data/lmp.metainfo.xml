@@ -10,7 +10,7 @@
   <developer_name>Zwiegnet</developer_name>
   <url type="homepage">https://github.com/azwieg103/lmp</url>
   <description>
-    <p>Linux Media Player is a Windows Media Player style music player from Zwiegnet for Enterprise Linux 10.</p>
+    <p>Linux Media Player is a classic-style desktop music and video player from Zwiegnet for Enterprise Linux 10.</p>
   </description>
   <provides>
     <binary>lmp</binary>

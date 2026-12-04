@@ -258,7 +258,7 @@ void DeviceSetupDialog::updateReserveLabel()
     const qint64 reserved = capacityBytes_ > 0 ? (capacityBytes_ * percent) / 100 : 0;
     const QString amount = capacityBytes_ > 0 ? formatBytes(reserved) : QStringLiteral("unknown size");
     reserveLabel_->setText(QStringLiteral("Reserve space for other files: %1% (%2). "
-                                          "This is Windows Media Player's PercentSpaceReserved.")
+                                          "This percentage of the drive is left free for other files.")
                                .arg(percent)
                                .arg(amount));
 }

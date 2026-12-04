@@ -33,10 +33,10 @@ Recommends:     flac
 Recommends:     vorbis-tools
 
 %description
-Linux Media Player is a Windows Media Player style desktop application for
-Enterprise Linux 10. It keeps a music library, plays common audio formats, and
-syncs that library to a USB mass-storage device using Windows Media Player's
-folder layout and sync relationship.
+Linux Media Player is a classic-style desktop music and video player for
+Enterprise Linux 10. It keeps a music library, plays common audio and video
+files, and syncs that library to a USB mass-storage device using album folders
+and a sync relationship.
 
 %prep
 %setup -q -n lmp
@@ -101,6 +101,8 @@ update-desktop-database %{_datadir}/applications || :
 %changelog
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.3.1-1
 - Sign in with Google from the browser. The package can carry a desktop OAuth client injected at build time.
+- Show the playing video in the center and in the Now Playing pane from the same frames.
+- Keep the About window wide enough to show its title and text.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.3.0-1
 - Sync YouTube playlist membership both ways. Videos stay on YouTube and are not downloaded.
 - View Google Photos chosen in the Photos Picker. Pictures and videos are streamed in memory and are not saved.
@@ -121,7 +123,7 @@ update-desktop-database %{_datadir}/applications || :
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.5-1
 - Crop the Zwiegnet arches tight and center them on a smaller header tile.
 - Keep the music library across restarts, and start with ~/Music plus /data/Music when that folder exists.
-- Import Windows playlists and repair their paths from a folder the user picks.
+- Import playlists from other computers and repair their paths from a folder the user picks.
 - Keep Now Playing in the center, with the library and a mini player available beside it.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.4-1
 - Scan Pictures and the top level of Videos in the background when LMP starts.
