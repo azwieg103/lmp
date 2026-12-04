@@ -86,6 +86,32 @@ bool CoverArtService::isEnabled() const
     return enabled_;
 }
 
+namespace {
+
+QString localArtForAlbum(Database *database, const QString &albumArtist, const QString &album)
+{
+    if (!database) {
+        return {};
+    }
+    for (const TrackRecord &track : database->tracksForAlbum(album)) {
+        const QString artist = track.albumArtist.isEmpty() ? track.artist : track.albumArtist;
+        if (artist != albumArtist) {
+            continue;
+        }
+        if (!track.artworkPath.isEmpty() && QFileInfo::exists(track.artworkPath)) {
+            return track.artworkPath;
+        }
+        const QString beside = coverFileInDirectory(QFileInfo(track.path).absolutePath());
+        if (!beside.isEmpty()) {
+            database->setAlbumArtworkIfMissing(albumArtist, album, beside);
+            return beside;
+        }
+    }
+    return {};
+}
+
+} // namespace
+
 void CoverArtService::updateMissing()
 {
     if (!enabled_ || !database_) {
@@ -99,8 +125,16 @@ void CoverArtService::updateMissing()
     }
     batchTotal_ = missing.size();
     batchDone_ = 0;
+    bool filledLocally = false;
     for (const Database::AlbumGroup &group : missing) {
+        if (!localArtForAlbum(database_, group.albumArtist, group.album).isEmpty()) {
+            filledLocally = true;
+            continue;
+        }
         enqueue({group.albumArtist, group.album, false});
+    }
+    if (filledLocally) {
+        emit artworkUpdated();
     }
     emit statusMessage(QStringLiteral("Updating album info… %1 album(s).").arg(missing.size()));
 }
@@ -324,6 +358,16 @@ void CoverArtService::applyImage(const Job &job, const ArtResult &result)
         database_->setAlbumYearIfMissing(job.albumArtist, job.album, year);
     }
     if (!result.found || result.image.isEmpty()) {
+        if (database_) {
+            for (const TrackRecord &track : database_->tracksForAlbum(job.album)) {
+                const QString artist = track.albumArtist.isEmpty() ? track.artist : track.albumArtist;
+                if (artist == job.albumArtist) {
+                    database_->noteArtFailure(track.id, job.albumArtist, job.album,
+                                              result.error.isEmpty() ? QStringLiteral("No cover art was found") : result.error);
+                    break;
+                }
+            }
+        }
         if (!job.writeBesideFiles && year > 0) {
             emit statusMessage(QStringLiteral("Saved the release year for %1 — %2.").arg(job.albumArtist, job.album));
         } else {

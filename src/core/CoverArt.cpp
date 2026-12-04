@@ -5,6 +5,8 @@
 #include <algorithm>
 
 #include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -176,6 +178,31 @@ QList<ReleaseMatch> parseMusicBrainzReleases(const QByteArray &json, QString *er
 bool albumNeedsOnlineInfo(bool isNew, int missingArt, int missingYear)
 {
     return isNew || missingArt > 0 || missingYear > 0;
+}
+
+QString coverFileInDirectory(const QString &directory)
+{
+    const QDir dir(directory);
+    if (!dir.exists()) {
+        return {};
+    }
+    const QStringList names = {QStringLiteral("Folder.jpg"), QStringLiteral("folder.jpg"), QStringLiteral("Cover.jpg"),
+                               QStringLiteral("cover.jpg"), QStringLiteral("Front.jpg"), QStringLiteral("front.jpg"),
+                               QStringLiteral("Folder.png"), QStringLiteral("cover.png"), QStringLiteral("front.png")};
+    for (const QString &name : names) {
+        const QFileInfo info(dir.filePath(name));
+        if (info.exists() && info.isFile() && !info.isSymLink()) {
+            return info.absoluteFilePath();
+        }
+    }
+    const QStringList matches = dir.entryList({QStringLiteral("front.*"), QStringLiteral("cover.*"), QStringLiteral("folder.*")},
+                                              QDir::Files | QDir::NoSymLinks);
+    for (const QString &name : matches) {
+        if (!name.startsWith(QLatin1Char('.'))) {
+            return dir.filePath(name);
+        }
+    }
+    return {};
 }
 
 QList<ReleaseMatch> rankReleases(QList<ReleaseMatch> matches)

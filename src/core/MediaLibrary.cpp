@@ -2,10 +2,13 @@
 
 #include "MediaLibrary.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QStandardPaths>
+#include <QUrl>
 
 namespace lmp {
 namespace {
@@ -173,6 +176,84 @@ QString libraryMediaMime(const QString &path)
         return QStringLiteral("video/mpeg");
     }
     return QStringLiteral("application/octet-stream");
+}
+
+namespace {
+
+QString normalizedMediaName(QString text)
+{
+    text = text.toLower();
+    text.replace(QRegularExpression(QStringLiteral("[^a-z0-9]+")), QStringLiteral(" "));
+    return text.simplified();
+}
+
+} // namespace
+
+QString companionVideoForAudio(const QString &audioPath)
+{
+    const QFileInfo audio(audioPath);
+    if (!audio.exists() || audio.fileName().isEmpty()) {
+        return {};
+    }
+    const QString stem = audio.absolutePath() + QLatin1Char('/') + audio.completeBaseName();
+    for (const QString &extension : videoExtensions()) {
+        const QString candidate = stem + QLatin1Char('.') + extension;
+        const QFileInfo info(candidate);
+        if (info.exists() && info.isFile() && !info.isSymLink() && info.absoluteFilePath() != audio.absoluteFilePath()) {
+            return info.absoluteFilePath();
+        }
+    }
+    return {};
+}
+
+QString videoMatchingTitle(const QStringList &videos, const QString &artist, const QString &title)
+{
+    const QString wantedTitle = normalizedMediaName(title);
+    if (wantedTitle.size() < 2) {
+        return {};
+    }
+    const QString withArtist = normalizedMediaName(artist + QLatin1Char(' ') + title);
+    for (const QString &path : videos) {
+        const QString name = normalizedMediaName(QFileInfo(path).completeBaseName());
+        if (name == wantedTitle || (!withArtist.isEmpty() && name == withArtist)) {
+            return QFileInfo(path).absoluteFilePath();
+        }
+    }
+    return {};
+}
+
+QString thumbnailFileUri(const QString &path)
+{
+    return QUrl::fromLocalFile(QFileInfo(path).absoluteFilePath()).toString(QUrl::FullyEncoded);
+}
+
+QString thumbnailMd5(const QString &path)
+{
+    return QString::fromLatin1(
+        QCryptographicHash::hash(thumbnailFileUri(path).toUtf8(), QCryptographicHash::Md5).toHex());
+}
+
+QString freedesktopThumbnail(const QString &path)
+{
+    const QString hash = thumbnailMd5(path);
+    QString cache = qEnvironmentVariable("XDG_CACHE_HOME");
+    if (cache.isEmpty()) {
+        cache = QDir::homePath() + QStringLiteral("/.cache");
+    }
+    const QString large = cache + QStringLiteral("/thumbnails/large/") + hash + QStringLiteral(".png");
+    const QString normal = cache + QStringLiteral("/thumbnails/normal/") + hash + QStringLiteral(".png");
+    if (QFileInfo::exists(large)) {
+        return large;
+    }
+    if (QFileInfo::exists(normal)) {
+        return normal;
+    }
+    return {};
+}
+
+QString lmpThumbnailPath(const QString &cacheRoot, const QString &path)
+{
+    return QDir(cacheRoot).filePath(QStringLiteral("thumbs/") + thumbnailMd5(path) + QStringLiteral(".png"));
 }
 
 } // namespace lmp

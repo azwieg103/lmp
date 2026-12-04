@@ -94,6 +94,10 @@ fi
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.2-1
+- Recolor the Zwiegnet raster logo into navy and theme blue on the glossy tile.
+- Show a video in Now Playing when the file or a matching video has picture, with a thumbnail grid for Pictures and Videos.
+- Make Options and the rest of the chrome readable, and give the volume and seek sliders a visible groove.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.1-1
 - Play music with playbin's own audio sinks. A visualizer or video error no longer stops or crashes playback.
 - Recolor the Zwiegnet arches to dark navy and theme blue.

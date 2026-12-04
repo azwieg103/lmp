@@ -17,7 +17,7 @@ endif()
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql Concurrent DBus Test)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
-pkg_check_modules(GST_VIDEO REQUIRED IMPORTED_TARGET gstreamer-video-1.0 gstreamer-app-1.0)
+pkg_check_modules(GST_VIDEO REQUIRED IMPORTED_TARGET gstreamer-video-1.0 gstreamer-app-1.0 gstreamer-pbutils-1.0)
 pkg_check_modules(TAGLIB REQUIRED IMPORTED_TARGET taglib)
 
 include(GNUInstallDirs)
@@ -59,6 +59,7 @@ set(LMP_APP_SOURCES
     src/app/CoverArtService.cpp
     src/app/MetadataService.cpp
     src/app/NowPlayingView.cpp
+    src/app/Thumbnails.cpp
     src/app/MainWindow.cpp
     data/lmp.qrc
 )

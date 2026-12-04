@@ -93,6 +93,10 @@ void OptionsDialog::load(const Settings &settings)
     crossfadeMs_->setValue(settings.crossfadeMs);
     leveling_->setChecked(settings.volumeLeveling);
     gapless_->setChecked(settings.gapless);
+    showVideo_->setChecked(settings.showVideoWhenAvailable);
+    if (recordHistory_) {
+        recordHistory_->setChecked(settings.recordPlayHistory);
+    }
     output_->setText(settings.outputDevice);
     rescan_->setChecked(settings.rescanOnStartup);
     embeddedArt_->setChecked(settings.readEmbeddedArt);
@@ -140,6 +144,10 @@ Settings OptionsDialog::collect() const
     settings.crossfadeMs = crossfadeMs_->value();
     settings.volumeLeveling = leveling_->isChecked();
     settings.gapless = gapless_->isChecked();
+    settings.showVideoWhenAvailable = showVideo_->isChecked();
+    if (recordHistory_) {
+        settings.recordPlayHistory = recordHistory_->isChecked();
+    }
     settings.outputDevice = output_->text().trimmed();
     settings.rescanOnStartup = rescan_->isChecked();
     settings.readEmbeddedArt = embeddedArt_->isChecked();
@@ -196,7 +204,9 @@ void OptionsDialog::addPlayer(QTabWidget *tabs)
     startup_ = new QComboBox(this);
     startup_->addItems({QStringLiteral("Library"), QStringLiteral("Now Playing")});
     visualization_ = new QComboBox(this);
-    visualization_->addItems({QStringLiteral("Album art"), QStringLiteral("Bars and Waves"), QStringLiteral("Alchemy")});
+    visualization_->addItems({QStringLiteral("Album art"), QStringLiteral("Bars and Waves"), QStringLiteral("Ambience"),
+                              QStringLiteral("Bars"), QStringLiteral("Scope"), QStringLiteral("Spectrum peaks"),
+                              QStringLiteral("Battery")});
     volume_ = new QSpinBox(this);
     volume_->setRange(0, 100);
     repeat_ = new QComboBox(this);
@@ -208,6 +218,7 @@ void OptionsDialog::addPlayer(QTabWidget *tabs)
     crossfadeMs_->setSuffix(QStringLiteral(" ms"));
     leveling_ = new QCheckBox(QStringLiteral("ReplayGain volume leveling when rgvolume is installed"), this);
     gapless_ = new QCheckBox(QStringLiteral("Gapless playback"), this);
+    showVideo_ = new QCheckBox(QStringLiteral("Show video when available"), this);
     output_ = new QLineEdit(this);
     output_->setPlaceholderText(QStringLiteral("Default GStreamer sink, or e.g. pulsesink"));
     form->addRow(QStringLiteral("Startup view"), startup_);
@@ -219,6 +230,7 @@ void OptionsDialog::addPlayer(QTabWidget *tabs)
     form->addRow(QStringLiteral("Fade length"), crossfadeMs_);
     form->addRow(QString(), leveling_);
     form->addRow(QString(), gapless_);
+    form->addRow(QString(), showVideo_);
     form->addRow(QStringLiteral("Output device"), output_);
 }
 
@@ -411,6 +423,12 @@ void OptionsDialog::addPrivacy(QTabWidget *tabs)
                                                 "contact MusicBrainz and the Cover Art Archive only when those options "
                                                 "are on. The user agent is LinuxMediaPlayer."),
                                  this));
+    recordHistory_ = new QCheckBox(QStringLiteral("Remember recently played tracks"), this);
+    recordHistory_->setChecked(original_.recordPlayHistory);
+    layout->addWidget(recordHistory_);
+    auto *clearHistory = new QPushButton(QStringLiteral("Clear history"), this);
+    layout->addWidget(clearHistory, 0, Qt::AlignLeft);
+    connect(clearHistory, &QPushButton::clicked, this, [this] { clearHistory_ = true; });
     layout->addStretch(1);
 }
 

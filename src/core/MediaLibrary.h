@@ -28,4 +28,15 @@ bool mediaFileAllowed(const QString &candidate, const QString &picturesRoot, con
 
 QString libraryMediaMime(const QString &path);
 
+// A video sitting next to the audio file with the same basename, or a Videos
+// library file whose name is the track title or "artist title".
+QString companionVideoForAudio(const QString &audioPath);
+QString videoMatchingTitle(const QStringList &videos, const QString &artist, const QString &title);
+
+// Freedesktop thumbnail names are the MD5 of the file URI. The large cache is
+// preferred over the normal one. An empty string means neither file exists.
+QString thumbnailFileUri(const QString &path);
+QString freedesktopThumbnail(const QString &path);
+QString lmpThumbnailPath(const QString &cacheRoot, const QString &path);
+
 } // namespace lmp

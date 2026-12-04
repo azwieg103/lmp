@@ -129,6 +129,15 @@ public:
     QList<TrackRecord> tracksForGenre(const QString &genre) const;
     QList<TrackRecord> tracksForFolder(qint64 folderId) const;
     QList<TrackRecord> searchTracks(const QString &text) const;
+    struct HistoryEntry {
+        TrackRecord track;
+        qint64 playedAt = 0;
+    };
+    bool recordPlay(qint64 trackId);
+    QList<HistoryEntry> recentPlays(int limit) const;
+    QList<TrackRecord> recentlyAdded(int limit) const;
+    bool clearPlayHistory();
+    bool noteArtFailure(qint64 trackId, const QString &albumArtist, const QString &album, const QString &reason);
     QStringList distinctArtists() const;
     QStringList distinctAlbums() const;
     QStringList distinctGenres() const;
