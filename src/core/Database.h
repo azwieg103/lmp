@@ -204,17 +204,6 @@ public:
         QString title;
         int position = 0;
     };
-    struct PhotoAlbumLink {
-        QString folderPath;
-        QString albumId;
-        QString title;
-    };
-    struct PhotoMapRow {
-        QString path;
-        QString sha256;
-        QString mediaItemId;
-        QString albumId;
-    };
     bool setYoutubeLink(const YoutubeLink &link);
     YoutubeLink youtubeLink(qint64 localPlaylistId) const;
     QList<YoutubeLink> youtubeLinks() const;
@@ -225,11 +214,6 @@ public:
     bool youtubeSearchCache(const QString &queryKey, QString *videoId, QString *channel, int *confidence, qint64 *durationMs) const;
     int youtubeUnitsUsed(const QString &day) const;
     bool addYoutubeUnits(const QString &day, int units);
-    bool setPhotoAlbumLink(const PhotoAlbumLink &link);
-    PhotoAlbumLink photoAlbumLink(const QString &folderPath) const;
-    bool replacePhotoMap(const QString &albumId, const QList<PhotoMapRow> &rows);
-    QList<PhotoMapRow> photoMap(const QString &albumId) const;
-    bool unlinkPhoto(const QString &path);
 
     bool saveDevice(const DeviceRecord &device);
     DeviceRecord device(const QString &volumeKey) const;

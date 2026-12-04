@@ -12,8 +12,8 @@ namespace lmp {
 
 class Database;
 
-// One Google account for YouTube playlists and Google Photos. The client secret
-// and refresh token stay in the keyring.
+// One Google account. YouTube playlist sync is the feature that uses it.
+// The client secret and refresh token stay in the keyring.
 class GoogleSession : public QObject {
     Q_OBJECT
 public:
@@ -28,8 +28,6 @@ public:
     QString syncAllYoutube(QWidget *parent);
     QString linkYoutubePlaylist(qint64 playlistId, QWidget *parent);
     QString importYoutubePlaylist(const QString &remoteId, const QString &title, QWidget *parent);
-    QString syncPicturesFolder(const QString &folder, QWidget *parent);
-    QString importFromPicker(const QString &folder, QWidget *parent);
 
 signals:
     void statusMessage(const QString &text);
@@ -39,7 +37,6 @@ signals:
 private:
     QString ensureAccess();
     QString storeTokens(const QString &refreshToken);
-    QString picturesImportFolder() const;
 
     Database *db_ = nullptr;
     Settings settings_;

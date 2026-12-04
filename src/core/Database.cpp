@@ -284,10 +284,8 @@ bool Database::openFresh(const QString &filePath, QString *error)
         " query_key TEXT PRIMARY KEY, video_id TEXT, channel TEXT, title TEXT,"
         " duration_ms INTEGER, confidence INTEGER)",
         "CREATE TABLE IF NOT EXISTS youtube_quota (day TEXT PRIMARY KEY, units INTEGER NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS photo_albums ("
-        " folder_path TEXT PRIMARY KEY, album_id TEXT NOT NULL, title TEXT)",
-        "CREATE TABLE IF NOT EXISTS photo_map ("
-        " path TEXT PRIMARY KEY, sha256 TEXT, media_item_id TEXT, album_id TEXT)",
+        "DROP TABLE IF EXISTS photo_map",
+        "DROP TABLE IF EXISTS photo_albums",
     };
     for (const char *sql : googleSql) {
         if (!query.exec(QString::fromUtf8(sql))) {

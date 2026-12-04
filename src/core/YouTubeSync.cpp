@@ -267,18 +267,6 @@ QString youtubeScope()
     return QStringLiteral("https://www.googleapis.com/auth/youtube");
 }
 
-QStringList photosLibraryScopes()
-{
-    return {QStringLiteral("https://www.googleapis.com/auth/photoslibrary.appendonly"),
-            QStringLiteral("https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata"),
-            QStringLiteral("https://www.googleapis.com/auth/photoslibrary.edit.appcreateddata")};
-}
-
-QString photosPickerScope()
-{
-    return QStringLiteral("https://www.googleapis.com/auth/photospicker.mediaitems.readonly");
-}
-
 QUrl googleAuthorizationUrl(const QString &clientId, const QString &redirectUri, const QString &state,
                             const QByteArray &challenge, const QStringList &scopes)
 {

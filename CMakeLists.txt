@@ -46,7 +46,6 @@ set(LMP_CORE_SOURCES
     src/core/MediaLibrary.cpp
     src/core/Session.cpp
     src/core/YouTubeSync.cpp
-    src/core/PhotosSync.cpp
     src/core/GoogleClient.cpp
     src/core/GoogleStore.cpp
 )

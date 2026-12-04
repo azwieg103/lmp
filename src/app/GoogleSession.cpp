@@ -5,16 +5,11 @@
 #include "Database.h"
 #include "GoogleClient.h"
 #include "KeychainStore.h"
-#include "PhotosSync.h"
 #include "YouTubeSync.h"
 
-#include <QCryptographicHash>
 #include <QDate>
 #include <QDesktopServices>
-#include <QDir>
 #include <QEventLoop>
-#include <QFile>
-#include <QFileInfo>
 #include <QHostAddress>
 #include <QInputDialog>
 #include <QJsonDocument>
@@ -78,59 +73,9 @@ public:
         return result;
     }
 
-    QByteArray download(const QUrl &url, QString *error)
-    {
-        QNetworkReply *reply = http.get(QNetworkRequest(url));
-        QEventLoop loop;
-        QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-        QTimer::singleShot(120000, &loop, &QEventLoop::quit);
-        loop.exec();
-        QByteArray bytes = reply->readAll();
-        if (reply->error() != QNetworkReply::NoError && error) {
-            *error = reply->errorString();
-            bytes.clear();
-        }
-        reply->deleteLater();
-        return bytes;
-    }
-
 private:
     QNetworkAccessManager http;
 };
-
-QString sha256File(const QString &path)
-{
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return {};
-    }
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    while (!file.atEnd()) {
-        hash.addData(file.read(1024 * 256));
-    }
-    return QString::fromLatin1(hash.result().toHex());
-}
-
-QString mimeFor(const QString &path)
-{
-    const QString suffix = QFileInfo(path).suffix().toLower();
-    if (suffix == QLatin1String("png")) {
-        return QStringLiteral("image/png");
-    }
-    if (suffix == QLatin1String("gif")) {
-        return QStringLiteral("image/gif");
-    }
-    if (suffix == QLatin1String("webp")) {
-        return QStringLiteral("image/webp");
-    }
-    if (suffix == QLatin1String("mp4")) {
-        return QStringLiteral("video/mp4");
-    }
-    if (suffix == QLatin1String("mov")) {
-        return QStringLiteral("video/quicktime");
-    }
-    return QStringLiteral("image/jpeg");
-}
 
 bool acceptMatch(QWidget *parent, const QString &localName, const YoutubeCandidate &hit)
 {
@@ -161,10 +106,6 @@ QStringList GoogleSession::scopesFor(const Settings &settings) const
     QStringList scopes;
     if (settings.googleYouTube) {
         scopes.append(youtubeScope());
-    }
-    if (settings.googlePhotos) {
-        scopes += photosLibraryScopes();
-        scopes.append(photosPickerScope());
     }
     return scopes;
 }
@@ -212,7 +153,7 @@ QString GoogleSession::signIn(QWidget *parent)
 {
     const QStringList scopes = scopesFor(settings_);
     if (scopes.isEmpty()) {
-        return QStringLiteral("Turn on YouTube playlists or Google Photos first.");
+        return QStringLiteral("Turn on YouTube playlists first.");
     }
     KeychainStore store;
     QString error;
@@ -552,231 +493,6 @@ QString GoogleSession::importYoutubePlaylist(const QString &remoteId, const QStr
     link.remoteTitle = title;
     db_->setYoutubeLink(link);
     return syncYoutubePlaylist(id, parent);
-}
-
-QString GoogleSession::picturesImportFolder() const
-{
-    if (!settings_.googlePhotosFolder.trimmed().isEmpty()) {
-        return settings_.googlePhotosFolder.trimmed();
-    }
-    return QDir::homePath() + QStringLiteral("/Pictures/Google Photos");
-}
-
-QString GoogleSession::syncPicturesFolder(const QString &folder, QWidget *parent)
-{
-    if (QString error = ensureAccess(); !error.isEmpty()) {
-        return error;
-    }
-    QDir directory(folder);
-    if (!directory.exists()) {
-        return QStringLiteral("That pictures folder is missing.");
-    }
-    Network network;
-    GoogleClient client(&network);
-    client.setAccessToken(accessToken_);
-    Database::PhotoAlbumLink link = db_->photoAlbumLink(directory.absolutePath());
-    if (link.albumId.isEmpty()) {
-        const QString created = client.createPhotoAlbum(directory.dirName().isEmpty() ? QStringLiteral("Pictures") : directory.dirName());
-        if (created.isEmpty()) {
-            return client.lastStatus().error.isEmpty() ? QStringLiteral("Could not create a Google Photos album.")
-                                                       : client.lastStatus().error;
-        }
-        link.folderPath = directory.absolutePath();
-        link.albumId = created;
-        link.title = directory.dirName();
-        db_->setPhotoAlbumLink(link);
-    }
-    const QList<PhotoMediaInfo> remoteItems = client.photoAlbumItems(link.albumId);
-    if (!client.lastStatus().error.isEmpty()) {
-        return client.lastStatus().error;
-    }
-    QList<PhotoLocal> local;
-    const QStringList names = directory.entryList({QStringLiteral("*.jpg"), QStringLiteral("*.jpeg"), QStringLiteral("*.png"),
-                                                   QStringLiteral("*.gif"), QStringLiteral("*.webp"), QStringLiteral("*.mp4"),
-                                                   QStringLiteral("*.mov")},
-                                                  QDir::Files);
-    for (const QString &name : names) {
-        PhotoLocal file;
-        file.path = directory.absoluteFilePath(name);
-        file.sha256 = sha256File(file.path);
-        local.append(file);
-    }
-    QList<PhotoRemote> remote;
-    for (const PhotoMediaInfo &item : remoteItems) {
-        PhotoRemote row;
-        row.mediaItemId = item.id;
-        row.fileName = item.fileName;
-        remote.append(row);
-    }
-    QList<PhotoMapped> mapped;
-    for (const Database::PhotoMapRow &row : db_->photoMap(link.albumId)) {
-        PhotoMapped item;
-        item.path = row.path;
-        item.sha256 = row.sha256;
-        item.mediaItemId = row.mediaItemId;
-        mapped.append(item);
-    }
-    const PhotoSyncPlan plan = planPhotoSync(local, remote, mapped);
-    QProgressDialog progress(QStringLiteral("Syncing pictures"), QString(), 0,
-                             plan.uploadPaths.size() + plan.download.size() + 1, parent);
-    progress.setWindowTitle(QStringLiteral("Google Photos"));
-    progress.setMinimumDuration(0);
-    int step = 0;
-    QList<Database::PhotoMapRow> next = db_->photoMap(link.albumId);
-    for (const QString &path : plan.unlinkPaths) {
-        db_->unlinkPhoto(path);
-    }
-    if (!plan.removeFromAlbum.isEmpty()) {
-        client.removeFromPhotoAlbum(link.albumId, plan.removeFromAlbum);
-    }
-    for (const QString &path : plan.uploadPaths) {
-        progress.setValue(++step);
-        progress.setLabelText(QFileInfo(path).fileName());
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly)) {
-            continue;
-        }
-        const QByteArray bytes = file.readAll();
-        const QString token = client.uploadPhoto(bytes, mimeFor(path), QFileInfo(path).fileName());
-        if (token.isEmpty()) {
-            if (client.lastStatus().rateLimited || client.lastStatus().quotaReached) {
-                return client.lastStatus().error;
-            }
-            continue;
-        }
-        const QString mediaId = client.createPhotoItem(link.albumId, token, QFileInfo(path).fileName());
-        if (mediaId.isEmpty()) {
-            continue;
-        }
-        Database::PhotoMapRow row;
-        row.path = path;
-        row.sha256 = sha256File(path);
-        row.mediaItemId = mediaId;
-        row.albumId = link.albumId;
-        next.append(row);
-    }
-    for (const PhotoRemote &item : plan.download) {
-        progress.setValue(++step);
-        QString base;
-        for (const PhotoMediaInfo &info : remoteItems) {
-            if (info.id == item.mediaItemId) {
-                base = info.baseUrl;
-            }
-        }
-        const QString download = pickerDownloadUrl(base);
-        if (download.isEmpty()) {
-            continue;
-        }
-        QString error;
-        const QByteArray bytes = network.download(QUrl(download), &error);
-        if (bytes.isEmpty()) {
-            continue;
-        }
-        const QString hash = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
-        if (photoHashAlreadyStored(hash, local)) {
-            continue;
-        }
-        const QString name = item.fileName.isEmpty() ? item.mediaItemId + QStringLiteral(".jpg") : item.fileName;
-        const QString path = directory.absoluteFilePath(name);
-        QFile out(path);
-        if (!out.open(QIODevice::WriteOnly)) {
-            continue;
-        }
-        out.write(bytes);
-        Database::PhotoMapRow row;
-        row.path = path;
-        row.sha256 = hash;
-        row.mediaItemId = item.mediaItemId;
-        row.albumId = link.albumId;
-        next.append(row);
-    }
-    QList<Database::PhotoMapRow> kept;
-    for (const Database::PhotoMapRow &row : next) {
-        if (!plan.unlinkPaths.contains(row.path) && !plan.removeFromAlbum.contains(row.mediaItemId)) {
-            kept.append(row);
-        }
-    }
-    db_->replacePhotoMap(link.albumId, kept);
-    emit libraryChanged();
-    return plan.report;
-}
-
-QString GoogleSession::importFromPicker(const QString &folder, QWidget *parent)
-{
-    if (QString error = ensureAccess(); !error.isEmpty()) {
-        return error;
-    }
-    QDir directory(folder);
-    if (!directory.exists() && !directory.mkpath(QStringLiteral("."))) {
-        return QStringLiteral("Could not create the pictures folder.");
-    }
-    Network network;
-    GoogleClient client(&network);
-    client.setAccessToken(accessToken_);
-    PickerSession session = client.startPicker();
-    if (session.pickerUri.isEmpty()) {
-        return session.error.isEmpty() ? QStringLiteral("Could not open the Google Photos picker.") : session.error;
-    }
-    QDesktopServices::openUrl(QUrl(session.pickerUri));
-    QProgressDialog progress(QStringLiteral("Waiting for the photos you pick in Google…"), QStringLiteral("Cancel"), 0, 0, parent);
-    progress.setWindowTitle(QStringLiteral("Google Photos"));
-    progress.setMinimumDuration(0);
-    for (int i = 0; i < 60 && !session.mediaItemsSet; ++i) {
-        if (progress.wasCanceled()) {
-            return QStringLiteral("Import cancelled.");
-        }
-        QEventLoop wait;
-        QTimer::singleShot(2000, &wait, &QEventLoop::quit);
-        wait.exec();
-        session = client.pollPicker(session.id);
-        if (!session.error.isEmpty()) {
-            return session.error;
-        }
-    }
-    if (!session.mediaItemsSet) {
-        return QStringLiteral("No photos were chosen. The picker session expired or was closed.");
-    }
-    const QList<PhotoMediaInfo> chosen = client.pickerItems(session.id);
-    QList<PhotoLocal> existing;
-    for (const QString &name : directory.entryList(QDir::Files)) {
-        PhotoLocal file;
-        file.path = directory.absoluteFilePath(name);
-        file.sha256 = sha256File(file.path);
-        existing.append(file);
-    }
-    int saved = 0;
-    for (const PhotoMediaInfo &item : chosen) {
-        const QString download = pickerDownloadUrl(item.baseUrl);
-        if (download.isEmpty()) {
-            continue;
-        }
-        QString error;
-        const QByteArray bytes = network.download(QUrl(download), &error);
-        if (bytes.isEmpty()) {
-            continue;
-        }
-        const QString hash = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
-        if (photoHashAlreadyStored(hash, existing)) {
-            continue;
-        }
-        const QString name = item.fileName.isEmpty() ? item.id + QStringLiteral(".jpg") : item.fileName;
-        QString path = directory.absoluteFilePath(name);
-        if (QFileInfo::exists(path)) {
-            path = directory.absoluteFilePath(item.id + QLatin1Char('-') + name);
-        }
-        QFile out(path);
-        if (!out.open(QIODevice::WriteOnly)) {
-            continue;
-        }
-        out.write(bytes);
-        PhotoLocal stored;
-        stored.path = path;
-        stored.sha256 = hash;
-        existing.append(stored);
-        ++saved;
-    }
-    emit libraryChanged();
-    return QStringLiteral("Imported %1 file(s) from Google Photos. Nothing already stored was downloaded again.").arg(saved);
 }
 
 } // namespace lmp

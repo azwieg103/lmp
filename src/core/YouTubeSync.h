@@ -84,10 +84,8 @@ private:
 QByteArray makePkceVerifier();
 QByteArray pkceChallengeS256(const QByteArray &verifier);
 QString youtubeScope();
-QStringList photosLibraryScopes();
-QString photosPickerScope();
-// One Google account. scopes lists only the features the user turned on.
-// include_granted_scopes lets a later sign-in add Photos without dropping YouTube.
+// One Google account. The scope list is whatever features are turned on.
+// include_granted_scopes lets a later sign-in add another Google feature.
 QUrl googleAuthorizationUrl(const QString &clientId, const QString &redirectUri, const QString &state,
                             const QByteArray &challenge, const QStringList &scopes);
 

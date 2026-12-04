@@ -1289,19 +1289,6 @@ void MainWindow::buildUi()
                     updateAlbumArt(group.albumArtist, group.album, true);
                 }
             });
-        } else if (role == QLatin1String("pictures")) {
-            menu.addAction(QStringLiteral("Sync with Google Photos album"), this, [this] {
-                const QString folder = preferences_.picturesFolder.trimmed().isEmpty()
-                    ? QDir::homePath() + QStringLiteral("/Pictures")
-                    : preferences_.picturesFolder.trimmed();
-                setStatus(google_->syncPicturesFolder(folder, this));
-            });
-            menu.addAction(QStringLiteral("Import from Google Photos..."), this, [this] {
-                const QString folder = preferences_.googlePhotosFolder.trimmed().isEmpty()
-                    ? QDir::homePath() + QStringLiteral("/Pictures/Google Photos")
-                    : preferences_.googlePhotosFolder.trimmed();
-                setStatus(google_->importFromPicker(folder, this));
-            });
         } else if (role == QLatin1String("youtube-playlist")) {
             const QString remoteId = item->data(0, Qt::UserRole + 1).toString();
             const QString title = item->text(0);
@@ -1493,12 +1480,6 @@ void MainWindow::buildMenus()
     tools->addAction(QStringLiteral("&Rescan library"), this, &MainWindow::rescan);
     tools->addAction(QStringLiteral("&Fix playlists..."), this, [this] { fixPlaylists(0); });
     tools->addAction(QStringLiteral("Sync &YouTube playlists"), this, [this] { setStatus(google_->syncAllYoutube(this)); });
-    tools->addAction(QStringLiteral("Import from &Google Photos..."), this, [this] {
-        const QString folder = preferences_.googlePhotosFolder.trimmed().isEmpty()
-            ? QDir::homePath() + QStringLiteral("/Pictures/Google Photos")
-            : preferences_.googlePhotosFolder.trimmed();
-        setStatus(google_->importFromPicker(folder, this));
-    });
     tools->addAction(QStringLiteral("Find &duplicate playlists..."), this, &MainWindow::findDuplicatePlaylists);
     tools->addSeparator();
     tools->addAction(QStringLiteral("Sync entire &library"), this, &MainWindow::syncEntireLibrary);
@@ -3963,7 +3944,6 @@ void MainWindow::options()
         }
         preferences_.googleClientId = dialog.settings().googleClientId;
         preferences_.googleYouTube = dialog.settings().googleYouTube;
-        preferences_.googlePhotos = dialog.settings().googlePhotos;
         if (google_) {
             google_->apply(preferences_);
             const QString error = google_->signIn(&dialog);

@@ -17,7 +17,6 @@
 #include "Playlists.h"
 #include "Volume.h"
 #include "YouTubeSync.h"
-#include "PhotosSync.h"
 #include "GoogleClient.h"
 #include "PlaybackEngine.h"
 
@@ -2108,28 +2107,6 @@ private slots:
         QCOMPARE(plan.dropRemote.size(), 0);
     }
 
-    void photosNeverDeletesTheLocalFile()
-    {
-        lmp::PhotoLocal file;
-        file.path = QStringLiteral("/pics/a.jpg");
-        file.sha256 = QStringLiteral("abc");
-        lmp::PhotoRemote gone;
-        gone.mediaItemId = QStringLiteral("m1");
-        lmp::PhotoMapped link;
-        link.path = file.path;
-        link.sha256 = file.sha256;
-        link.mediaItemId = gone.mediaItemId;
-        lmp::PhotoRemote extra;
-        extra.mediaItemId = QStringLiteral("m2");
-        const lmp::PhotoSyncPlan plan = lmp::planPhotoSync({file}, {extra}, {link});
-        QCOMPARE(plan.unlinkPaths, QStringList{file.path});
-        QCOMPARE(plan.download.size(), 1);
-        QCOMPARE(plan.removeFromAlbum.size(), 0);
-        QVERIFY(lmp::photoHashAlreadyStored(file.sha256, {file}));
-        QCOMPARE(lmp::pickerDownloadUrl(QStringLiteral("https://lh3.googleusercontent.com/x")),
-                 QStringLiteral("https://lh3.googleusercontent.com/x=d"));
-    }
-
     void quotaAndSearchUseTheMockedApi()
     {
         const lmp::ApiStatus quota = lmp::parseGoogleStatus(403, R"({"error":{"errors":[{"reason":"quotaExceeded"}]}})");
@@ -2137,10 +2114,11 @@ private slots:
         QCOMPARE(quota.error, QStringLiteral("YouTube quota reached, resume tomorrow."));
         const QUrl auth = lmp::googleAuthorizationUrl(QStringLiteral("client"), QStringLiteral("http://127.0.0.1:9/"),
                                                       QStringLiteral("state"), QByteArray("challenge"),
-                                                      {lmp::youtubeScope(), lmp::photosPickerScope()});
+                                                      {lmp::youtubeScope()});
         QVERIFY(auth.toString().contains(QStringLiteral("include_granted_scopes=true")));
-        QVERIFY(auth.toString().contains(QStringLiteral("photoslibrary")) == false);
-        QVERIFY(auth.toString().contains(lmp::photosPickerScope()));
+        QVERIFY(auth.toString().contains(lmp::youtubeScope()));
+        QVERIFY(!auth.toString().contains(QStringLiteral("photoslibrary")));
+        QVERIFY(!auth.toString().contains(QStringLiteral("photospicker")));
 
         ScriptedGoogle http;
         lmp::HttpReply search;

@@ -56,38 +56,13 @@ struct YtVideoInfo {
     qint64 durationMs = 0;
 };
 
-struct PhotoAlbumInfo {
-    QString id;
-    QString title;
-};
-
-struct PhotoMediaInfo {
-    QString id;
-    QString fileName;
-    QString baseUrl;
-    QString mimeType;
-};
-
-struct PickerSession {
-    QString id;
-    QString pickerUri;
-    bool mediaItemsSet = false;
-    QString error;
-};
-
 ApiStatus parseGoogleStatus(int httpStatus, const QByteArray &body);
 QList<YtPlaylistInfo> parseYoutubePlaylists(const QByteArray &json, QString *pageToken);
 QList<YtPlaylistItem> parseYoutubePlaylistItems(const QByteArray &json, QString *pageToken);
 QList<YoutubeCandidate> parseYoutubeSearch(const QByteArray &json);
 QList<YtVideoInfo> parseYoutubeVideos(const QByteArray &json);
-QList<PhotoAlbumInfo> parsePhotoAlbums(const QByteArray &json);
-QList<PhotoMediaInfo> parsePhotoMedia(const QByteArray &json, QString *pageToken);
-PickerSession parsePickerSession(const QByteArray &json);
-QList<PhotoMediaInfo> parsePickerMedia(const QByteArray &json);
 QByteArray youtubeInsertBody(const QString &playlistId, const QString &videoId);
 QByteArray youtubeCreatePlaylistBody(const QString &title);
-QByteArray photoBatchCreateBody(const QString &albumId, const QString &uploadToken, const QString &fileName);
-QByteArray photoRemoveBody(const QStringList &mediaItemIds);
 
 class GoogleClient {
 public:
@@ -106,17 +81,6 @@ public:
     QString createYoutubePlaylist(const QString &title);
     QString insertYoutubeItem(const QString &playlistId, const QString &videoId);
     bool deleteYoutubeItem(const QString &playlistItemId);
-
-    QString createPhotoAlbum(const QString &title);
-    QList<PhotoAlbumInfo> photoAlbums();
-    QList<PhotoMediaInfo> photoAlbumItems(const QString &albumId);
-    QString uploadPhoto(const QByteArray &bytes, const QString &mimeType, const QString &fileName);
-    QString createPhotoItem(const QString &albumId, const QString &uploadToken, const QString &fileName);
-    bool removeFromPhotoAlbum(const QString &albumId, const QStringList &mediaItemIds);
-
-    PickerSession startPicker();
-    PickerSession pollPicker(const QString &sessionId);
-    QList<PhotoMediaInfo> pickerItems(const QString &sessionId);
 
     int unitsSpent() const { return units_; }
 
