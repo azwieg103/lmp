@@ -1,8 +1,13 @@
+%global _missing_build_ids_terminate_build 0
+%global __provides_exclude_from ^%{_libdir}/lmp/.*$
+# Sonames of the private runtime. Keep this in sync with scripts/bundle-webengine.py.
+%global __requires_exclude ^(libabsl_|libaribb24\\.so\\.|libaribcaption\\.so\\.|libcjson\\.so\\.|libcodec2\\.so\\.|libcpuinfo\\.so\\.|libgme\\.so\\.|libhwy\\.so\\.|libilbc\\.so\\.|libaom\\.so\\.|libavcodec\\.so\\.|libavformat\\.so\\.|libavutil\\.so\\.|libbluray\\.so\\.|libdav1d\\.so\\.|libjxl|libmodplug\\.so\\.|libopenmpt\\.so\\.|librist\\.so\\.|libsodium\\.so\\.|libswresample\\.so\\.|libudfread\\.so\\.|libunwind\\.so\\.|libvmaf\\.so\\.|libvpl\\.so\\.|libmbedcrypto\\.so\\.|libopenh264\\.so\\.|libopencore-amr|libpgm-|libQt6Positioning\\.so\\.|libQt6WebChannel\\.so\\.|libQt6WebEngine|librav1e\\.so\\.|libre2\\.so\\.|libsoxr\\.so\\.|libsrt\\.so\\.|libSvtAv1Enc\\.so\\.|libvo-amrwbenc\\.so\\.|libxvidcore\\.so\\.|libzmq\\.so\\.|libzvbi\\.so\\.|libqt6keychain\\.so\\.)
+
 Name:           lmp
 Version:        %{lmp_version}
 Release:        %{?lmp_release}%{!?lmp_release:ZWIEGNET.1.el10}
 Summary:        Linux Media Player
-License:        GPL-3.0-or-later
+License:        GPL-3.0-or-later AND LGPL-2.1-or-later AND LGPL-3.0-only AND BSD-2-Clause AND BSD-3-Clause AND MIT AND Apache-2.0
 URL:            https://github.com/azwieg103/lmp
 Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  gcc-c++
@@ -15,13 +20,17 @@ BuildRequires:  gstreamer1-plugins-base-devel
 BuildRequires:  taglib-devel
 BuildRequires:  desktop-file-utils
 BuildRequires:  qtkeychain-qt6-devel
+BuildRequires:  qtkeychain-qt6
 BuildRequires:  qt6-qtwebengine-devel
+BuildRequires:  qt6-qtwebengine
+BuildRequires:  python3
+BuildRequires:  patchelf
+BuildRequires:  cpio
+BuildRequires:  binutils
 
 Requires:       qt6-qtbase
 Requires:       qt6-qtbase-gui
 Requires:       qt6-qtwayland
-Requires:       qtkeychain-qt6
-Requires:       qt6-qtwebengine
 Requires:       libsecret
 Requires:       taglib
 Requires:       gstreamer1
@@ -38,7 +47,8 @@ Recommends:     vorbis-tools
 Linux Media Player is a classic-style desktop music and video player for
 Enterprise Linux 10. It keeps a music library, plays common audio and video
 files, and syncs that library to a USB mass-storage device using album folders
-and a sync relationship.
+and a sync relationship. YouTube entries play in the window through a private
+Qt WebEngine runtime shipped in this package.
 
 %prep
 %setup -q -n lmp
@@ -54,7 +64,6 @@ cmake -S . -B build -G "Unix Makefiles" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=%{_prefix} \
     -DCMAKE_INSTALL_LIBDIR=%{_libdir} \
-    -DCMAKE_SKIP_INSTALL_RPATH=ON \
     -DLMP_GOOGLE_CLIENT_ID="%{?lmp_google_client_id}" \
     -DLMP_GOOGLE_CLIENT_SECRET="%{?lmp_google_client_secret}"
 cmake --build build -j"$(nproc)"
@@ -70,7 +79,33 @@ cd build && QT_QPA_PLATFORM=offscreen \
 
 %install
 DESTDIR=%{buildroot} cmake --install build
+python3 scripts/bundle-webengine.py \
+    --dest %{buildroot}%{_libdir}/lmp \
+    --license-dest %{buildroot}%{_datadir}/licenses/lmp/third-party \
+    --buildroot %{buildroot} \
+    --filelist %{_builddir}/lmp/bundle-files.txt \
+    --exclude-regex '%{__requires_exclude}' \
+    --binary %{buildroot}%{_bindir}/lmp
 desktop-file-validate %{buildroot}%{_datadir}/applications/lmp.desktop
+cat >> %{_builddir}/lmp/bundle-files.txt <<'EOF'
+%%license LICENSE
+%%doc README.md
+%{_bindir}/lmp
+%{_mandir}/man1/lmp.1*
+%{_datadir}/applications/lmp.desktop
+%{_datadir}/icons/hicolor/scalable/apps/com.zwiegnet.lmp.svg
+%{_datadir}/icons/hicolor/16x16/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/22x22/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/24x24/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/32x32/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/48x48/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/64x64/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/128x128/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/256x256/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/512x512/apps/com.zwiegnet.lmp.png
+%{_prefix}/lib/firewalld/services/lmp.xml
+%{_datadir}/metainfo/lmp.metainfo.xml
+EOF
 
 %post
 touch --no-create %{_datadir}/icons/hicolor || :
@@ -87,26 +122,12 @@ touch --no-create %{_datadir}/icons/hicolor || :
 gtk-update-icon-cache -q %{_datadir}/icons/hicolor || :
 update-desktop-database %{_datadir}/applications || :
 
-%files
-%license LICENSE
-%doc README.md
-%{_bindir}/lmp
-%{_mandir}/man1/lmp.1*
-%{_datadir}/applications/lmp.desktop
-%{_datadir}/icons/hicolor/scalable/apps/com.zwiegnet.lmp.svg
-%{_datadir}/icons/hicolor/16x16/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/22x22/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/24x24/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/32x32/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/48x48/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/64x64/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/128x128/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/256x256/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/512x512/apps/com.zwiegnet.lmp.png
-%{_prefix}/lib/firewalld/services/lmp.xml
-%{_datadir}/metainfo/lmp.metainfo.xml
+%files -f %{_builddir}/lmp/bundle-files.txt
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.4.1-1
+- Ship a private Qt WebEngine runtime in the package so YouTube playback does not need EPEL.
+- Keep spelling dictionaries out of the package, and leave the browser sandbox on outside the test suite.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.4.0-1
 - Copy YouTube playlists into the library, read-only. Local playlists are left alone.
 - Play those videos in the window with the official YouTube player, and show the thumbnail beside the title and channel.

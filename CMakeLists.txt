@@ -87,7 +87,13 @@ set(LMP_APP_SOURCES
 add_executable(lmp ${LMP_APP_SOURCES})
 target_include_directories(lmp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::WebEngineWidgets Qt6::Concurrent Qt6::DBus Qt6Keychain::Qt6Keychain PkgConfig::GST PkgConfig::GST_VIDEO)
-target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}")
+file(RELATIVE_PATH LMP_BIN_TO_PRIVATE "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}/lmp")
+set_target_properties(lmp PROPERTIES
+    INSTALL_RPATH "\$ORIGIN/${LMP_BIN_TO_PRIVATE}"
+    INSTALL_RPATH_USE_LINK_PATH FALSE
+    BUILD_WITH_INSTALL_RPATH FALSE)
+target_link_options(lmp PRIVATE "LINKER:--enable-new-dtags")
+target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}" "LMP_PRIVATE_RUNTIME=\"${CMAKE_INSTALL_FULL_LIBDIR}/lmp\"")
 
 add_executable(lmp-tests tests/test_main.cpp src/app/PlaybackEngine.cpp)
 target_include_directories(lmp-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/app")

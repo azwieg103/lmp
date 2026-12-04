@@ -4,10 +4,10 @@ Linux Media Player (LMP) is a classic-style desktop music and video player for A
 
 **No warranty or support is provided.** Packages from this repository are supplied as-is.
 
-Current release **1.4.0** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
+Current release **1.4.1** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
 
 ```bash
-sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.4.0-ZWIEGNET.1.el10/lmp-1.4.0-ZWIEGNET.1.el10.x86_64.rpm
+sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.4.1-ZWIEGNET.1.el10/lmp-1.4.1-ZWIEGNET.1.el10.x86_64.rpm
 ```
 
 ![Linux Media Player library](docs/lmp-library.png)
@@ -18,6 +18,7 @@ The volume slider runs from 0 to 200 percent (100, 125, 150, or 200 in Options).
 
 ## Changelog
 
+- **1.4.1** — YouTube still plays in the center with the official player. That runtime is inside the RPM, so installing Linux Media Player uses BaseOS, AppStream, and CRB.
 - **1.4.0** — YouTube sync is one way, from YouTube into the library. Those videos play in the center with the official YouTube player. The right pane shows the thumbnail, title, and channel. Google Photos is gone.
 - **1.3.1** — Sign in with Google from the browser. The package can include the desktop OAuth client, so there is no client ID to paste. The playing video is drawn in the center and in Now Playing from the same frames. The About window stays readable at high display scaling.
 - **1.3.0** — Two-way YouTube playlist sync, and a stream-only Google Photos viewer. YouTube videos stay on YouTube. Photos you pick are shown in memory and are not saved.
@@ -40,7 +41,7 @@ On a Wayland session the package requires `qt6-qtwayland`, so the window is a na
 
 ## Toolkit
 
-LMP uses **Qt 6 Widgets**, **GStreamer 1**, **TagLib**, and **SQLite**.
+LMP uses **Qt 6 Widgets**, **GStreamer 1**, **TagLib**, and **SQLite**. YouTube playback also uses Qt WebEngine, which the RPM installs under `/usr/lib64/lmp` next to `QtWebEngineProcess`, its resources, and its locales. That copy follows the Qt 6 version in AppStream.
 
 AlmaLinux 10 ships these in AppStream, with TagLib's development files in CRB:
 
@@ -230,7 +231,6 @@ On AlmaLinux 10, enable CRB (TagLib's headers live there) and install the toolch
 ```bash
 sudo dnf install dnf-plugins-core
 sudo dnf config-manager --set-enabled crb
-sudo dnf install epel-release
 sudo dnf install gcc-c++ make cmake pkgconf-pkg-config \
   qt6-qtbase-devel qt6-qtwebengine-devel gstreamer1-devel gstreamer1-plugins-base-devel \
   gstreamer1-plugins-base gstreamer1-plugins-good taglib-devel qtkeychain-qt6-devel
@@ -240,7 +240,9 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
 sudo cmake --install build
 ```
 
-Runtime packages for playback are `qt6-qtbase`, `qt6-qtbase-gui`, `qt6-qtwebengine`, `gstreamer1`, `gstreamer1-plugins-base`, and `gstreamer1-plugins-good`. `qt6-qtwebengine` is in EPEL 10. AlmaLinux 10 AppStream does not ship it. `udisks2` is used by **Eject**.
+A from-source build of the YouTube player also needs the Qt 6.10 WebEngine and Qt Keychain headers that the RPM workflow installs while it builds. The published RPM copies that WebEngine runtime into `/usr/lib64/lmp`, so installing the package uses BaseOS, AppStream, and CRB.
+
+Runtime packages for playback are `qt6-qtbase`, `qt6-qtbase-gui`, `gstreamer1`, `gstreamer1-plugins-base`, and `gstreamer1-plugins-good`. `udisks2` is used by **Eject**.
 
 A local build on another distribution needs the same libraries (Qt 6.4 or newer, GStreamer 1, TagLib 1.13). The unit tests do not need a display or a sound device. A local build has no built-in Google client unless you pass `-DLMP_GOOGLE_CLIENT_ID` and `-DLMP_GOOGLE_CLIENT_SECRET`. Do not commit those values.
 
@@ -263,15 +265,16 @@ Google treats a desktop client secret as non-confidential. It still stays out of
 Releases are AlmaLinux 10 RPMs, using the same layout as the GnuCOBOL packages in `azwieg103/gnucobol`: the spec is in `packaging/`, `scripts/build-rpm.sh` drives `rpmbuild`, and `.github/workflows/build-rpm.yml` builds in an `almalinux:10` container. The release field is `ZWIEGNET.N.el10`. A local build uses `ZWIEGNET.1.el10`. The workflow reads published GitHub releases and picks the next `N` for that version. There is no separate upstream snapshot; this repository is the source.
 
 ```bash
-sudo dnf install epel-release
+sudo dnf install dnf-plugins-core
+sudo dnf config-manager --set-enabled crb
 sudo dnf install gcc-c++ make cmake pkgconf-pkg-config rpm-build \
   qt6-qtbase-devel qt6-qtwebengine-devel gstreamer1-devel gstreamer1-plugins-base-devel \
-  taglib-devel desktop-file-utils qtkeychain-qt6-devel
-# taglib-devel is in CRB:
-sudo dnf config-manager --set-enabled crb
+  taglib-devel desktop-file-utils qtkeychain-qt6-devel patchelf
 bash scripts/build-rpm.sh
 sudo dnf install dist/lmp-[0-9]*.x86_64.rpm
 ```
+
+The workflow builds in an AlmaLinux 10 container and, while it builds, installs the Qt WebEngine and Qt Keychain packages whose files are copied into the RPM. The installed package does not ask for those packages. `taglib-devel` is in CRB.
 
 The binary RPM is named:
 
@@ -279,15 +282,15 @@ The binary RPM is named:
 lmp-<version>-ZWIEGNET.<N>.el10.x86_64.rpm
 ```
 
-Current version: **1.3.0**.
+Current version: **1.4.1**.
 
 ```bash
-sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.3.0-ZWIEGNET.1.el10/lmp-1.3.0-ZWIEGNET.1.el10.x86_64.rpm
+sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.4.1-ZWIEGNET.1.el10/lmp-1.4.1-ZWIEGNET.1.el10.x86_64.rpm
 ```
 
-For this version that is `lmp-1.3.0-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of the same version become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
+For this version that is `lmp-1.4.1-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of the same version become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
 
-The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon.
+The installed files are `/usr/bin/lmp`, `/usr/lib64/lmp` (the private Qt WebEngine runtime), `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon. License notices for that runtime are under `/usr/share/licenses/lmp/third-party`.
 
 ## Tests
 

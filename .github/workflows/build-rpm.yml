@@ -44,8 +44,9 @@ jobs:
             qt6-qtbase-devel \
             gstreamer1-devel gstreamer1-plugins-base-devel \
             gstreamer1-plugins-base gstreamer1-plugins-good \
-            taglib-devel desktop-file-utils qtkeychain-qt6-devel qt6-qtwebengine-devel \
-            rpm-build git python3 \
+            taglib-devel desktop-file-utils qtkeychain-qt6-devel qtkeychain-qt6 \
+            qt6-qtwebengine-devel qt6-qtwebengine \
+            rpm-build git python3 patchelf cpio binutils \
             tar gzip findutils sed grep
           dnf clean all
 
