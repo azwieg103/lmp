@@ -1707,7 +1707,10 @@ private slots:
 
         QVERIFY2(runLmp(lmp, {QStringLiteral("--screenshot"), shot}, data, config, cache) == 0, "first launch failed");
         QVERIFY(QFile::exists(shot));
-        QVERIFY2(runLmp(lmp, {QStringLiteral("--play"), wav}, data, config, cache) == 0, "playback launch failed");
+        QByteArray playbackLog;
+        QVERIFY2(runLmp(lmp, {QStringLiteral("--play"), wav}, data, config, cache, &playbackLog) == 0, "playback launch failed");
+        QVERIFY2(!playbackLog.contains("pad problem"), playbackLog.constData());
+        QVERIFY2(!playbackLog.contains("Internal GStreamer error"), playbackLog.constData());
         QVERIFY2(runLmp(lmp, {QStringLiteral("--play"), wav}, data, config, cache) == 0, "second playback launch failed");
 
         QFile library(data + QStringLiteral("/library.db"));
@@ -1748,7 +1751,7 @@ private:
     }
 
     static int runLmp(const QString &program, const QStringList &args, const QString &data, const QString &config,
-                      const QString &cache)
+                      const QString &cache, QByteArray *errorOut = nullptr)
     {
         QProcess process;
         process.setProcessChannelMode(QProcess::SeparateChannels);
@@ -1764,11 +1767,19 @@ private:
         if (!process.waitForStarted(5000) || !process.waitForFinished(20000)) {
             process.kill();
             process.waitForFinished(2000);
-            qWarning("%s", process.readAllStandardError().constData());
+            const QByteArray err = process.readAllStandardError();
+            if (errorOut) {
+                *errorOut = err;
+            }
+            qWarning("%s", err.constData());
             return -1;
         }
+        const QByteArray err = process.readAllStandardError();
+        if (errorOut) {
+            *errorOut = err;
+        }
         if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-            qWarning("%s", process.readAllStandardError().constData());
+            qWarning("%s", err.constData());
             return process.exitStatus() == QProcess::NormalExit ? process.exitCode() : 128;
         }
         return 0;
@@ -1782,9 +1793,10 @@ private slots:
     {
         QCOMPARE(lmp::widgetStyleName(), QStringLiteral("Fusion"));
         const QStringList audio = lmp::preferredAudioSinks();
+        QVERIFY(audio.contains(QStringLiteral("autoaudiosink")));
         QVERIFY(audio.contains(QStringLiteral("pipewiresink")));
         QVERIFY(audio.contains(QStringLiteral("pulsesink")));
-        QVERIFY(!audio.contains(QStringLiteral("autoaudiosink")));
+        QVERIFY(audio.indexOf(QStringLiteral("autoaudiosink")) < audio.indexOf(QStringLiteral("fakesink")));
         QVERIFY(lmp::videoSinkNeedsNativeWindow(QStringLiteral("xvimagesink")));
         QVERIFY(lmp::videoSinkNeedsNativeWindow(QStringLiteral("waylandsink")));
         QVERIFY(lmp::videoSinkNeedsNativeWindow(QStringLiteral("gtkwaylandsink")));

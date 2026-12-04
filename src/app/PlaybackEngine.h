@@ -51,6 +51,8 @@ private:
     std::atomic<bool> acceptVideo_{false};
 
     void ensurePipeline();
+    void restartAudio();
+    void failOverAudio(const QString &text);
     void pollBus();
     void pollPosition();
     void applyVolume();
