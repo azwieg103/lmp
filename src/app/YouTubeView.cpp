@@ -187,7 +187,7 @@ void YouTubeView::playVideo(const QString &videoId)
 void YouTubeView::noteReady()
 {
     ready_ = true;
-    if (!pendingId_.isEmpty()) {
+    if (active_ && !pendingId_.isEmpty()) {
         const QString id = pendingId_;
         pendingId_.clear();
         playVideo(id);
@@ -217,6 +217,7 @@ void YouTubeView::stop()
 {
     playing_ = false;
     active_ = false;
+    pendingId_.clear();
     run(QStringLiteral("ctl('stop');"));
     emit playbackChanged(false);
 }
@@ -239,6 +240,9 @@ void YouTubeView::setVolume(int percent)
 
 void YouTubeView::noteState(int state)
 {
+    if (!active_) {
+        return;
+    }
     if (state == 1) {
         playing_ = true;
         emit playbackChanged(true);
