@@ -101,6 +101,11 @@ QList<ReleaseMatch> parseMusicBrainzReleases(const QByteArray &json, QString *er
     return rankReleases(matches);
 }
 
+bool albumNeedsOnlineInfo(bool isNew, int missingArt, int missingYear)
+{
+    return isNew || missingArt > 0 || missingYear > 0;
+}
+
 QList<ReleaseMatch> rankReleases(QList<ReleaseMatch> matches)
 {
     std::sort(matches.begin(), matches.end(), [](const ReleaseMatch &a, const ReleaseMatch &b) {
@@ -232,10 +237,13 @@ ArtResult CoverArtClient::lookupBest(const QString &albumArtist, const QString &
             return result;
         }
     }
-    result.error = result.matches.isEmpty()
-        ? (error.isEmpty() ? QStringLiteral("No MusicBrainz release matched.") : error)
-        : QStringLiteral("No front cover was available.");
-    return result;
+        result.error = result.matches.isEmpty()
+            ? (error.isEmpty() ? QStringLiteral("No MusicBrainz release matched.") : error)
+            : QStringLiteral("No front cover was available.");
+        if (!result.matches.isEmpty()) {
+            result.match = result.matches.first();
+        }
+        return result;
 }
 
 } // namespace lmp

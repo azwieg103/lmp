@@ -18,6 +18,7 @@ public:
     void setEnabled(bool enabled);
     bool isEnabled() const;
     void updateMissing();
+    void updateAfterScan(const QStringList &previousAlbumKeys);
     void updateAlbum(const QString &albumArtist, const QString &album, bool writeBesideFiles);
     void findAlbumInfo(const QString &albumArtist, const QString &album, QWidget *parent);
 
@@ -41,6 +42,8 @@ private:
     Database *database_ = nullptr;
     bool enabled_ = true;
     bool running_ = false;
+    int batchTotal_ = 0;
+    int batchDone_ = 0;
     QList<Job> queue_;
 };
 

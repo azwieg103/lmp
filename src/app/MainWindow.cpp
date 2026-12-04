@@ -413,7 +413,7 @@ MainWindow::MainWindow(QWidget *parent)
         }
         if (covers_ && onlineArtEnabled()) {
             covers_->setEnabled(true);
-            covers_->updateMissing();
+            covers_->updateAfterScan(albumKeysBeforeScan_);
         }
     });
     connect(&syncWatcher_, &QFutureWatcher<SyncReport>::finished, this, [this] {
@@ -1690,12 +1690,42 @@ void MainWindow::rescan()
     }
     scanning_ = true;
     cancelScan_.store(false);
-    setStatus(QStringLiteral("Scanning library..."));
+    albumKeysBeforeScan_.clear();
+    for (const Database::AlbumGroup &group : db_.albumGroups()) {
+        albumKeysBeforeScan_.append(group.albumArtist + QLatin1Char('\n') + group.album);
+    }
+    setStatus(QStringLiteral("Scanning library…"));
     std::atomic<bool> *cancel = &cancelScan_;
-    scanWatcher_.setFuture(QtConcurrent::run([folders, cancel] {
+    QPointer<MainWindow> self(this);
+    const int folderCount = folders.size();
+    scanWatcher_.setFuture(QtConcurrent::run([folders, cancel, self, folderCount] {
         QList<ScanResult> results;
-        for (const Database::Folder &folder : folders) {
-            results.append(scanTree(folder.path, cancel, {}));
+        for (int index = 0; index < folders.size(); ++index) {
+            if (cancel && cancel->load()) {
+                break;
+            }
+            const QString folderPath = folders.at(index).path;
+            auto report = [self, index, folderCount, folderPath](int seen) {
+                if (!self) {
+                    return;
+                }
+                const QString text = QStringLiteral("Scanning library… folder %1 of %2, %3 files (%4)")
+                                         .arg(index + 1)
+                                         .arg(folderCount)
+                                         .arg(seen)
+                                         .arg(folderPath);
+                QMetaObject::invokeMethod(self.data(), [self, text] {
+                    if (self) {
+                        self->setStatus(text);
+                    }
+                }, Qt::QueuedConnection);
+            };
+            report(0);
+            results.append(scanTree(folderPath, cancel, [report](int seen) {
+                if (seen % 20 == 0) {
+                    report(seen);
+                }
+            }));
         }
         return results;
     }));

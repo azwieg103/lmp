@@ -17,6 +17,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QDateTime>
 #include <QFileInfo>
 #include <QSqlDatabase>
 #include <QSqlQuery>
@@ -792,6 +793,35 @@ private slots:
         QVERIFY(urls.at(2).toString().contains(QLatin1String("/release/present/front-500")));
     }
 
+    void choosesAlbumsThatAreNewOrIncomplete()
+    {
+        QVERIFY(lmp::albumNeedsOnlineInfo(true, 0, 0));
+        QVERIFY(lmp::albumNeedsOnlineInfo(false, 2, 0));
+        QVERIFY(lmp::albumNeedsOnlineInfo(false, 0, 1));
+        QVERIFY(!lmp::albumNeedsOnlineInfo(false, 0, 0));
+    }
+
+    void lookupKeepsTheReleaseWhenTheCoverIsMissing()
+    {
+        lmp::CoverArtClient client([](const QUrl &url, const QByteArray &) {
+            lmp::HttpResponse response;
+            response.status = 200;
+            if (url.host() == QLatin1String("musicbrainz.org")) {
+                response.body = R"({"releases":[
+                  {"id":"bare","title":"Blue","score":100,"date":"1959-08-17","artist-credit":[{"name":"A"}],
+                   "release-group":{"primary-type":"Album"},"cover-art-archive":{"front":true}}
+                ]})";
+            } else {
+                response.status = 404;
+            }
+            return response;
+        });
+        const lmp::ArtResult result = client.lookupBest(QStringLiteral("A"), QStringLiteral("Blue"));
+        QVERIFY(!result.found);
+        QCOMPARE(result.match.mbid, QStringLiteral("bare"));
+        QCOMPARE(result.match.date, QStringLiteral("1959-08-17"));
+    }
+
     void pacesRequestsOneSecondApart()
     {
         lmp::RequestPacer pacer;
@@ -816,6 +846,32 @@ private slots:
 class TestLibrarySafety : public QObject {
     Q_OBJECT
 private slots:
+    void scanDoesNotModifySourceFiles()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.path() + QStringLiteral("/keep.mp3");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray bytes("not-a-real-frame-but-still-the-file");
+        file.write(bytes);
+        file.close();
+        const QFileInfo before(path);
+        const qint64 size = before.size();
+        const QDateTime modified = before.lastModified();
+
+        const lmp::ScanResult result = lmp::scanTree(dir.path(), nullptr, {});
+        QCOMPARE(result.tracks.size(), 1);
+        QCOMPARE(result.tracks.first().path, QFileInfo(path).absoluteFilePath());
+
+        QFile still(path);
+        QVERIFY(still.open(QIODevice::ReadOnly));
+        QCOMPARE(still.readAll(), bytes);
+        const QFileInfo after(path);
+        QCOMPARE(after.size(), size);
+        QCOMPARE(after.lastModified(), modified);
+    }
+
     void libraryRemovalDoesNotTouchSourceFiles()
     {
         QTemporaryDir dir;
@@ -845,6 +901,43 @@ private slots:
         QVERIFY(db.removeTrack(id));
         QVERIFY(db.syncFolder(folder, {}));
         QVERIFY(db.removeFolder(folder));
+
+        QFile still(path);
+        QVERIFY(still.open(QIODevice::ReadOnly));
+        QCOMPARE(still.readAll(), bytes);
+    }
+
+    void albumInfoFillsOnlyMissingYearAndDoesNotTouchTheFile()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.path() + QStringLiteral("/keep.mp3");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray bytes("still-here");
+        file.write(bytes);
+        file.close();
+
+        lmp::Database db;
+        QString error;
+        QVERIFY2(db.open(dir.path() + QStringLiteral("/library.db"), &error), qPrintable(error));
+        lmp::TrackRecord track;
+        track.folderId = db.addFolder(dir.path());
+        track.path = path;
+        track.title = QStringLiteral("Keep");
+        track.artist = QStringLiteral("Ada");
+        track.albumArtist = QStringLiteral("Ada");
+        track.album = QStringLiteral("Ones");
+        track.year = 0;
+        QVERIFY(db.upsertTrack(track) > 0);
+        QVERIFY(db.setAlbumArtworkIfMissing(QStringLiteral("Ada"), QStringLiteral("Ones"), QStringLiteral("/cache/a.jpg")));
+        QCOMPARE(db.albumArtworkPath(QStringLiteral("Ada"), QStringLiteral("Ones")), QStringLiteral("/cache/a.jpg"));
+        QVERIFY(db.setAlbumArtworkIfMissing(QStringLiteral("Ada"), QStringLiteral("Ones"), QStringLiteral("/cache/b.jpg")));
+        QCOMPARE(db.albumArtworkPath(QStringLiteral("Ada"), QStringLiteral("Ones")), QStringLiteral("/cache/a.jpg"));
+        QVERIFY(db.setAlbumYearIfMissing(QStringLiteral("Ada"), QStringLiteral("Ones"), 1959));
+        QCOMPARE(db.trackByPath(path).year, 1959);
+        QVERIFY(db.setAlbumYearIfMissing(QStringLiteral("Ada"), QStringLiteral("Ones"), 1999));
+        QCOMPARE(db.trackByPath(path).year, 1959);
 
         QFile still(path);
         QVERIFY(still.open(QIODevice::ReadOnly));

@@ -103,10 +103,43 @@ void CoverArtService::updateMissing()
         emit statusMessage(QStringLiteral("Every album already has artwork."));
         return;
     }
+    batchTotal_ = missing.size();
+    batchDone_ = 0;
     for (const Database::AlbumGroup &group : missing) {
         enqueue({group.albumArtist, group.album, false});
     }
-    emit statusMessage(QStringLiteral("Looking up artwork for %1 album(s).").arg(missing.size()));
+    emit statusMessage(QStringLiteral("Updating album info… %1 album(s).").arg(missing.size()));
+}
+
+void CoverArtService::updateAfterScan(const QStringList &previousAlbumKeys)
+{
+    if (!enabled_ || !database_) {
+        emit statusMessage(QStringLiteral("Album info lookup is turned off."));
+        return;
+    }
+    QSet<QString> previous;
+    for (const QString &key : previousAlbumKeys) {
+        previous.insert(key);
+    }
+    QList<Job> jobs;
+    for (const Database::AlbumGroup &group : database_->albumGroups()) {
+        const QString key = group.albumArtist + QLatin1Char('\n') + group.album;
+        const bool isNew = !previous.contains(key);
+        if (!albumNeedsOnlineInfo(isNew, group.missingArt, group.missingYear)) {
+            continue;
+        }
+        jobs.append({group.albumArtist, group.album, false});
+    }
+    if (jobs.isEmpty()) {
+        emit statusMessage(QStringLiteral("Album info is up to date."));
+        return;
+    }
+    batchTotal_ = jobs.size();
+    batchDone_ = 0;
+    for (const Job &job : jobs) {
+        enqueue(job);
+    }
+    emit statusMessage(QStringLiteral("Updating album info… %1 album(s).").arg(jobs.size()));
 }
 
 void CoverArtService::updateAlbum(const QString &albumArtist, const QString &album, bool writeBesideFiles)
@@ -211,6 +244,12 @@ void CoverArtService::pump()
     }
     running_ = true;
     const Job job = queue_.takeFirst();
+    const int step = batchDone_ + 1;
+    const int total = qMax(batchTotal_, step);
+    emit statusMessage(QStringLiteral("Updating album info… %1 of %2: %3 — %4")
+                           .arg(step)
+                           .arg(total)
+                           .arg(job.albumArtist, job.album));
     auto *watcher = new QFutureWatcher<ArtResult>(this);
     connect(watcher, &QFutureWatcher<ArtResult>::finished, this, [this, watcher, job] {
         const ArtResult result = watcher->result();
@@ -282,10 +321,25 @@ void CoverArtService::writeBeside(Database *database, const QString &albumArtist
 
 void CoverArtService::applyImage(const Job &job, const ArtResult &result)
 {
+    ++batchDone_;
+    int year = 0;
+    if (result.match.date.size() >= 4) {
+        year = result.match.date.left(4).toInt();
+    }
+    if (!job.writeBesideFiles && database_ && year > 0) {
+        database_->setAlbumYearIfMissing(job.albumArtist, job.album, year);
+    }
     if (!result.found || result.image.isEmpty()) {
-        emit statusMessage(result.error.isEmpty()
-                               ? QStringLiteral("No cover art for %1 — %2.").arg(job.albumArtist, job.album)
-                               : result.error);
+        if (!job.writeBesideFiles && year > 0) {
+            emit statusMessage(QStringLiteral("Saved the release year for %1 — %2.").arg(job.albumArtist, job.album));
+        } else {
+            emit statusMessage(result.error.isEmpty()
+                                   ? QStringLiteral("No cover art for %1 — %2.").arg(job.albumArtist, job.album)
+                                   : result.error);
+        }
+        if (queue_.isEmpty()) {
+            emit statusMessage(QStringLiteral("Album info finished."));
+        }
         return;
     }
     QImage image;
@@ -299,12 +353,16 @@ void CoverArtService::applyImage(const Job &job, const ArtResult &result)
         emit statusMessage(QStringLiteral("Could not store the cover art."));
         return;
     }
-    database_->setAlbumArtwork(job.albumArtist, job.album, path);
     if (job.writeBesideFiles) {
+        database_->setAlbumArtwork(job.albumArtist, job.album, path);
         writeBeside(database_, job.albumArtist, job.album, path);
+    } else {
+        database_->setAlbumArtworkIfMissing(job.albumArtist, job.album, path);
     }
     emit artworkUpdated();
-    emit statusMessage(QStringLiteral("Updated artwork for %1 — %2.").arg(job.albumArtist, job.album));
+    emit statusMessage(queue_.isEmpty()
+                           ? QStringLiteral("Album info finished.")
+                           : QStringLiteral("Updated album info for %1 — %2.").arg(job.albumArtist, job.album));
 }
 
 } // namespace lmp

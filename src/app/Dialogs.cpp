@@ -53,10 +53,12 @@ OptionsDialog::OptionsDialog(const QStringList &folders, bool rescanOnStartup, b
     folderButtons->addWidget(remove);
     folderButtons->addStretch(1);
     layout->addLayout(folderButtons);
-    rescan_ = new QCheckBox(QStringLiteral("Rescan library folders when LMP starts"), this);
+    rescan_ = new QCheckBox(QStringLiteral("Rescan monitored folders when LMP starts"), this);
     rescan_->setChecked(rescanOnStartup);
     layout->addWidget(rescan_);
-    onlineArt_ = new QCheckBox(QStringLiteral("Look up missing album art online (MusicBrainz and Cover Art Archive)"), this);
+    onlineArt_ = new QCheckBox(
+        QStringLiteral("Update album info and artwork for new or incomplete albums (MusicBrainz and Cover Art Archive)"),
+        this);
     onlineArt_->setChecked(onlineArt);
     layout->addWidget(onlineArt_);
     auto *closeRow = new QHBoxLayout;

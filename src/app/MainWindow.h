@@ -152,6 +152,7 @@ private:
     QAction *vizAlchemyAction_ = nullptr;
     bool nowPlayingActive_ = false;
     QString nowPlayingTitle_;
+    QStringList albumKeysBeforeScan_;
 
     ViewMode mode_ = ViewMode::All;
     QString filter_;

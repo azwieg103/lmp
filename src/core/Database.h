@@ -102,10 +102,13 @@ public:
         QString album;
         int trackCount = 0;
         int missingArt = 0;
+        int missingYear = 0;
     };
     QList<AlbumGroup> albumGroups() const;
     QList<AlbumGroup> albumsMissingArt() const;
     bool setAlbumArtwork(const QString &albumArtist, const QString &album, const QString &artworkPath);
+    bool setAlbumArtworkIfMissing(const QString &albumArtist, const QString &album, const QString &artworkPath);
+    bool setAlbumYearIfMissing(const QString &albumArtist, const QString &album, int year);
     QString albumArtworkPath(const QString &albumArtist, const QString &album) const;
     bool syncFolder(qint64 folderId, const QList<TrackRecord> &tracks);
     int pruneMissingLooseTracks();

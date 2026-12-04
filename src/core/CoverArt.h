@@ -44,6 +44,11 @@ QUrl coverArtFrontUrl(const QString &mbid);
 QList<ReleaseMatch> parseMusicBrainzReleases(const QByteArray &json, QString *error);
 QList<ReleaseMatch> rankReleases(QList<ReleaseMatch> matches);
 
+// An album needs a MusicBrainz lookup when it was just added to the library
+// or when its tracks are missing a cover or a year. The lookup updates the
+// library only; it does not decide to rewrite source files.
+bool albumNeedsOnlineInfo(bool isNew, int missingArt, int missingYear);
+
 class RequestPacer {
 public:
     void setIntervalMs(qint64 intervalMs);

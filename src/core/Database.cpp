@@ -413,7 +413,8 @@ QList<Database::AlbumGroup> Database::albumGroups() const
     query.exec(QStringLiteral(
         "SELECT CASE WHEN album_artist IS NOT NULL AND album_artist != '' THEN album_artist ELSE artist END,"
         " album, COUNT(*),"
-        " SUM(CASE WHEN artwork_path IS NULL OR artwork_path = '' THEN 1 ELSE 0 END)"
+        " SUM(CASE WHEN artwork_path IS NULL OR artwork_path = '' THEN 1 ELSE 0 END),"
+        " SUM(CASE WHEN year IS NULL OR year = 0 THEN 1 ELSE 0 END)"
         " FROM tracks WHERE missing = 0 AND album != ''"
         " GROUP BY 1, album ORDER BY 1, album"));
     while (query.next()) {
@@ -422,6 +423,7 @@ QList<Database::AlbumGroup> Database::albumGroups() const
         group.album = query.value(1).toString();
         group.trackCount = query.value(2).toInt();
         group.missingArt = query.value(3).toInt();
+        group.missingYear = query.value(4).toInt();
         groups.append(group);
     }
     return groups;
@@ -446,6 +448,38 @@ bool Database::setAlbumArtwork(const QString &albumArtist, const QString &album,
         " (album_artist IS NOT NULL AND album_artist != '' AND album_artist = ?)"
         " OR ((album_artist IS NULL OR album_artist = '') AND artist = ?))"));
     query.addBindValue(artworkPath);
+    query.addBindValue(album);
+    query.addBindValue(albumArtist);
+    query.addBindValue(albumArtist);
+    return query.exec();
+}
+
+bool Database::setAlbumArtworkIfMissing(const QString &albumArtist, const QString &album, const QString &artworkPath)
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral(
+        "UPDATE tracks SET artwork_path = ? WHERE missing = 0 AND album = ?"
+        " AND (artwork_path IS NULL OR artwork_path = '') AND ("
+        " (album_artist IS NOT NULL AND album_artist != '' AND album_artist = ?)"
+        " OR ((album_artist IS NULL OR album_artist = '') AND artist = ?))"));
+    query.addBindValue(artworkPath);
+    query.addBindValue(album);
+    query.addBindValue(albumArtist);
+    query.addBindValue(albumArtist);
+    return query.exec();
+}
+
+bool Database::setAlbumYearIfMissing(const QString &albumArtist, const QString &album, int year)
+{
+    if (year <= 0) {
+        return false;
+    }
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral(
+        "UPDATE tracks SET year = ? WHERE missing = 0 AND album = ? AND (year IS NULL OR year = 0) AND ("
+        " (album_artist IS NOT NULL AND album_artist != '' AND album_artist = ?)"
+        " OR ((album_artist IS NULL OR album_artist = '') AND artist = ?))"));
+    query.addBindValue(year);
     query.addBindValue(album);
     query.addBindValue(albumArtist);
     query.addBindValue(albumArtist);

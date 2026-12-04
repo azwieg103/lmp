@@ -130,7 +130,9 @@ Windows Media Player's **Find album info** and **Update album info** asked Micro
 
 Requests send `LinuxMediaPlayer/<version> ( https://github.com/azwieg103/lmp )` and are paced to one per second, which is MusicBrainz's published limit. The client prefers a release that has a front cover, then an Album (rather than a single), then the higher search score. If the first image is missing it tries up to three matches.
 
-After a library scan, albums that still have no embedded art are looked up in the background. The window stays usable. Right-click an album (or a track) and choose **Find album info** to pick the release, or **Update album art** to accept the best match. **Tools → Update missing album art** queues every album that has no cover. **Tools → Options** has **Look up missing album art online**; turn that off and none of these actions contact the network.
+On startup, LMP rescans every monitored folder in the background and then looks up album info for albums that are new or still missing a cover or a year. The window stays usable. The status bar shows the folder being scanned and, afterward, "Updating album info… 2 of 5". Both steps are on by default. **Tools → Options** can turn off **Rescan monitored folders when LMP starts** and **Update album info and artwork for new or incomplete albums** separately. With the second box off, startup does not contact the network, and **Find album info** and **Update album art** stay off too.
+
+Right-click an album (or a track) and choose **Find album info** to pick the release, or **Update album art** to accept the best match. **Tools → Update missing album art** queues every album that has no cover. Scanning only reads files. It does not delete them or change their tags. Automatic album info is written to the library and the artwork cache. A year is filled in only when the track had none. Existing artwork is left in place.
 
 Downloaded images are stored in `$XDG_CACHE_HOME/lmp/coverart/<release-id>.jpg` and the library rows point at that file. The cover is shown beside the track list and at the top of the Play tab.
 
@@ -138,7 +140,7 @@ Writing the files:
 
 | When | What is written |
 | --- | --- |
-| Automatic lookup, or **Update missing album art** | Cache and the library only. Your music folders are not changed. |
+| Startup scan, or **Update missing album art** | Cache and the library only. A missing year can be filled from the MusicBrainz release date. Your music files are not changed. |
 | **Find album info** or **Update album art** on one album | Cache, the library, and `Folder.jpg` plus `AlbumArtSmall.jpg` in each directory that holds that album's files. Windows Media Player wrote those two names when it applied album info. `AlbumArtSmall.jpg` is a 200-pixel JPEG; WMP's copy was a small thumbnail of the same picture. |
 | USB sync | `Folder.jpg` and `AlbumArtSmall.jpg` in the on-device album folder, from whatever art the library has (embedded or downloaded). That is the same pair the sync already wrote. |
 
@@ -214,6 +216,7 @@ The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop e
 - spectrum levels mapped from decibels onto the Now Playing bars
 - removing a library track, playlist row, or watched folder leaves the source file in place
 - a folder sync that copies new files on the next sync and still obeys the vehicle track cap
+- a scan that leaves source bytes and timestamps alone, and album info that fills only a missing year and a missing cover
 
 ## Usage notes
 

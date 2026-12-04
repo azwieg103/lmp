@@ -46,6 +46,12 @@ to pick a MusicBrainz release, or
 to take the best front cover automatically.
 .B "Tools > Update missing album art"
 does that for every album that has no artwork.
+Each start rescans monitored folders in the background, then looks up MusicBrainz and Cover Art Archive
+info for albums that are new or missing a cover or a year. Progress stays in the status bar.
+.B "Tools > Options"
+can turn the startup rescan and the album-info lookup off separately. Both are on by default.
+The scan does not delete or modify music files. Automatic results are stored in the library and the artwork cache.
+.PP
 Lookups use MusicBrainz and the Cover Art Archive, at most one request per second, and can be turned off in
 .BR "Tools > Options" .
 Automatic lookup after a library scan only fills the cache. An explicit update also writes
