@@ -15,6 +15,7 @@
 #include <QRandomGenerator>
 #include <QResizeEvent>
 #include <QShowEvent>
+#include <QSizePolicy>
 #include <QTimer>
 
 #include <algorithm>
@@ -73,6 +74,18 @@ void NowPlayingView::setVideoFrame(const QImage &frame)
     }
     videoFrame_ = frame;
     update();
+}
+
+void NowPlayingView::setCompact(bool on)
+{
+    compact_ = on;
+    setSizePolicy(QSizePolicy::Expanding, on ? QSizePolicy::Fixed : QSizePolicy::Expanding);
+    update();
+}
+
+QSize NowPlayingView::videoFrameSize() const
+{
+    return videoFrame_.size();
 }
 
 void NowPlayingView::setStyle(Style style)
@@ -170,10 +183,14 @@ void NowPlayingView::paintEvent(QPaintEvent *)
     QPainter painter(this);
     if (videoMode_ && !videoFrame_.isNull()) {
         painter.fillRect(rect(), QColor(QStringLiteral("#061833")));
-        const QRect area = rect().adjusted(24, 16, -24, -72);
+        const QRect area = compact_ ? rect() : rect().adjusted(24, 16, -24, -72);
         const QPixmap frame = QPixmap::fromImage(videoFrame_).scaled(area.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        painter.drawPixmap(area.center() - QPoint(frame.width() / 2, frame.height() / 2), frame);
-        paintCaption(painter);
+        const QPoint origin = compact_ ? QPoint((width() - frame.width()) / 2, 0)
+                                       : area.center() - QPoint(frame.width() / 2, frame.height() / 2);
+        painter.drawPixmap(origin, frame);
+        if (!compact_) {
+            paintCaption(painter);
+        }
         return;
     }
     painter.setRenderHint(QPainter::Antialiasing);
@@ -196,7 +213,9 @@ void NowPlayingView::paintEvent(QPaintEvent *)
     } else {
         paintAlchemy(painter);
     }
-    paintCaption(painter);
+    if (!compact_) {
+        paintCaption(painter);
+    }
 }
 
 void NowPlayingView::resizeEvent(QResizeEvent *event)
@@ -237,8 +256,9 @@ void NowPlayingView::placeArrows()
 
 void NowPlayingView::paintAlbumArt(QPainter &painter) const
 {
-    const int side = qMin(width(), height()) * 2 / 3;
-    const QRect frame((width() - side) / 2, (height() - side) / 2 - 16, side, side);
+    const int side = compact_ ? qMax(32, qMin(width() - 16, height() - 8)) : qMin(width(), height()) * 2 / 3;
+    const int top = compact_ ? 4 : (height() - side) / 2 - 16;
+    const QRect frame((width() - side) / 2, top, side, side);
     painter.setPen(QPen(kBar, 2));
     painter.setBrush(kDeep);
     painter.drawRoundedRect(frame, 8, 8);
@@ -253,7 +273,7 @@ void NowPlayingView::paintAlbumArt(QPainter &painter) const
 
 void NowPlayingView::paintBars(QPainter &painter, bool peaks) const
 {
-    const QRect area = rect().adjusted(28, 28, -28, -72);
+    const QRect area = compact_ ? rect().adjusted(8, 6, -8, -8) : rect().adjusted(28, 28, -28, -72);
     const int count = qMax(1, qMin(shown_.size(), 48));
     const float slot = static_cast<float>(area.width()) / static_cast<float>(count);
     const float gap = qMax(2.f, slot * 0.22f);
@@ -294,7 +314,7 @@ void NowPlayingView::paintBars(QPainter &painter, bool peaks) const
 void NowPlayingView::paintBarsAndWaves(QPainter &painter) const
 {
     paintBars(painter, false);
-    const QRect area = rect().adjusted(28, 28, -28, -72);
+    const QRect area = compact_ ? rect().adjusted(8, 6, -8, -8) : rect().adjusted(28, 28, -28, -72);
     const float energy = spectrumEnergy(shown_);
     QPainterPath wave;
     const float mid = area.center().y();
@@ -343,7 +363,7 @@ void NowPlayingView::paintAlchemy(QPainter &painter) const
 
 void NowPlayingView::paintScope(QPainter &painter) const
 {
-    const QRect area = rect().adjusted(28, 36, -28, -80);
+    const QRect area = compact_ ? rect().adjusted(8, 6, -8, -8) : rect().adjusted(28, 36, -28, -80);
     QPainterPath wave;
     const int count = qMax(2, shown_.size());
     for (int i = 0; i < count; ++i) {
@@ -366,7 +386,7 @@ void NowPlayingView::paintScope(QPainter &painter) const
 
 void NowPlayingView::paintBattery(QPainter &painter) const
 {
-    const QRect area = rect().adjusted(36, 36, -36, -84);
+    const QRect area = compact_ ? rect().adjusted(8, 6, -8, -8) : rect().adjusted(36, 36, -36, -84);
     const int count = 8;
     const float slot = static_cast<float>(area.width()) / count;
     for (int i = 0; i < count; ++i) {

@@ -23,6 +23,8 @@ public:
     void setMuted(bool muted);
     void setShuffle(bool on);
     void setRepeatMode(int mode);
+    // Hide seek, shuffle, repeat, and volume when those controls live in the side pane.
+    void setAuxiliaryVisible(bool visible);
 
 signals:
     void playPauseClicked();
