@@ -1210,4 +1210,15 @@ bool Database::noteArtFailure(qint64 trackId, const QString &albumArtist, const 
     return query.exec();
 }
 
+int Database::playCount(qint64 trackId) const
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral("SELECT COALESCE(play_count, 0) FROM tracks WHERE id = ?"));
+    query.addBindValue(trackId);
+    if (!query.exec() || !query.next()) {
+        return 0;
+    }
+    return query.value(0).toInt();
+}
+
 } // namespace lmp

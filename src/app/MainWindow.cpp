@@ -51,6 +51,9 @@
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QHeaderView>
+#include <QScrollArea>
+#include <QSizePolicy>
+#include <QToolButton>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QInputDialog>
@@ -494,6 +497,31 @@ MainWindow::MainWindow(QWidget *parent)
     covers_ = new CoverArtService(&db_, this);
     connect(covers_, &CoverArtService::statusMessage, this, &MainWindow::setStatus);
     connect(covers_, &CoverArtService::artworkUpdated, this, &MainWindow::refreshCover);
+    connect(covers_, &CoverArtService::artistInfoReady, this, [this](const QString &artist, const QString &summary, const QString &imagePath, const QString &attribution) {
+        if (queuePos_ < 0 || queuePos_ >= order_.size()) {
+            return;
+        }
+        const QString current = queue_.at(order_.at(queuePos_)).artist;
+        if (!current.isEmpty() && current.compare(artist, Qt::CaseInsensitive) != 0) {
+            return;
+        }
+        if (artistBio_) {
+            artistBio_->setText(summary.isEmpty() ? QStringLiteral("No artist summary yet.") : summary);
+        }
+        if (artistCredit_) {
+            artistCredit_->setText(attribution.isEmpty() ? QStringLiteral("Source: MusicBrainz and Wikipedia") : attribution);
+        }
+        if (artistImage_) {
+            QPixmap face(imagePath);
+            if (face.isNull()) {
+                artistImage_->setPixmap({});
+                artistImage_->setText(QStringLiteral("No photo"));
+            } else {
+                artistImage_->setText({});
+                artistImage_->setPixmap(face.scaled(artistImage_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            }
+        }
+    });
     metadata_ = new MetadataService(&db_, this);
     connect(metadata_, &MetadataService::statusMessage, this, &MainWindow::setStatus);
     connect(metadata_, &MetadataService::libraryChanged, this, [this] {
@@ -721,7 +749,64 @@ void MainWindow::buildUi()
     auto *playLayout = new QVBoxLayout(playPage);
     playLayout->setContentsMargins(6, 6, 6, 6);
     playLayout->addWidget(nowPlayingCover_, 0, Qt::AlignHCenter);
-    playLayout->addWidget(playList_);
+    playList_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+    playLayout->addWidget(playList_, 0);
+    trackInfoToggle_ = new QToolButton(playPage);
+    trackInfoToggle_->setText(QStringLiteral("Track info"));
+    trackInfoToggle_->setCheckable(true);
+    trackInfoToggle_->setChecked(true);
+    trackInfoToggle_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    trackInfoToggle_->setArrowType(Qt::DownArrow);
+    trackInfoBody_ = new QWidget(playPage);
+    auto *infoLayout = new QVBoxLayout(trackInfoBody_);
+    infoLayout->setContentsMargins(4, 4, 4, 4);
+    trackInfoArt_ = new QLabel(trackInfoBody_);
+    trackInfoArt_->setFixedSize(160, 160);
+    trackInfoArt_->setAlignment(Qt::AlignCenter);
+    trackInfoArt_->setText(QStringLiteral("No art"));
+    trackInfoText_ = new QLabel(trackInfoBody_);
+    trackInfoText_->setWordWrap(true);
+    trackInfoText_->setTextFormat(Qt::RichText);
+    trackInfoText_->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    artistImage_ = new QLabel(trackInfoBody_);
+    artistImage_->setFixedSize(72, 72);
+    artistImage_->setAlignment(Qt::AlignCenter);
+    artistBio_ = new QLabel(trackInfoBody_);
+    artistBio_->setWordWrap(true);
+    artistCredit_ = new QLabel(QStringLiteral("Source: MusicBrainz and Wikipedia"), trackInfoBody_);
+    artistCredit_->setStyleSheet(QStringLiteral("color: #C5D4EE;"));
+    auto *updateInfo = new QLabel(QStringLiteral("<a href=\"update\">Update info</a>"), trackInfoBody_);
+    updateInfo->setTextFormat(Qt::RichText);
+    updateInfo->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    updateInfo->setOpenExternalLinks(false);
+    infoLayout->addWidget(trackInfoArt_, 0, Qt::AlignHCenter);
+    infoLayout->addWidget(trackInfoText_);
+    infoLayout->addWidget(artistImage_, 0, Qt::AlignLeft);
+    infoLayout->addWidget(artistBio_);
+    infoLayout->addWidget(artistCredit_);
+    infoLayout->addWidget(updateInfo);
+    auto *infoScroll = new QScrollArea(playPage);
+    infoScroll->setWidget(trackInfoBody_);
+    infoScroll->setWidgetResizable(true);
+    infoScroll->setFrameShape(QFrame::NoFrame);
+    playLayout->addWidget(trackInfoToggle_);
+    playLayout->addWidget(infoScroll, 1);
+    connect(trackInfoToggle_, &QToolButton::toggled, this, [this, infoScroll](bool open) {
+        trackInfoToggle_->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+        infoScroll->setVisible(open);
+    });
+    connect(updateInfo, &QLabel::linkActivated, this, [this] {
+        if (queuePos_ < 0 || queuePos_ >= order_.size() || !covers_) {
+            return;
+        }
+        const QueueItem &item = queue_.at(order_.at(queuePos_));
+        const TrackRecord track = item.trackId > 0 ? db_.track(item.trackId) : TrackRecord{};
+        const QString artist = track.albumArtist.isEmpty() ? item.artist : track.albumArtist;
+        if (!track.album.isEmpty()) {
+            updateAlbumArt(artist.isEmpty() ? item.artist : artist, track.album, false);
+        }
+        covers_->requestArtist(item.artist.isEmpty() ? artist : item.artist, true);
+    });
     auto *playButtons = new QHBoxLayout;
     auto *clearPlay = new QPushButton(QStringLiteral("Clear"), playPage);
     playButtons->addWidget(clearPlay);
@@ -1923,7 +2008,7 @@ void MainWindow::playCurrent()
     audioFallback_.clear();
     QString video;
     if (preferences_.showVideoWhenAvailable) {
-        if (fileHasVideoStream(item.path)) {
+        if (isVideoPath(item.path) || fileHasVideoStream(item.path)) {
             video = item.path;
         } else {
             QString companion = companionVideoForAudio(item.path);
@@ -1972,6 +2057,7 @@ void MainWindow::playCurrent()
         nowPlayingCover_->setText({});
         nowPlayingCover_->setPixmap(playing.scaled(nowPlayingCover_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
     }
+    refreshTrackInfo();
     refreshCover();
     refillPlayList();
 }
@@ -1990,6 +2076,62 @@ void MainWindow::refillPlayList()
         playList_->setItem(i, 1, new QTableWidgetItem(item.artist));
     }
     filterSideLists();
+    const int rows = qMax(1, playList_->rowCount());
+    const int rowHeight = qMax(22, playList_->verticalHeader()->defaultSectionSize());
+    playList_->setMaximumHeight(playList_->horizontalHeader()->height() + rowHeight * qMin(rows, 5) + 8);
+}
+
+void MainWindow::refreshTrackInfo()
+{
+    if (!trackInfoText_) {
+        return;
+    }
+    if (queuePos_ < 0 || queuePos_ >= order_.size()) {
+        trackInfoText_->setText(QStringLiteral("Nothing is playing."));
+        if (artistBio_) {
+            artistBio_->clear();
+        }
+        return;
+    }
+    const QueueItem &item = queue_.at(order_.at(queuePos_));
+    const TrackRecord track = item.trackId > 0 ? db_.track(item.trackId) : TrackRecord{};
+    const QString title = track.title.isEmpty() ? item.title : track.title;
+    const QString artist = track.artist.isEmpty() ? item.artist : track.artist;
+    const QString album = track.album;
+    const int plays = item.trackId > 0 ? db_.playCount(item.trackId) : 0;
+    const QString format = QFileInfo(item.path).suffix().toUpper();
+    const QString details = QStringLiteral("<div style=\"color:#EAF2FF\">"
+                                           "<div style=\"font-size:15px;font-weight:700\">%1</div>"
+                                           "<div>%2</div><div>%3%4</div><div>%5</div>"
+                                           "<div>%6%7</div><div>Played %8 time(s)</div></div>")
+                                .arg(title.toHtmlEscaped(),
+                                     artist.toHtmlEscaped(),
+                                     album.toHtmlEscaped(),
+                                     track.year > 0 ? QStringLiteral(" · %1").arg(track.year) : QString(),
+                                     track.genre.toHtmlEscaped(),
+                                     track.trackNumber > 0 ? QStringLiteral("Track %1 · ").arg(track.trackNumber) : QString(),
+                                     (track.durationMs > 0 ? formatClock(track.durationMs) : QStringLiteral("0:00"))
+                                         + (track.bitrate > 0 ? QStringLiteral(" · %1 kbps").arg(track.bitrate) : QString())
+                                         + (format.isEmpty() ? QString() : QStringLiteral(" ") + format),
+                                     QString::number(plays));
+    trackInfoText_->setText(details);
+    const QString art = artForTrack(track);
+    QPixmap pixmap;
+    if (!art.isEmpty()) {
+        pixmap.load(art);
+    }
+    if (trackInfoArt_) {
+        if (pixmap.isNull()) {
+            trackInfoArt_->setPixmap({});
+            trackInfoArt_->setText(QStringLiteral("No art"));
+        } else {
+            trackInfoArt_->setText({});
+            trackInfoArt_->setPixmap(pixmap.scaled(trackInfoArt_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        }
+    }
+    if (covers_ && !artist.isEmpty()) {
+        covers_->requestArtist(artist, false);
+    }
 }
 
 void MainWindow::addTracksToQueue(const QList<qint64> &ids, bool startIfIdle)

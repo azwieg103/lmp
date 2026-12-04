@@ -206,16 +206,48 @@ QString companionVideoForAudio(const QString &audioPath)
     return {};
 }
 
+QString stripVideoQualifiers(QString name)
+{
+    name = normalizedMediaName(name);
+    const QStringList suffixes = {QStringLiteral("official music video"), QStringLiteral("official video"),
+                                  QStringLiteral("music video"), QStringLiteral("lyric video"),
+                                  QStringLiteral("lyrics video"), QStringLiteral("official audio"),
+                                  QStringLiteral("video"), QStringLiteral("live"), QStringLiteral("hd"),
+                                  QStringLiteral("4k")};
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const QString &suffix : suffixes) {
+            const QString tail = QLatin1Char(' ') + suffix;
+            if (name.endsWith(tail)) {
+                name.chop(tail.size());
+                name = name.simplified();
+                changed = true;
+            }
+        }
+    }
+    return name;
+}
+
+bool namesMatchVideo(const QString &videoName, const QString &wanted)
+{
+    if (wanted.size() < 2 || videoName.isEmpty()) {
+        return false;
+    }
+    return videoName == wanted || videoName.startsWith(wanted + QLatin1Char(' '))
+        || videoName.endsWith(QLatin1Char(' ') + wanted);
+}
+
 QString videoMatchingTitle(const QStringList &videos, const QString &artist, const QString &title)
 {
-    const QString wantedTitle = normalizedMediaName(title);
+    const QString wantedTitle = stripVideoQualifiers(title);
     if (wantedTitle.size() < 2) {
         return {};
     }
-    const QString withArtist = normalizedMediaName(artist + QLatin1Char(' ') + title);
+    const QString withArtist = stripVideoQualifiers(artist + QLatin1Char(' ') + title);
     for (const QString &path : videos) {
-        const QString name = normalizedMediaName(QFileInfo(path).completeBaseName());
-        if (name == wantedTitle || (!withArtist.isEmpty() && name == withArtist)) {
+        const QString name = stripVideoQualifiers(QFileInfo(path).completeBaseName());
+        if (namesMatchVideo(name, wantedTitle) || (!withArtist.isEmpty() && namesMatchVideo(name, withArtist))) {
             return QFileInfo(path).absoluteFilePath();
         }
     }

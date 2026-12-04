@@ -10,6 +10,10 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QCryptographicHash>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QLabel>
@@ -401,6 +405,97 @@ void CoverArtService::applyImage(const Job &job, const ArtResult &result)
     emit statusMessage(queue_.isEmpty()
                            ? QStringLiteral("Album info finished.")
                            : QStringLiteral("Updated album info for %1 — %2.").arg(job.albumArtist, job.album));
+}
+
+void CoverArtService::requestArtist(const QString &artist, bool force)
+{
+    const QString name = artist.trimmed();
+    if (name.isEmpty()) {
+        emit artistInfoReady(name, QString(), QString(), QString());
+        return;
+    }
+    const QString dir = cacheDirectory() + QStringLiteral("/artists");
+    ensureDirectory(dir);
+    const QString key = QString::fromLatin1(QCryptographicHash::hash(name.toLower().toUtf8(), QCryptographicHash::Sha1).toHex());
+    const QString jsonPath = dir + QLatin1Char('/') + key + QStringLiteral(".json");
+    if (!force && QFileInfo::exists(jsonPath)) {
+        QFile file(jsonPath);
+        if (file.open(QIODevice::ReadOnly)) {
+            const QJsonObject object = QJsonDocument::fromJson(file.readAll()).object();
+            emit artistInfoReady(name, object.value(QStringLiteral("summary")).toString(),
+                                 object.value(QStringLiteral("image")).toString(),
+                                 object.value(QStringLiteral("attribution")).toString());
+            return;
+        }
+    }
+    auto *watcher = new QFutureWatcher<QJsonObject>(this);
+    connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, name, jsonPath] {
+        const QJsonObject object = watcher->result();
+        watcher->deleteLater();
+        QFile file(jsonPath);
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            file.write(QJsonDocument(object).toJson(QJsonDocument::Compact));
+        }
+        emit artistInfoReady(name, object.value(QStringLiteral("summary")).toString(),
+                             object.value(QStringLiteral("image")).toString(),
+                             object.value(QStringLiteral("attribution")).toString());
+    });
+    watcher->setFuture(QtConcurrent::run([name, dir, key] {
+        QJsonObject stored;
+        stored.insert(QStringLiteral("attribution"), QStringLiteral("MusicBrainz and Wikipedia"));
+        const QByteArray agent = coverArtUserAgent();
+        QUrl search(QStringLiteral("https://musicbrainz.org/ws/2/artist/"));
+        QUrlQuery items;
+        items.addQueryItem(QStringLiteral("query"), QStringLiteral("artist:") + name);
+        items.addQueryItem(QStringLiteral("fmt"), QStringLiteral("json"));
+        items.addQueryItem(QStringLiteral("limit"), QStringLiteral("1"));
+        search.setQuery(items);
+        const HttpResponse found = networkGet(search, agent);
+        const QJsonArray artists = QJsonDocument::fromJson(found.body).object().value(QStringLiteral("artists")).toArray();
+        if (artists.isEmpty()) {
+            stored.insert(QStringLiteral("summary"), QStringLiteral("No artist summary was found."));
+            return stored;
+        }
+        const QString mbid = artists.at(0).toObject().value(QStringLiteral("id")).toString();
+        QUrl detail(QStringLiteral("https://musicbrainz.org/ws/2/artist/") + mbid);
+        QUrlQuery detailQuery;
+        detailQuery.addQueryItem(QStringLiteral("inc"), QStringLiteral("url-rels"));
+        detailQuery.addQueryItem(QStringLiteral("fmt"), QStringLiteral("json"));
+        detail.setQuery(detailQuery);
+        const HttpResponse rels = networkGet(detail, agent);
+        QString wikiTitle;
+        const QJsonArray relations = QJsonDocument::fromJson(rels.body).object().value(QStringLiteral("relations")).toArray();
+        for (const QJsonValue &value : relations) {
+            const QJsonObject relation = value.toObject();
+            const QString type = relation.value(QStringLiteral("type")).toString();
+            const QString resource = relation.value(QStringLiteral("url")).toObject().value(QStringLiteral("resource")).toString();
+            if (type == QLatin1String("wikipedia") && resource.contains(QStringLiteral("en.wikipedia.org"))) {
+                wikiTitle = QUrl(resource).fileName(QUrl::FullyDecoded);
+                break;
+            }
+        }
+        if (wikiTitle.isEmpty()) {
+            stored.insert(QStringLiteral("summary"), QStringLiteral("MusicBrainz has this artist, but no English Wikipedia summary."));
+            return stored;
+        }
+        const QUrl summaryUrl(QStringLiteral("https://en.wikipedia.org/api/rest_v1/page/summary/") + QString::fromUtf8(QUrl::toPercentEncoding(wikiTitle)));
+        const HttpResponse summary = networkGet(summaryUrl, agent);
+        const QJsonObject page = QJsonDocument::fromJson(summary.body).object();
+        stored.insert(QStringLiteral("summary"), page.value(QStringLiteral("extract")).toString());
+        const QString thumb = page.value(QStringLiteral("thumbnail")).toObject().value(QStringLiteral("source")).toString();
+        if (!thumb.isEmpty()) {
+            const HttpResponse image = networkGet(QUrl(thumb), agent);
+            if (image.status == 200 && !image.body.isEmpty()) {
+                const QString imagePath = dir + QLatin1Char('/') + key + QStringLiteral(".img");
+                QFile imageFile(imagePath);
+                if (imageFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                    imageFile.write(image.body);
+                    stored.insert(QStringLiteral("image"), imagePath);
+                }
+            }
+        }
+        return stored;
+    }));
 }
 
 } // namespace lmp

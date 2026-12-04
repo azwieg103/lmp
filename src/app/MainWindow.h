@@ -32,6 +32,7 @@ class QTabWidget;
 class QTableWidget;
 class QThreadPool;
 class QTimer;
+class QToolButton;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -148,6 +149,7 @@ private:
     void updateAlbumArt(const QString &albumArtist, const QString &album, bool writeBesideFiles);
     void findAlbumInfo(const QString &albumArtist, const QString &album);
     void refreshCover();
+    void refreshTrackInfo();
     QString coverForAlbum(const QString &album) const;
     QList<Database::AlbumGroup> groupsNamed(const QString &album) const;
     bool onlineArtEnabled() const;
@@ -165,6 +167,13 @@ private:
     QLabel *emptyLabel_ = nullptr;
     QLabel *libraryCover_ = nullptr;
     QLabel *nowPlayingCover_ = nullptr;
+    QToolButton *trackInfoToggle_ = nullptr;
+    QWidget *trackInfoBody_ = nullptr;
+    QLabel *trackInfoArt_ = nullptr;
+    QLabel *trackInfoText_ = nullptr;
+    QLabel *artistImage_ = nullptr;
+    QLabel *artistBio_ = nullptr;
+    QLabel *artistCredit_ = nullptr;
     NowPlayingView *nowPlaying_ = nullptr;
     QStackedWidget *centerStack_ = nullptr;
     CoverArtService *covers_ = nullptr;

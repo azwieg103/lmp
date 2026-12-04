@@ -94,6 +94,8 @@ fi
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.3-1
+- Add a track and artist info pane under the Play list, and match official-video filenames.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.2-1
 - Recolor the Zwiegnet raster logo into navy and theme blue on the glossy tile.
 - Show a video in Now Playing when the file or a matching video has picture, with a thumbnail grid for Pictures and Videos.

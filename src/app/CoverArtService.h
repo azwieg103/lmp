@@ -21,10 +21,12 @@ public:
     void updateAfterScan(const QStringList &previousAlbumKeys);
     void updateAlbum(const QString &albumArtist, const QString &album, bool writeBesideFiles);
     void findAlbumInfo(const QString &albumArtist, const QString &album, QWidget *parent);
+    void requestArtist(const QString &artist, bool force);
 
 signals:
     void artworkUpdated();
     void statusMessage(const QString &text);
+    void artistInfoReady(const QString &artist, const QString &summary, const QString &imagePath, const QString &attribution);
 
 private:
     struct Job {
