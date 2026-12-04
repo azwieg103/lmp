@@ -123,7 +123,7 @@ Settings Settings::load(QSettings &store)
     }
     store.endArray();
     if (settings.streamName.isEmpty()) {
-        settings.streamName = QStringLiteral("Zwiegnet LMP");
+        settings.streamName = QStringLiteral("Linux Media Player");
     }
     if (settings.theme != QLatin1String("zwiegnet-blue")) {
         settings.theme = QStringLiteral("zwiegnet-blue");
