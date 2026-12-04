@@ -1914,7 +1914,7 @@ private slots:
         QVERIFY(lmp::libraryFileErrorIsCorrupt(QStringLiteral("file is not a database")));
     }
 
-    void windowsWplResolvesWithoutAHardCodedHome()
+    void wplResolvesWithoutAHardCodedHome()
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -2151,7 +2151,29 @@ private slots:
                                                              QStringLiteral("state"), QByteArray("challenge"),
                                                              lmp::googleAccountScopes(true, false));
         QVERIFY(!youtubeOnly.toString().contains(QStringLiteral("photospicker")));
+        QVERIFY(youtubeOnly.toString().contains(QStringLiteral("email")));
+        QVERIFY(youtubeOnly.toString().contains(QStringLiteral("openid")));
         QCOMPARE(lmp::googleAccountScopes(false, false).size(), 0);
+        const QUrl photosOnly = lmp::googleAuthorizationUrl(QStringLiteral("client"), QStringLiteral("http://127.0.0.1:9/"),
+                                                            QStringLiteral("state"), QByteArray("challenge"),
+                                                            lmp::googleAccountScopes(false, true));
+        QVERIFY(photosOnly.toString().contains(lmp::photosPickerScope()));
+        QVERIFY(!photosOnly.toString().contains(lmp::youtubeScope()));
+
+        const lmp::GoogleOAuthClient custom = lmp::resolveGoogleOAuthClient(QStringLiteral(" custom-id "), QStringLiteral("custom-secret"),
+                                                                             QStringLiteral("embedded-id"), QStringLiteral("embedded-secret"));
+        QCOMPARE(custom.clientId, QStringLiteral("custom-id"));
+        QCOMPARE(custom.clientSecret, QStringLiteral("custom-secret"));
+        const lmp::GoogleOAuthClient builtIn = lmp::resolveGoogleOAuthClient(QStringLiteral("custom-id"), QString(),
+                                                                              QStringLiteral(" embedded-id "), QStringLiteral("embedded-secret"));
+        QCOMPARE(builtIn.clientId, QStringLiteral("embedded-id"));
+        QCOMPARE(builtIn.clientSecret, QStringLiteral("embedded-secret"));
+        const lmp::GoogleOAuthClient missing = lmp::resolveGoogleOAuthClient(QString(), QString(), QString(), QString());
+        QVERIFY(missing.clientId.isEmpty());
+        QVERIFY(missing.clientSecret.isEmpty());
+        QVERIFY(lmp::googleSignInUnavailableMessage().contains(QStringLiteral("no Google sign-in client")));
+        QCOMPARE(lmp::parseGoogleAccountEmail(R"({"email":"listener@example.com","email_verified":true})"),
+                 QStringLiteral("listener@example.com"));
 
         const QString base = QStringLiteral("https://lh3.googleusercontent.com/abc");
         QCOMPARE(lmp::pickerThumbnailUrl(base), base + QStringLiteral("=w256-h256"));

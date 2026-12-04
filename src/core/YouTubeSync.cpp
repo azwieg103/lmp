@@ -267,6 +267,32 @@ QString youtubeScope()
     return QStringLiteral("https://www.googleapis.com/auth/youtube");
 }
 
+GoogleOAuthClient resolveGoogleOAuthClient(const QString &overrideId, const QString &overrideSecret,
+                                           const QString &embeddedId, const QString &embeddedSecret)
+{
+    GoogleOAuthClient client;
+    const QString customId = overrideId.trimmed();
+    const QString customSecret = overrideSecret.trimmed();
+    if (!customId.isEmpty() && !customSecret.isEmpty()) {
+        client.clientId = customId;
+        client.clientSecret = customSecret;
+        return client;
+    }
+    const QString builtInId = embeddedId.trimmed();
+    const QString builtInSecret = embeddedSecret.trimmed();
+    if (!builtInId.isEmpty() && !builtInSecret.isEmpty()) {
+        client.clientId = builtInId;
+        client.clientSecret = builtInSecret;
+    }
+    return client;
+}
+
+QString googleSignInUnavailableMessage()
+{
+    return QStringLiteral(
+        "This build has no Google sign-in client. Install the published package, or open Advanced and enter a desktop OAuth client.");
+}
+
 QUrl googleAuthorizationUrl(const QString &clientId, const QString &redirectUri, const QString &state,
                             const QByteArray &challenge, const QStringList &scopes)
 {

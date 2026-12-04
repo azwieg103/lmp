@@ -3,6 +3,7 @@
 #include "OptionsDialog.h"
 
 #include "CdRip.h"
+#include "GoogleCredentials.h"
 
 #include <QCheckBox>
 #include <QFile>
@@ -15,9 +16,12 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QFont>
 #include <QPushButton>
+#include <QSizePolicy>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace lmp {
@@ -455,7 +459,7 @@ void OptionsDialog::addAppearance(QTabWidget *tabs)
     theme->addItem(QStringLiteral("Zwiegnet blue"));
     theme->setEnabled(false);
     form->addRow(QStringLiteral("Theme"), theme);
-    form->addRow(new QLabel(QStringLiteral("The window uses the WMP blue chrome (#0e3a78–#1e6fd4) and the "
+    form->addRow(new QLabel(QStringLiteral("The window uses the player blue chrome (#0e3a78–#1e6fd4) and the "
                                            "Zwiegnet green #11E365. Now Playing visualizations use the same colors. "
                                            "Choose the default visualization on the Player tab."),
                             this));
@@ -563,23 +567,36 @@ void OptionsDialog::addGoogle(QTabWidget *tabs)
 {
     QWidget *widget = page(tabs, QStringLiteral("Google Account"));
     auto *layout = new QVBoxLayout(widget);
+    const bool builtIn = !QString::fromUtf8(kEmbeddedGoogleClientId).trimmed().isEmpty()
+        && !QString::fromUtf8(kEmbeddedGoogleClientSecret).trimmed().isEmpty();
     auto *help = new QLabel(QStringLiteral(
-        "Create an OAuth desktop client in Google Cloud. Paste the client ID and secret here. "
-        "They are not built into Linux Media Player. The secret and the refresh token are stored in "
-        "KWallet or GNOME Keyring, not in the settings file. This Google account is shared by LMP. "
-        "Turn on YouTube playlists, Google Photos, or both, then sign in. "
-        "Google Photos is requested only after you turn it on, and it only asks for the Photos Picker. "
-        "Photos and videos you pick are streamed. They are not saved on this computer. "
+        "Turn on YouTube playlists, Google Photos, or both, then click Sign in with Google. "
+        "Your browser opens so you can approve access, and Linux Media Player comes back through a local address. "
+        "The refresh token stays in KWallet or GNOME Keyring. "
+        "Google Photos is requested only after you turn it on. "
+        "Photos and videos you pick are streamed and are not saved on this computer. "
         "YouTube videos stay on YouTube."),
                             widget);
     help->setWordWrap(true);
     layout->addWidget(help);
+    if (!builtIn) {
+        auto *missing = new QLabel(QStringLiteral(
+            "This build has no built-in Google sign-in client. "
+            "The published package is built with one. "
+            "To sign in from this build, open Advanced and enter your own desktop OAuth client."),
+                                   widget);
+        missing->setWordWrap(true);
+        layout->addWidget(missing);
+    }
     auto *form = new QFormLayout;
-    googleClientId_ = new QLineEdit(widget);
-    googleSecret_ = new QLineEdit(widget);
-    googleSecret_->setEchoMode(QLineEdit::Password);
-    googleSecret_->setPlaceholderText(QStringLiteral("Stored in the keyring when you click OK"));
     googleAccount_ = new QLabel(QStringLiteral("Not signed in"), widget);
+    QFont accountFont = googleAccount_->font();
+    accountFont.setBold(true);
+    if (accountFont.pointSize() > 0) {
+        accountFont.setPointSize(accountFont.pointSize() + 1);
+    }
+    googleAccount_->setFont(accountFont);
+    googleAccount_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     googleYouTube_ = new QCheckBox(QStringLiteral("YouTube playlists"), widget);
     googlePhotos_ = new QCheckBox(QStringLiteral("Google Photos"), widget);
     googlePhotos_->setToolTip(QStringLiteral("Stream photos and videos you pick in Google. Nothing is saved on this computer."));
@@ -589,8 +606,6 @@ void OptionsDialog::addGoogle(QTabWidget *tabs)
     googleMinutes_->setSuffix(QStringLiteral(" min"));
     googleMinutes_->setSpecialValueText(QStringLiteral("startup only"));
     googleLiked_ = new QCheckBox(QStringLiteral("Include Liked Music"), widget);
-    form->addRow(QStringLiteral("Client ID"), googleClientId_);
-    form->addRow(QStringLiteral("Client secret"), googleSecret_);
     form->addRow(QStringLiteral("Account"), googleAccount_);
     form->addRow(QString(), googleYouTube_);
     form->addRow(QString(), googlePhotos_);
@@ -598,14 +613,51 @@ void OptionsDialog::addGoogle(QTabWidget *tabs)
     form->addRow(QStringLiteral("Repeat every"), googleMinutes_);
     form->addRow(QString(), googleLiked_);
     layout->addLayout(form);
-    auto *buttons = new QHBoxLayout;
     auto *signIn = new QPushButton(QStringLiteral("Sign in with Google"), widget);
+    signIn->setMinimumHeight(44);
+    signIn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     auto *signOut = new QPushButton(QStringLiteral("Sign out"), widget);
-    buttons->addWidget(signIn);
-    buttons->addWidget(signOut);
-    buttons->addStretch(1);
-    layout->addLayout(buttons);
+    layout->addWidget(signIn);
+    layout->addWidget(signOut, 0, Qt::AlignLeft);
+    auto *advancedButton = new QToolButton(widget);
+    advancedButton->setText(QStringLiteral("Advanced"));
+    advancedButton->setCheckable(true);
+    advancedButton->setChecked(false);
+    advancedButton->setArrowType(Qt::RightArrow);
+    advancedButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    advancedButton->setAutoRaise(true);
+    auto *advanced = new QWidget(widget);
+    auto *advancedLayout = new QVBoxLayout(advanced);
+    advancedLayout->setContentsMargins(0, 0, 0, 0);
+    auto *advancedHelp = new QLabel(builtIn
+            ? QStringLiteral("Leave these blank to use the built-in Google client. "
+                             "Fill in both to use a different desktop OAuth client. "
+                             "Clear the client ID to return to the built-in client. "
+                             "A secret you type is stored in the keyring, not in the settings file.")
+            : QStringLiteral("Enter a desktop OAuth client ID and secret. "
+                             "The secret is stored in the keyring, not in the settings file."),
+        advanced);
+    advancedHelp->setWordWrap(true);
+    auto *advancedForm = new QFormLayout;
+    googleClientId_ = new QLineEdit(advanced);
+    googleSecret_ = new QLineEdit(advanced);
+    googleSecret_->setEchoMode(QLineEdit::Password);
+    googleClientId_->setPlaceholderText(builtIn ? QStringLiteral("Built-in client")
+                                                : QStringLiteral("Desktop client ID"));
+    googleSecret_->setPlaceholderText(builtIn ? QStringLiteral("Built-in client")
+                                              : QStringLiteral("Desktop client secret"));
+    advancedForm->addRow(QStringLiteral("Client ID"), googleClientId_);
+    advancedForm->addRow(QStringLiteral("Client secret"), googleSecret_);
+    advancedLayout->addWidget(advancedHelp);
+    advancedLayout->addLayout(advancedForm);
+    advanced->hide();
+    layout->addWidget(advancedButton, 0, Qt::AlignLeft);
+    layout->addWidget(advanced);
     layout->addStretch(1);
+    connect(advancedButton, &QToolButton::toggled, widget, [advancedButton, advanced](bool open) {
+        advancedButton->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+        advanced->setVisible(open);
+    });
     connect(googleSecret_, &QLineEdit::textEdited, this, [this] { googleSecretEdited_ = true; });
     connect(signIn, &QPushButton::clicked, this, &OptionsDialog::googleSignInRequested);
     connect(signOut, &QPushButton::clicked, this, &OptionsDialog::googleSignOutRequested);

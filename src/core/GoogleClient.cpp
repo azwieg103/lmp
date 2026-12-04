@@ -272,6 +272,21 @@ QString GoogleClient::channelTitle()
     return items.first().toObject().value(QStringLiteral("snippet")).toObject().value(QStringLiteral("title")).toString();
 }
 
+QString parseGoogleAccountEmail(const QByteArray &json)
+{
+    return objectOf(json).value(QStringLiteral("email")).toString().trimmed();
+}
+
+QString GoogleClient::accountEmail()
+{
+    const HttpReply reply = call(QStringLiteral("GET"), QUrl(QStringLiteral("https://www.googleapis.com/oauth2/v3/userinfo")),
+                                 {}, {}, {}, 0);
+    if (!status_.error.isEmpty()) {
+        return {};
+    }
+    return parseGoogleAccountEmail(reply.body);
+}
+
 QList<YtPlaylistInfo> GoogleClient::youtubePlaylists()
 {
     QList<YtPlaylistInfo> all;

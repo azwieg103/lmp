@@ -7,6 +7,7 @@
 #include "KeychainStore.h"
 #include "PhotosPicker.h"
 #include "YouTubeSync.h"
+#include "GoogleCredentials.h"
 
 #include <QDate>
 #include <QDesktopServices>
@@ -111,6 +112,18 @@ QStringList GoogleSession::scopesFor(const Settings &settings) const
     return googleAccountScopes(settings.googleYouTube, settings.googlePhotos);
 }
 
+GoogleOAuthClient GoogleSession::oauthClient() const
+{
+    QString overrideSecret;
+    if (!settings_.googleClientId.trimmed().isEmpty()) {
+        KeychainStore store;
+        QString error;
+        overrideSecret = store.read(QLatin1String(kSecret), &error);
+    }
+    return resolveGoogleOAuthClient(settings_.googleClientId, overrideSecret, QString::fromUtf8(kEmbeddedGoogleClientId),
+                                    QString::fromUtf8(kEmbeddedGoogleClientSecret));
+}
+
 QString GoogleSession::storeTokens(const QString &refreshToken)
 {
     KeychainStore store;
@@ -129,13 +142,16 @@ QString GoogleSession::ensureAccess()
     KeychainStore store;
     QString error;
     const QString refreshToken = store.read(QLatin1String(kRefresh), &error);
-    const QString secret = store.read(QLatin1String(kSecret), &error);
-    if (refreshToken.isEmpty() || settings_.googleClientId.isEmpty() || secret.isEmpty()) {
+    const GoogleOAuthClient creds = oauthClient();
+    if (refreshToken.isEmpty() || creds.clientId.isEmpty() || creds.clientSecret.isEmpty()) {
+        if (creds.clientId.isEmpty()) {
+            return googleSignInUnavailableMessage();
+        }
         return QStringLiteral("Sign in with Google from Options → Google Account first.");
     }
     Network network;
     GoogleClient client(&network);
-    const YoutubeToken token = client.refresh(settings_.googleClientId, secret, refreshToken);
+    const YoutubeToken token = client.refresh(creds.clientId, creds.clientSecret, refreshToken);
     if (token.accessToken.isEmpty()) {
         if (token.revoked) {
             store.remove(QLatin1String(kRefresh), &error);
@@ -156,11 +172,9 @@ QString GoogleSession::signIn(QWidget *parent)
     if (scopes.isEmpty()) {
         return QStringLiteral("Turn on YouTube playlists or Google Photos first.");
     }
-    KeychainStore store;
-    QString error;
-    const QString secret = store.read(QLatin1String(kSecret), &error);
-    if (settings_.googleClientId.trimmed().isEmpty() || secret.trimmed().isEmpty()) {
-        return QStringLiteral("Paste your Google Cloud OAuth desktop client ID and secret first.");
+    const GoogleOAuthClient creds = oauthClient();
+    if (creds.clientId.isEmpty() || creds.clientSecret.isEmpty()) {
+        return googleSignInUnavailableMessage();
     }
     QTcpServer server;
     if (!server.listen(QHostAddress::LocalHost, 0)) {
@@ -169,7 +183,7 @@ QString GoogleSession::signIn(QWidget *parent)
     const QString redirect = QStringLiteral("http://127.0.0.1:%1/").arg(server.serverPort());
     const QByteArray verifier = makePkceVerifier();
     const QByteArray state = makePkceVerifier().left(24);
-    const QUrl url = googleAuthorizationUrl(settings_.googleClientId.trimmed(), redirect, QString::fromLatin1(state),
+    const QUrl url = googleAuthorizationUrl(creds.clientId, redirect, QString::fromLatin1(state),
                                             pkceChallengeS256(verifier), scopes);
     QDesktopServices::openUrl(url);
     QEventLoop loop;
@@ -212,8 +226,8 @@ QString GoogleSession::signIn(QWidget *parent)
     }
     Network network;
     GoogleClient client(&network);
-    const YoutubeToken token = client.exchangeCode(query.queryItemValue(QStringLiteral("code")), settings_.googleClientId.trimmed(),
-                                                   secret, redirect, verifier);
+    const YoutubeToken token = client.exchangeCode(query.queryItemValue(QStringLiteral("code")), creds.clientId,
+                                                   creds.clientSecret, redirect, verifier);
     if (token.accessToken.isEmpty()) {
         return token.error.isEmpty() ? QStringLiteral("Google sign-in failed.") : token.error;
     }
@@ -221,7 +235,8 @@ QString GoogleSession::signIn(QWidget *parent)
     if (QString saved = storeTokens(token.refreshToken); !saved.isEmpty()) {
         return saved;
     }
-    if (settings_.googleYouTube) {
+    account_ = client.accountEmail();
+    if (account_.isEmpty() && settings_.googleYouTube) {
         account_ = client.channelTitle();
     }
     if (account_.isEmpty()) {

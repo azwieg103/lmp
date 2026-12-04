@@ -51,6 +51,10 @@ QStringList googleAccountScopes(bool youtube, bool photos)
     if (photos) {
         scopes.append(photosPickerScope());
     }
+    if (!scopes.isEmpty()) {
+        scopes.prepend(QStringLiteral("openid"));
+        scopes.prepend(QStringLiteral("email"));
+    }
     return scopes;
 }
 

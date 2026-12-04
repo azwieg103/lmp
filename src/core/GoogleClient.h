@@ -64,6 +64,7 @@ QList<YoutubeCandidate> parseYoutubeSearch(const QByteArray &json);
 QList<YtVideoInfo> parseYoutubeVideos(const QByteArray &json);
 QByteArray youtubeInsertBody(const QString &playlistId, const QString &videoId);
 QByteArray youtubeCreatePlaylistBody(const QString &title);
+QString parseGoogleAccountEmail(const QByteArray &json);
 
 class GoogleClient {
 public:
@@ -76,6 +77,7 @@ public:
     YoutubeToken refresh(const QString &clientId, const QString &clientSecret, const QString &refreshToken);
 
     QString channelTitle();
+    QString accountEmail();
     QList<YtPlaylistInfo> youtubePlaylists();
     QList<YtPlaylistItem> youtubeItems(const QString &playlistId);
     QList<YoutubeCandidate> youtubeSearch(const QString &query, qint64 wantedMs);
