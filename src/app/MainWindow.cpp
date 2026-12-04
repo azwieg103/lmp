@@ -4232,7 +4232,15 @@ void MainWindow::setupSync()
     for (const DevicePlaylistRecord &playlist : db_.devicePlaylists(volume.volumeKey)) {
         selected.append(playlist.playlistId);
     }
-    DeviceSetupDialog dialog(device, db_.playlists(), selected, volume.capacityBytes, this);
+    auto localPlaylists = db_.playlists();
+    for (const Database::YoutubeLink &link : db_.youtubeLinks()) {
+        for (int i = localPlaylists.size() - 1; i >= 0; --i) {
+            if (localPlaylists.at(i).id == link.localPlaylistId) {
+                localPlaylists.removeAt(i);
+            }
+        }
+    }
+    DeviceSetupDialog dialog(device, localPlaylists, selected, volume.capacityBytes, this);
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
@@ -4241,6 +4249,7 @@ void MainWindow::setupSync()
     device.reservedPercent = setup.reservedPercent;
     device.shuffleWhatSyncs = setup.shuffleWhatSyncs;
     device.autoSync = setup.autoSync;
+    device.syncEntireLibrary = setup.syncEntireLibrary;
     storeVehicleProfile(device, setup.vehicle);
     device.mountHint = volume.mountPoint;
     db_.saveDevice(device);
