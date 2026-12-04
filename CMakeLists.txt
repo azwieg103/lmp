@@ -34,6 +34,7 @@ set(LMP_CORE_SOURCES
     src/core/Scanner.cpp
     src/core/Database.cpp
     src/core/CoverArt.cpp
+    src/core/Metadata.cpp
     src/core/Visualizer.cpp
     src/core/Dlna.cpp
     src/core/StreamServer.cpp
@@ -53,6 +54,7 @@ set(LMP_APP_SOURCES
     src/app/Dialogs.cpp
     src/app/OptionsDialog.cpp
     src/app/CoverArtService.cpp
+    src/app/MetadataService.cpp
     src/app/NowPlayingView.cpp
     src/app/MainWindow.cpp
     data/lmp.qrc

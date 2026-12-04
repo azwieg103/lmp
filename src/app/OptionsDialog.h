@@ -55,6 +55,8 @@ private:
     QCheckBox *albumAfterScan_ = nullptr;
     QSpinBox *artSize_ = nullptr;
     QCheckBox *folderJpg_ = nullptr;
+    QCheckBox *writeTags_ = nullptr;
+    QLineEdit *acoustid_ = nullptr;
     QLineEdit *ripFolder_ = nullptr;
     QLineEdit *ripPattern_ = nullptr;
     QComboBox *ripFormat_ = nullptr;

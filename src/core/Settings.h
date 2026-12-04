@@ -30,6 +30,8 @@ struct Settings {
     bool updateAlbumInfoAfterScan = true;
     int artMaxEdge = 500;
     bool writeFolderJpgOnExplicitUpdate = true;
+    bool writeTagsToFiles = false;
+    QString acoustidClient;
 
     QString ripFolder;
     QString ripPattern = QStringLiteral("%albumartist%/%album%/%track% %title%");

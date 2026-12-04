@@ -44,6 +44,18 @@ Right-click an album and choose
 to pick a MusicBrainz release, or
 .B "Update album art"
 to take the best front cover automatically.
+.B "Tools > Update all album info"
+compares album title, album artist, artist, track and disc numbers, year, genre,
+and track titles with MusicBrainz. A confidence of 90 or more is stored in the
+library. A confidence from 55 to 89 is listed by
+.B "Tools > Review album info"
+until you apply, dismiss, or revert it. The library values from before the
+first change are kept so a track can be restored. Tags are written back to the
+file only when
+.B "Write corrected tags back to the music file"
+is enabled. The file is never deleted. If
+.B fpcalc
+and an AcoustID client key are available, a fingerprint is included.
 .B "Tools > Update missing album art"
 does that for every album that has no artwork.
 Each start rescans monitored folders in the background, then looks up MusicBrainz and Cover Art Archive

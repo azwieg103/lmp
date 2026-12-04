@@ -3,6 +3,7 @@
 #include "MainWindow.h"
 
 #include "CoverArtService.h"
+#include "MetadataService.h"
 #include "CdRip.h"
 #include "NowPlayingView.h"
 #include "OptionsDialog.h"
@@ -47,6 +48,7 @@
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
+#include <QListWidget>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
@@ -365,6 +367,13 @@ MainWindow::MainWindow(QWidget *parent)
     covers_ = new CoverArtService(&db_, this);
     connect(covers_, &CoverArtService::statusMessage, this, &MainWindow::setStatus);
     connect(covers_, &CoverArtService::artworkUpdated, this, &MainWindow::refreshCover);
+    metadata_ = new MetadataService(&db_, this);
+    connect(metadata_, &MetadataService::statusMessage, this, &MainWindow::setStatus);
+    connect(metadata_, &MetadataService::libraryChanged, this, [this] {
+        if (!closing_) {
+            rebuildLibraryTree();
+        }
+    });
     buildUi();
     buildMenus();
     loadSettings();
@@ -394,6 +403,7 @@ MainWindow::MainWindow(QWidget *parent)
                 record.albumArtist = scanned.tags.albumArtist;
                 record.album = scanned.tags.album;
                 record.genre = scanned.tags.genre;
+                record.composer = scanned.tags.composer;
                 record.year = scanned.tags.year;
                 record.trackNumber = scanned.tags.trackNumber;
                 record.discNumber = scanned.tags.discNumber;
@@ -423,6 +433,11 @@ MainWindow::MainWindow(QWidget *parent)
         if (covers_ && preferences_.onlineArtLookup && preferences_.updateAlbumInfoAfterScan) {
             covers_->setEnabled(true);
             covers_->updateAfterScan(albumKeysBeforeScan_);
+        }
+        if (metadata_ && preferences_.onlineArtLookup && preferences_.updateAlbumInfoAfterScan) {
+            metadata_->setWriteTags(preferences_.writeTagsToFiles);
+            metadata_->setAcoustidClient(preferences_.acoustidClient);
+            metadata_->updateAll();
         }
     });
     connect(&syncWatcher_, &QFutureWatcher<SyncReport>::finished, this, [this] {
@@ -909,6 +924,8 @@ void MainWindow::buildMenus()
     auto *tools = menuBar()->addMenu(QStringLiteral("&Tools"));
     tools->addAction(QStringLiteral("&Options..."), this, &MainWindow::options);
     tools->addAction(QStringLiteral("Update missing album &art"), this, &MainWindow::updateMissingArt);
+    tools->addAction(QStringLiteral("Update &all album info"), this, &MainWindow::updateAllAlbumInfo);
+    tools->addAction(QStringLiteral("&Review album info..."), this, &MainWindow::reviewAlbumInfo);
     tools->addAction(QStringLiteral("&Rescan library"), this, &MainWindow::rescan);
     tools->addSeparator();
     tools->addAction(QStringLiteral("Sync entire &library"), this, &MainWindow::syncEntireLibrary);
@@ -2624,6 +2641,119 @@ void MainWindow::findAlbumInfo(const QString &albumArtist, const QString &album)
     }
     covers_->setEnabled(onlineArtEnabled());
     covers_->findAlbumInfo(albumArtist, album, this);
+}
+
+void MainWindow::updateAllAlbumInfo()
+{
+    if (!metadata_) {
+        return;
+    }
+    metadata_->setWriteTags(preferences_.writeTagsToFiles);
+    metadata_->setAcoustidClient(preferences_.acoustidClient);
+    metadata_->updateAll();
+}
+
+void MainWindow::reviewAlbumInfo()
+{
+    const QList<Database::ReviewRow> pending = db_.metadataReviews(QStringLiteral("pending"));
+    const QList<Database::ReviewRow> applied = db_.metadataReviews(QStringLiteral("applied"));
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Review album info"));
+    dialog.resize(720, 460);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(QStringLiteral("High-confidence fixes are already in the library. "
+                                                "Apply or dismiss the weaker matches. Revert restores the original library values."),
+                                 &dialog));
+    auto *list = new QListWidget(&dialog);
+    const auto fill = [&](const QList<Database::ReviewRow> &rows) {
+        for (const Database::ReviewRow &row : rows) {
+            const TrackRecord current = db_.track(row.trackId);
+            const QString line = QStringLiteral("%1%  %2  ·  %3 → %4")
+                                     .arg(row.confidence)
+                                     .arg(row.status, current.title.isEmpty() ? current.path : current.title, row.title);
+            auto *item = new QListWidgetItem(line, list);
+            item->setData(Qt::UserRole, row.trackId);
+            item->setData(Qt::UserRole + 1, row.status);
+            item->setData(Qt::UserRole + 2, row.confidence);
+            item->setData(Qt::UserRole + 3, row.title);
+            item->setData(Qt::UserRole + 4, row.artist);
+            item->setData(Qt::UserRole + 5, row.albumArtist);
+            item->setData(Qt::UserRole + 6, row.album);
+            item->setData(Qt::UserRole + 7, row.genre);
+            item->setData(Qt::UserRole + 8, row.year);
+            item->setData(Qt::UserRole + 9, row.trackNumber);
+            item->setData(Qt::UserRole + 10, row.discNumber);
+        }
+    };
+    fill(pending);
+    fill(applied);
+    if (list->count() == 0) {
+        list->addItem(QStringLiteral("Nothing is waiting for review."));
+    }
+    layout->addWidget(list, 1);
+    auto *buttons = new QHBoxLayout;
+    auto *apply = new QPushButton(QStringLiteral("Apply"), &dialog);
+    auto *dismiss = new QPushButton(QStringLiteral("Dismiss"), &dialog);
+    auto *revert = new QPushButton(QStringLiteral("Revert"), &dialog);
+    auto *close = new QPushButton(QStringLiteral("Close"), &dialog);
+    buttons->addWidget(apply);
+    buttons->addWidget(dismiss);
+    buttons->addWidget(revert);
+    buttons->addStretch(1);
+    buttons->addWidget(close);
+    layout->addLayout(buttons);
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    connect(apply, &QPushButton::clicked, this, [this, list] {
+        QListWidgetItem *item = list->currentItem();
+        if (!item || item->data(Qt::UserRole).toLongLong() <= 0) {
+            return;
+        }
+        if (item->data(Qt::UserRole + 1).toString() != QLatin1String("pending")) {
+            return;
+        }
+        InfoProposal proposal;
+        proposal.trackId = item->data(Qt::UserRole).toLongLong();
+        proposal.confidence = item->data(Qt::UserRole + 2).toInt();
+        proposal.fields.title = item->data(Qt::UserRole + 3).toString();
+        proposal.fields.artist = item->data(Qt::UserRole + 4).toString();
+        proposal.fields.albumArtist = item->data(Qt::UserRole + 5).toString();
+        proposal.fields.album = item->data(Qt::UserRole + 6).toString();
+        proposal.fields.genre = item->data(Qt::UserRole + 7).toString();
+        proposal.fields.year = item->data(Qt::UserRole + 8).toInt();
+        proposal.fields.trackNumber = item->data(Qt::UserRole + 9).toInt();
+        proposal.fields.discNumber = item->data(Qt::UserRole + 10).toInt();
+        QString error;
+        if (!applyInfoProposal(&db_, proposal, preferences_.writeTagsToFiles, &error)) {
+            setStatus(error.isEmpty() ? QStringLiteral("Could not apply album info.") : error);
+            return;
+        }
+        item->setData(Qt::UserRole + 1, QStringLiteral("applied"));
+        setStatus(QStringLiteral("Applied album info for %1.").arg(proposal.fields.title));
+    });
+    connect(dismiss, &QPushButton::clicked, this, [this, list] {
+        QListWidgetItem *item = list->currentItem();
+        if (!item || item->data(Qt::UserRole).toLongLong() <= 0) {
+            return;
+        }
+        db_.dismissMetadataReviews(item->data(Qt::UserRole).toLongLong());
+        delete item;
+    });
+    connect(revert, &QPushButton::clicked, this, [this, list] {
+        QListWidgetItem *item = list->currentItem();
+        if (!item || item->data(Qt::UserRole).toLongLong() <= 0) {
+            return;
+        }
+        QString error;
+        if (!revertTrackInfo(&db_, item->data(Qt::UserRole).toLongLong(), preferences_.writeTagsToFiles, &error)) {
+            setStatus(error.isEmpty() ? QStringLiteral("Nothing to revert.") : error);
+            return;
+        }
+        delete item;
+        rebuildLibraryTree();
+        setStatus(QStringLiteral("Restored the original library tags."));
+    });
+    dialog.exec();
+    rebuildLibraryTree();
 }
 
 void MainWindow::movePlaylistBy(int delta)

@@ -13,6 +13,7 @@ struct Tags {
     QString albumArtist;
     QString album;
     QString genre;
+    QString composer;
     int year = 0;
     int trackNumber = 0;
     int discNumber = 0;
@@ -24,6 +25,8 @@ struct Tags {
 };
 
 Tags readTags(const QString &path);
+// Writes text tags in place. Does not delete or truncate the file away.
+bool writeTags(const QString &path, const Tags &tags, QString *error);
 QStringList audioExtensions();
 bool isAudioPath(const QString &path);
 

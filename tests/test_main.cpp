@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "CoverArt.h"
+#include "Metadata.h"
 #include "CdRip.h"
 #include "Database.h"
 #include "Settings.h"
@@ -1431,6 +1432,136 @@ private:
     }
 };
 
+class TestMetadata : public QObject {
+    Q_OBJECT
+private slots:
+    void parsesAReleaseAndPlansHighAndLowConfidence()
+    {
+        const QByteArray json =
+            "{\"id\":\"rel-1\",\"title\":\"Kind of Blue\",\"date\":\"1959-08-17\","
+            "\"artist-credit\":[{\"name\":\"Miles Davis\"}],"
+            "\"tags\":[{\"count\":4,\"name\":\"jazz\"},{\"count\":1,\"name\":\"instrumental\"}],"
+            "\"media\":[{\"position\":1,\"tracks\":["
+            "{\"position\":1,\"title\":\"So What\",\"length\":562000,\"recording\":{\"title\":\"So What\",\"artist-credit\":[{\"name\":\"Miles Davis\"}]}},"
+            "{\"position\":2,\"title\":\"Freddie Freeloader\",\"length\":589000,\"recording\":{\"title\":\"Freddie Freeloader\",\"artist-credit\":[{\"name\":\"Miles Davis\"}]}}"
+            "]}]}";
+        QString error;
+        const lmp::CatalogRelease release = lmp::parseMusicBrainzRelease(json, &error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(release.title, QStringLiteral("Kind of Blue"));
+        QCOMPARE(release.artist, QStringLiteral("Miles Davis"));
+        QCOMPARE(release.year, 1959);
+        QCOMPARE(release.genre, QStringLiteral("jazz"));
+        QCOMPARE(release.tracks.size(), 2);
+
+        lmp::LocalTrackInfo first;
+        first.id = 1;
+        first.title = QStringLiteral("so what");
+        first.artist = QStringLiteral("Miles Davis");
+        first.albumArtist = QStringLiteral("Miles Davis");
+        first.album = QStringLiteral("Kind of Blue");
+        first.durationMs = 562100;
+        lmp::LocalTrackInfo second = first;
+        second.id = 2;
+        second.title = QStringLiteral("Track 2");
+        second.durationMs = 589200;
+        const lmp::MetadataPlan strong = lmp::planAlbumInfo({first, second}, {release}, {});
+        QCOMPARE(strong.automatic.size(), 2);
+        QVERIFY(strong.review.isEmpty());
+        QCOMPARE(strong.automatic.last().fields.title, QStringLiteral("Freddie Freeloader"));
+        QVERIFY(strong.automatic.first().confidence >= lmp::kMetadataAutoConfidence);
+
+        second.album = QStringLiteral("Blue");
+        first.album = QStringLiteral("Blue");
+        const lmp::MetadataPlan weaker = lmp::planAlbumInfo({first, second}, {release}, {});
+        QVERIFY(weaker.automatic.isEmpty());
+        QCOMPARE(weaker.review.size(), 2);
+        QVERIFY(weaker.review.first().confidence >= lmp::kMetadataReviewConfidence);
+        QVERIFY(weaker.review.first().confidence < lmp::kMetadataAutoConfidence);
+
+        lmp::FingerprintHit hit;
+        hit.trackId = 9;
+        hit.score = 96;
+        hit.title = QStringLiteral("So What");
+        hit.artist = QStringLiteral("Miles Davis");
+        hit.album = QStringLiteral("Kind of Blue");
+        lmp::LocalTrackInfo lonely;
+        lonely.id = 9;
+        lonely.title = QStringLiteral("Completely Different");
+        lonely.artist = QStringLiteral("Someone");
+        lonely.album = QStringLiteral("Elsewhere");
+        const lmp::MetadataPlan fingerprint = lmp::planAlbumInfo({lonely}, {}, {hit});
+        QCOMPARE(fingerprint.automatic.size(), 0);
+        QCOMPARE(fingerprint.review.size(), 1);
+        QCOMPARE(fingerprint.review.first().fields.title, QStringLiteral("So What"));
+
+        const QByteArray acoust =
+            "{\"status\":\"ok\",\"results\":[{\"score\":0.96,\"recordings\":[{\"title\":\"So What\","
+            "\"artists\":[{\"name\":\"Miles Davis\"}],\"releasegroups\":[{\"id\":\"rg\",\"title\":\"Kind of Blue\"}]}]}]}";
+        const QList<lmp::FingerprintHit> parsed = lmp::parseAcoustIdLookup(acoust, &error);
+        QCOMPARE(parsed.size(), 1);
+        QCOMPARE(parsed.first().score, 96);
+        QCOMPARE(parsed.first().album, QStringLiteral("Kind of Blue"));
+        const lmp::FpcalcResult fp = lmp::parseFpcalcJson("{\"duration\":134.4,\"fingerprint\":\"ABC\"}");
+        QVERIFY(fp.ok);
+        QCOMPARE(fp.fingerprint, QStringLiteral("ABC"));
+        QCOMPARE(fp.durationSeconds, 134);
+    }
+
+    void applyUpdatesTheLibraryAndLeavesTheFile()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.path() + QStringLiteral("/keep.mp3");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray bytes("do-not-delete-or-rewrite");
+        file.write(bytes);
+        file.close();
+
+        lmp::Database db;
+        QString error;
+        QVERIFY2(db.open(dir.path() + QStringLiteral("/library.db"), &error), qPrintable(error));
+        lmp::TrackRecord track;
+        track.folderId = db.addFolder(dir.path());
+        track.path = path;
+        track.title = QStringLiteral("Track 2");
+        track.artist = QStringLiteral("Miles Davis");
+        track.albumArtist = track.artist;
+        track.album = QStringLiteral("Kind of Blue");
+        track.genre = QStringLiteral("jazz");
+        track.year = 1959;
+        track.durationMs = 589200;
+        const qint64 id = db.upsertTrack(track);
+        QVERIFY(id > 0);
+
+        lmp::InfoProposal proposal;
+        proposal.trackId = id;
+        proposal.confidence = 100;
+        proposal.fields.title = QStringLiteral("Freddie Freeloader");
+        proposal.fields.artist = track.artist;
+        proposal.fields.albumArtist = track.albumArtist;
+        proposal.fields.album = track.album;
+        proposal.fields.genre = track.genre;
+        proposal.fields.year = 1959;
+        proposal.fields.trackNumber = 2;
+        proposal.fields.discNumber = 1;
+        QVERIFY2(lmp::applyInfoProposal(&db, proposal, false, &error), qPrintable(error));
+        QCOMPARE(db.track(id).title, QStringLiteral("Freddie Freeloader"));
+        QCOMPARE(db.metadataReviews(QStringLiteral("applied")).size(), 1);
+        QFile still(path);
+        QVERIFY(still.open(QIODevice::ReadOnly));
+        QCOMPARE(still.readAll(), bytes);
+        still.close();
+
+        QVERIFY(lmp::revertTrackInfo(&db, id, false, &error));
+        QCOMPARE(db.track(id).title, QStringLiteral("Track 2"));
+        QVERIFY(!db.trackOriginal(id).found);
+        QVERIFY(still.open(QIODevice::ReadOnly));
+        QCOMPARE(still.readAll(), bytes);
+    }
+};
+
 int main(int argc, char **argv)
 {
     // Qt 6.10 refuses QSqlDatabase unless a QCoreApplication already exists.
@@ -1460,6 +1591,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&dlna, argc, argv);
     TestSettings settingsModel;
     status |= QTest::qExec(&settingsModel, argc, argv);
+    TestMetadata metadata;
+    status |= QTest::qExec(&metadata, argc, argv);
     return status;
 }
 

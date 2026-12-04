@@ -31,6 +31,7 @@ class QTreeWidgetItem;
 namespace lmp {
 
 class CoverArtService;
+class MetadataService;
 class NowPlayingView;
 class PlaybackEngine;
 class StreamServer;
@@ -120,6 +121,8 @@ private:
     void lookupCd();
     void startRip();
     void updateMissingArt();
+    void updateAllAlbumInfo();
+    void reviewAlbumInfo();
     void updateAlbumArt(const QString &albumArtist, const QString &album, bool writeBesideFiles);
     void findAlbumInfo(const QString &albumArtist, const QString &album);
     void refreshCover();
@@ -141,6 +144,7 @@ private:
     NowPlayingView *nowPlaying_ = nullptr;
     QStackedWidget *centerStack_ = nullptr;
     CoverArtService *covers_ = nullptr;
+    MetadataService *metadata_ = nullptr;
     StreamServer *stream_ = nullptr;
     QTableWidget *tracks_ = nullptr;
     QTableWidget *playList_ = nullptr;

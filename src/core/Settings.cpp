@@ -60,6 +60,8 @@ Settings Settings::load(QSettings &store)
     settings.updateAlbumInfoAfterScan = store.value(QStringLiteral("updateAlbumInfoAfterScan"), true).toBool();
     settings.artMaxEdge = bounded(store.value(QStringLiteral("artMaxEdge"), 500), 500, 100, 2000);
     settings.writeFolderJpgOnExplicitUpdate = store.value(QStringLiteral("writeFolderJpg"), true).toBool();
+    settings.writeTagsToFiles = store.value(QStringLiteral("writeTagsToFiles"), false).toBool();
+    settings.acoustidClient = store.value(QStringLiteral("acoustidClient")).toString().trimmed();
 
     settings.ripFolder = store.value(QStringLiteral("ripFolder")).toString();
     settings.ripPattern = store.value(QStringLiteral("ripPattern"), settings.ripPattern).toString();
@@ -114,6 +116,8 @@ void Settings::save(QSettings &store) const
     store.setValue(QStringLiteral("updateAlbumInfoAfterScan"), settings.updateAlbumInfoAfterScan);
     store.setValue(QStringLiteral("artMaxEdge"), settings.artMaxEdge);
     store.setValue(QStringLiteral("writeFolderJpg"), settings.writeFolderJpgOnExplicitUpdate);
+    store.setValue(QStringLiteral("writeTagsToFiles"), settings.writeTagsToFiles);
+    store.setValue(QStringLiteral("acoustidClient"), settings.acoustidClient);
     store.setValue(QStringLiteral("ripFolder"), settings.ripFolder);
     store.setValue(QStringLiteral("ripPattern"), settings.ripPattern);
     store.setValue(QStringLiteral("ripFormat"), settings.ripFormat);

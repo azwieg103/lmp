@@ -39,6 +39,21 @@ struct ArtResult {
 
 QByteArray coverArtUserAgent();
 QUrl musicBrainzReleaseSearchUrl(const QString &albumArtist, const QString &album);
+QUrl musicBrainzRecordingSearchUrl(const QString &title, const QString &artist);
+
+struct RecordingMatch {
+    QString title;
+    QString artist;
+    QString albumArtist;
+    QString album;
+    QString releaseMbid;
+    int trackNumber = 0;
+    int discNumber = 0;
+    int year = 0;
+    bool hasFront = false;
+};
+
+QList<RecordingMatch> parseMusicBrainzRecordings(const QByteArray &json, QString *error);
 QUrl coverArtFrontUrl(const QString &mbid);
 
 QList<ReleaseMatch> parseMusicBrainzReleases(const QByteArray &json, QString *error);
@@ -48,6 +63,9 @@ QList<ReleaseMatch> rankReleases(QList<ReleaseMatch> matches);
 // or when its tracks are missing a cover or a year. The lookup updates the
 // library only; it does not decide to rewrite source files.
 bool albumNeedsOnlineInfo(bool isNew, int missingArt, int missingYear);
+
+// One shared limiter for MusicBrainz, AcoustID, and artwork lookups.
+void acquireMusicBrainzPace();
 
 class RequestPacer {
 public:

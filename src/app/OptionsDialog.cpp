@@ -100,6 +100,8 @@ void OptionsDialog::load(const Settings &settings)
     albumAfterScan_->setChecked(settings.updateAlbumInfoAfterScan);
     artSize_->setValue(settings.artMaxEdge);
     folderJpg_->setChecked(settings.writeFolderJpgOnExplicitUpdate);
+    writeTags_->setChecked(settings.writeTagsToFiles);
+    acoustid_->setText(settings.acoustidClient);
     ripFolder_->setText(settings.ripFolder);
     ripPattern_->setText(settings.ripPattern);
     const int format = ripFormat_->findData(settings.ripFormat);
@@ -143,6 +145,8 @@ Settings OptionsDialog::collect() const
     settings.privacyOnlineLookups = settings.onlineArtLookup;
     settings.artMaxEdge = artSize_->value();
     settings.writeFolderJpgOnExplicitUpdate = folderJpg_->isChecked();
+    settings.writeTagsToFiles = writeTags_->isChecked();
+    settings.acoustidClient = acoustid_->text().trimmed();
     settings.ripFolder = ripFolder_->text().trimmed();
     settings.ripPattern = ripPattern_->text().trimmed();
     settings.ripFormat = ripFormat_->currentData().toString();
@@ -252,12 +256,19 @@ void OptionsDialog::addAlbum(QTabWidget *tabs)
     artSize_->setRange(100, 2000);
     artSize_->setSuffix(QStringLiteral(" px"));
     folderJpg_ = new QCheckBox(QStringLiteral("Explicit Update album art may write Folder.jpg beside the files"), this);
+    writeTags_ = new QCheckBox(QStringLiteral("Write corrected tags back to the music file"), this);
+    acoustid_ = new QLineEdit(this);
+    acoustid_->setPlaceholderText(QStringLiteral("Optional AcoustID client key"));
     form->addRow(online_);
     form->addRow(albumAfterScan_);
     form->addRow(QStringLiteral("Cover size"), artSize_);
     form->addRow(folderJpg_);
-    form->addRow(new QLabel(QStringLiteral("MusicBrainz and the Cover Art Archive, one request per second. "
-                                           "Automatic lookup never changes the music files."),
+    form->addRow(writeTags_);
+    form->addRow(QStringLiteral("AcoustID key"), acoustid_);
+    form->addRow(new QLabel(QStringLiteral("MusicBrainz matches album, artist, track count, and duration. "
+                                           "fpcalc (chromaprint) adds an AcoustID fingerprint when a client key is set. "
+                                           "High-confidence fixes update the library. Weaker matches wait in Review album info. "
+                                           "Tag writing is off unless you check the box above. Music files are never deleted."),
                             this));
 }
 

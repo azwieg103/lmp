@@ -30,15 +30,9 @@
 namespace lmp {
 namespace {
 
-RequestPacer &sharedPacer()
-{
-    static RequestPacer pacer;
-    return pacer;
-}
-
 HttpResponse networkGet(const QUrl &url, const QByteArray &userAgent)
 {
-    sharedPacer().acquire();
+    acquireMusicBrainzPace();
     HttpResponse response;
     QNetworkAccessManager manager;
     QNetworkRequest request(url);
