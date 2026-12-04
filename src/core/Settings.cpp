@@ -42,7 +42,7 @@ Settings Settings::defaults()
 Settings Settings::load(QSettings &store)
 {
     Settings settings;
-    settings.startupView = bounded(store.value(QStringLiteral("startupView"), 0), 0, 0, 1);
+    settings.startupView = bounded(store.value(QStringLiteral("startupView"), 1), 1, 0, 1);
     settings.visualization = bounded(store.value(QStringLiteral("visualization"), 1), 1, 0, 6);
     settings.volume = bounded(store.value(QStringLiteral("volume"), 80), 80, 0, 100);
     settings.shuffle = store.value(QStringLiteral("shuffle"), false).toBool();
@@ -95,6 +95,17 @@ Settings Settings::load(QSettings &store)
     settings.recordPlayHistory = store.value(QStringLiteral("recordPlayHistory"), true).toBool();
     settings.logLevel = bounded(store.value(QStringLiteral("logLevel"), 1), 1, 0, 2);
     settings.cachePath = store.value(QStringLiteral("cachePath")).toString().trimmed();
+    const int maps = store.beginReadArray(QStringLiteral("pathMaps"));
+    for (int i = 0; i < maps; ++i) {
+        store.setArrayIndex(i);
+        const QString oldPrefix = store.value(QStringLiteral("old")).toString();
+        const QString newPrefix = store.value(QStringLiteral("new")).toString();
+        if (!oldPrefix.isEmpty() && !newPrefix.isEmpty()) {
+            settings.pathMapOld.append(oldPrefix);
+            settings.pathMapNew.append(newPrefix);
+        }
+    }
+    store.endArray();
     if (settings.streamName.isEmpty()) {
         settings.streamName = QStringLiteral("Zwiegnet LMP");
     }
@@ -153,6 +164,14 @@ void Settings::save(QSettings &store) const
     store.setValue(QStringLiteral("theme"), QStringLiteral("zwiegnet-blue"));
     store.setValue(QStringLiteral("logLevel"), settings.logLevel);
     store.setValue(QStringLiteral("cachePath"), settings.cachePath);
+    store.beginWriteArray(QStringLiteral("pathMaps"));
+    const int maps = qMin(settings.pathMapOld.size(), settings.pathMapNew.size());
+    for (int i = 0; i < maps; ++i) {
+        store.setArrayIndex(i);
+        store.setValue(QStringLiteral("old"), settings.pathMapOld.at(i));
+        store.setValue(QStringLiteral("new"), settings.pathMapNew.at(i));
+    }
+    store.endArray();
     store.sync();
 }
 

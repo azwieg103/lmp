@@ -10,6 +10,11 @@
 
 namespace lmp {
 
+// True only for a file SQLite itself rejects. A missing table or column is a
+// migration problem and must not cause the library file to be thrown away.
+bool libraryFileErrorIsCorrupt(const QString &error);
+
+
 struct TrackRecord {
     qint64 id = 0;
     qint64 folderId = 0;
@@ -164,6 +169,22 @@ public:
     QList<PlaylistRecord> playlists() const;
     PlaylistRecord playlistByName(const QString &name) const;
     bool addToPlaylist(qint64 playlistId, qint64 trackId);
+    bool setPlaylistSource(qint64 id, const QString &filePath);
+    qint64 playlistIdForSource(const QString &filePath) const;
+    struct PlaylistGap {
+        qint64 id = 0;
+        qint64 playlistId = 0;
+        int position = 0;
+        QString sourcePath;
+        QString title;
+        QString artist;
+        QString album;
+        int durationSeconds = -1;
+    };
+    bool addPlaylistGap(qint64 playlistId, const PlaylistGap &gap);
+    QList<PlaylistGap> playlistGaps(qint64 playlistId) const;
+    bool removePlaylistGap(qint64 id);
+    bool clearPlaylistEntries(qint64 playlistId);
     bool removePlaylistItem(qint64 itemId);
     bool movePlaylistItem(qint64 playlistId, int fromIndex, int toIndex);
     QList<PlaylistItemRecord> playlistItems(qint64 playlistId) const;

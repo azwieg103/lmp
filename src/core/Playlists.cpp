@@ -2,9 +2,12 @@
 
 #include "Playlists.h"
 
+#include <algorithm>
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QRegularExpression>
 #include <QStringDecoder>
 #include <QUrl>
@@ -74,11 +77,27 @@ PlaylistDocument readWpl(const QString &text, const QString &filePath)
         if (xml.name() == QLatin1String("title")) {
             doc.name = xml.readElementText();
         } else if (xml.name() == QLatin1String("media")) {
-            const QString src = xml.attributes().value(QLatin1String("src")).toString();
+            const auto attributes = xml.attributes();
+            const QString src = attributes.value(QLatin1String("src")).toString();
             const QString path = resolveMediaPath(src, filePath);
             if (!path.isEmpty()) {
                 PlaylistEntry entry;
+                entry.source = src;
                 entry.path = path;
+                entry.title = attributes.value(QLatin1String("trackTitle")).toString();
+                if (entry.title.isEmpty()) {
+                    entry.title = attributes.value(QLatin1String("title")).toString();
+                }
+                entry.artist = attributes.value(QLatin1String("trackArtist")).toString();
+                if (entry.artist.isEmpty()) {
+                    entry.artist = attributes.value(QLatin1String("artist")).toString();
+                }
+                entry.album = attributes.value(QLatin1String("albumTitle")).toString();
+                const QString duration = attributes.value(QLatin1String("duration")).toString();
+                if (!duration.isEmpty()) {
+                    const int number = duration.toInt();
+                    entry.durationSeconds = number > 10000 ? number / 1000 : number;
+                }
                 doc.entries.append(entry);
             }
         }
@@ -114,6 +133,7 @@ PlaylistDocument readM3u(const QString &text, const QString &filePath)
             continue;
         }
         PlaylistEntry entry;
+        entry.source = line;
         entry.path = resolveMediaPath(line, filePath);
         entry.title = pendingTitle;
         entry.durationSeconds = pendingDuration;
@@ -122,6 +142,51 @@ PlaylistDocument readM3u(const QString &text, const QString &filePath)
         }
         pendingTitle.clear();
         pendingDuration = -1;
+    }
+    return doc;
+}
+
+PlaylistDocument readPls(const QString &text, const QString &filePath)
+{
+    PlaylistDocument doc;
+    doc.name = QFileInfo(filePath).completeBaseName();
+    QHash<int, PlaylistEntry> entries;
+    const QStringList lines = text.split(QRegularExpression(QStringLiteral("\r\n|\n|\r")));
+    for (QString line : lines) {
+        line = line.trimmed();
+        const int eq = line.indexOf(QLatin1Char('='));
+        if (eq <= 0) {
+            continue;
+        }
+        const QString key = line.left(eq).trimmed();
+        const QString value = line.mid(eq + 1).trimmed();
+        int digit = key.size();
+        while (digit > 0 && key.at(digit - 1).isDigit()) {
+            --digit;
+        }
+        bool ok = false;
+        const int index = key.mid(digit).toInt(&ok);
+        const QString kind = key.left(digit);
+        if (!ok || index <= 0) {
+            continue;
+        }
+        PlaylistEntry entry = entries.value(index);
+        if (kind.compare(QLatin1String("File"), Qt::CaseInsensitive) == 0) {
+            entry.source = value;
+            entry.path = resolveMediaPath(value, filePath);
+        } else if (kind.compare(QLatin1String("Titl"), Qt::CaseInsensitive) == 0) {
+            entry.title = value;
+        } else if (kind.compare(QLatin1String("Leng"), Qt::CaseInsensitive) == 0) {
+            entry.durationSeconds = value.toInt();
+        }
+        entries.insert(index, entry);
+    }
+    QList<int> order = entries.keys();
+    std::sort(order.begin(), order.end());
+    for (int index : order) {
+        if (!entries.value(index).path.isEmpty()) {
+            doc.entries.append(entries.value(index));
+        }
     }
     return doc;
 }
@@ -226,7 +291,10 @@ PlaylistDocument readPlaylistFile(const QString &filePath)
     }
     const QString text = decodeBytes(file.readAll());
     const QString suffix = QFileInfo(filePath).suffix().toLower();
-    if (suffix == QLatin1String("wpl") || text.contains(QLatin1String("<smil"))) {
+    if (suffix == QLatin1String("pls") || text.trimmed().startsWith(QLatin1String("[playlist]"), Qt::CaseInsensitive)) {
+        return readPls(text, filePath);
+    }
+    if (suffix == QLatin1String("wpl") || suffix == QLatin1String("zpl") || text.contains(QLatin1String("<smil"))) {
         return readWpl(text, filePath);
     }
     return readM3u(text, filePath);

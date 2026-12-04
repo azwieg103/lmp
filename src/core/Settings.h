@@ -12,7 +12,7 @@ namespace lmp {
 // and tests all go through this struct so a value has one default and one
 // validation rule.
 struct Settings {
-    int startupView = 0;
+    int startupView = 1;
     int visualization = 1;
     int volume = 80;
     bool shuffle = false;
@@ -65,6 +65,8 @@ struct Settings {
     bool recordPlayHistory = true;
     int logLevel = 1;
     QString cachePath;
+    QStringList pathMapOld;
+    QStringList pathMapNew;
 
     static Settings defaults();
     static Settings load(QSettings &store);

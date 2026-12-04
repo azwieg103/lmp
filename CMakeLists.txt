@@ -25,6 +25,7 @@ include(GNUInstallDirs)
 set(LMP_CORE_SOURCES
     src/core/Naming.cpp
     src/core/Playlists.cpp
+    src/core/PlaylistResolve.cpp
     src/core/Manifest.cpp
     src/core/SyncPlan.cpp
     src/core/SyncExecute.cpp
@@ -59,6 +60,8 @@ set(LMP_APP_SOURCES
     src/app/CoverArtService.cpp
     src/app/MetadataService.cpp
     src/app/NowPlayingView.cpp
+    src/app/AlbumStrip.cpp
+    src/app/PlaylistFixDialog.cpp
     src/app/Thumbnails.cpp
     src/app/MainWindow.cpp
     data/lmp.qrc

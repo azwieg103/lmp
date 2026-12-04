@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "AlbumStrip.h"
 #include "Database.h"
+#include "PlaylistFixDialog.h"
 #include "Settings.h"
 #include "DeviceProbe.h"
 #include "Scanner.h"
@@ -26,7 +28,9 @@ class QMenu;
 class QProgressBar;
 class QPushButton;
 class QShowEvent;
+class QSplitter;
 class QStackedWidget;
+class QVBoxLayout;
 class QSystemTrayIcon;
 class QTabWidget;
 class QTableWidget;
@@ -56,6 +60,7 @@ public:
 protected:
     void closeEvent(QCloseEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     enum class ViewMode { All, Artist, Album, Genre, Playlist, Device, Pictures, Videos, Recent, Added };
@@ -96,6 +101,17 @@ private:
     void onNavChanged();
     void showNowPlaying();
     void showLibrary();
+    void placeBrowsing(bool inCenter);
+    void placePlayer(bool inCenter);
+    void refreshAlbumStrips();
+    void highlightPlayingRow();
+    void noteUserScrolled();
+    bool followPlayback() const;
+    void ensureDefaultFolders();
+    void importPlaylistFiles(const QStringList &paths, bool interactive);
+    void importDiscoveredPlaylists();
+    void fixPlaylists(qint64 onlyPlaylistId);
+    void rememberPathMaps(const QStringList &oldPrefixes, const QStringList &newPrefixes);
     void applyVisualization(int index);
     void stepVisualization(int delta);
     void showVisualizationMenu(const QPoint &globalPosition);
@@ -177,6 +193,31 @@ private:
     QLabel *artistCredit_ = nullptr;
     NowPlayingView *nowPlaying_ = nullptr;
     QStackedWidget *centerStack_ = nullptr;
+    QSplitter *mainSplitter_ = nullptr;
+    QWidget *browseHost_ = nullptr;
+    QVBoxLayout *browseLayout_ = nullptr;
+    QWidget *libraryPage_ = nullptr;
+    QVBoxLayout *libraryLayout_ = nullptr;
+    QWidget *nowPlayingPage_ = nullptr;
+    QVBoxLayout *nowPlayingLayout_ = nullptr;
+    QWidget *libraryButtonBar_ = nullptr;
+    QWidget *miniSlot_ = nullptr;
+    QVBoxLayout *miniLayout_ = nullptr;
+    AlbumStrip *playingStrip_ = nullptr;
+    AlbumStrip *browseStrip_ = nullptr;
+    QLabel *nowTitle_ = nullptr;
+    QLabel *nowArtist_ = nullptr;
+    QLabel *nowAlbum_ = nullptr;
+    QProgressBar *miniProgress_ = nullptr;
+    QPushButton *fullNowPlaying_ = nullptr;
+    QToolButton *filterChip_ = nullptr;
+    QWidget *infoScroll_ = nullptr;
+    bool libraryFillsCenter_ = false;
+    bool scrollFollowBusy_ = false;
+    qint64 followPausedUntil_ = 0;
+    QString artistAlbum_;
+    QString navRole_;
+    bool discoveredPlaylists_ = false;
     CoverArtService *covers_ = nullptr;
     MetadataService *metadata_ = nullptr;
     StreamServer *stream_ = nullptr;
