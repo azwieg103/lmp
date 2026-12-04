@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "Database.h"
+#include "DeviceProbe.h"
+#include "Scanner.h"
+#include "SyncExecute.h"
+
+#include <QFutureWatcher>
+#include <QMainWindow>
+#include <QList>
+#include <QSet>
+
+#include <atomic>
+
+class QAction;
+class QComboBox;
+class QFileSystemWatcher;
+class QLabel;
+class QLineEdit;
+class QProgressBar;
+class QPushButton;
+class QTableWidget;
+class QTimer;
+class QTreeWidget;
+class QTreeWidgetItem;
+
+namespace lmp {
+
+class PlaybackEngine;
+class TransportBar;
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+public:
+    explicit MainWindow(QWidget *parent = nullptr);
+    ~MainWindow() override;
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
+
+private:
+    enum class ViewMode { All, Artist, Album, Genre, Playlist, Device };
+
+    void buildUi();
+    void buildMenus();
+    void loadSettings();
+    void saveSettings();
+    void openLibrary();
+    void rebuildLibraryTree();
+    void refreshDevices();
+    void reloadTracks();
+    void playRow(int row);
+    void playCurrent();
+    void rebuildOrder(int startRow);
+    void refillPlayList();
+    void addTracksToQueue(const QList<qint64> &ids, bool startIfIdle);
+    void addTracksToBurn(const QList<qint64> &ids);
+    void addTracksToSync(const QList<qint64> &ids, const QString &playlistName);
+    void loadPlaylistsIntoSyncList();
+    QList<qint64> selectedTrackIds() const;
+    void startSync(const QList<TrackMeta> &tracks);
+    void applySyncResult();
+    void updateSpaceLabel();
+    VolumeInfo currentVolume() const;
+    void setStatus(const QString &text);
+    QString artworkFile(const QByteArray &bytes) const;
+    void onNavChanged();
+    void onSearchChanged(const QString &text);
+    void playPause();
+    void stop();
+    void next();
+    void previous();
+    void onPlaybackEnded();
+    void onPlayerError(const QString &message);
+    void onPosition(qint64 position, qint64 duration);
+    void onState(int state);
+    void seekTo(qint64 position);
+    void setVolume(int volume);
+    void toggleShuffle(bool on);
+    void cycleRepeat();
+    void addFolder();
+    void addFiles();
+    void createPlaylist();
+    void importPlaylist();
+    void exportPlaylist();
+    void rescan();
+    void options();
+    void setupSync();
+    void syncToFolder();
+    void startSync();
+    void cancelSync();
+    void ejectDevice();
+    void onDeviceCombo(int index);
+    void movePlaylistBy(int delta);
+    void movePlaylistItemUp();
+    void movePlaylistItemDown();
+    void removeSelectedPlaylistItems();
+    void deleteFromDisk();
+    void showInFolder();
+    void about();
+    void help();
+
+    Database db_;
+    PlaybackEngine *player_ = nullptr;
+    TransportBar *transport_ = nullptr;
+    QTreeWidget *nav_ = nullptr;
+    QTreeWidgetItem *deviceRoot_ = nullptr;
+    QLineEdit *search_ = nullptr;
+    QLabel *header_ = nullptr;
+    QLabel *emptyLabel_ = nullptr;
+    QTableWidget *tracks_ = nullptr;
+    QTableWidget *playList_ = nullptr;
+    QTableWidget *burnList_ = nullptr;
+    QTableWidget *syncList_ = nullptr;
+    QComboBox *deviceCombo_ = nullptr;
+    QLabel *spaceLabel_ = nullptr;
+    QProgressBar *syncProgress_ = nullptr;
+    QPushButton *playlistUp_ = nullptr;
+    QPushButton *playlistDown_ = nullptr;
+    QPushButton *playlistRemove_ = nullptr;
+    QFileSystemWatcher *watcher_ = nullptr;
+    QTimer *deviceTimer_ = nullptr;
+    QTimer *rescanTimer_ = nullptr;
+    QAction *shuffleAction_ = nullptr;
+    QAction *repeatOffAction_ = nullptr;
+    QAction *repeatAllAction_ = nullptr;
+    QAction *repeatOneAction_ = nullptr;
+
+    ViewMode mode_ = ViewMode::All;
+    QString filter_;
+    qint64 playlistId_ = 0;
+    QString deviceKey_;
+    struct QueueItem {
+        qint64 trackId = 0;
+        QString path;
+        QString title;
+        QString artist;
+    };
+    QList<QueueItem> queue_;
+    QList<int> order_;
+    int queuePos_ = -1;
+    bool shuffle_ = false;
+    int repeatMode_ = 0;
+    qint64 positionMs_ = 0;
+    QList<VolumeInfo> manualVolumes_;
+    QList<VolumeInfo> probedVolumes_;
+    QSet<QString> autoSynced_;
+    bool scanning_ = false;
+    bool syncing_ = false;
+    bool closing_ = false;
+    std::atomic<bool> cancelScan_{false};
+    std::atomic<bool> cancelSync_{false};
+    QFutureWatcher<QList<ScanResult>> scanWatcher_;
+    QFutureWatcher<SyncReport> syncWatcher_;
+    QString pendingPartnership_;
+    QString pendingDeviceKey_;
+};
+
+} // namespace lmp

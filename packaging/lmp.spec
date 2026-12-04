@@ -1,0 +1,78 @@
+Name:           lmp
+Version:        %{lmp_version}
+Release:        %{?lmp_release}%{!?lmp_release:ZWIEGNET.1.el10}
+Summary:        Linux Media Player
+License:        GPL-3.0-or-later
+URL:            https://github.com/azwieg103/lmp
+Source0:        %{name}-%{version}.tar.gz
+BuildRequires:  gcc-c++
+BuildRequires:  make
+BuildRequires:  cmake
+BuildRequires:  pkgconfig
+BuildRequires:  qt6-qtbase-devel
+BuildRequires:  gstreamer1-devel
+BuildRequires:  gstreamer1-plugins-base-devel
+BuildRequires:  taglib-devel
+BuildRequires:  desktop-file-utils
+
+Requires:       qt6-qtbase
+Requires:       qt6-qtbase-gui
+Requires:       taglib
+Requires:       gstreamer1
+Requires:       gstreamer1-plugins-base
+Requires:       gstreamer1-plugins-good
+Recommends:     gstreamer1-plugins-ugly-free
+Recommends:     gstreamer1-plugins-bad-free
+Recommends:     udisks2
+
+%description
+Linux Media Player is a Windows Media Player style desktop application for
+Enterprise Linux 10. It keeps a music library, plays common audio formats, and
+syncs that library to a USB mass-storage device using Windows Media Player's
+folder layout and sync relationship.
+
+%prep
+%setup -q -n lmp
+
+%build
+# Apply the distribution's compiler and linker flags without letting the RPM
+# configure helper leak build-only options into installed paths. CMake is
+# invoked directly, the same way the GnuCOBOL package invokes configure.
+export CFLAGS="%{optflags}"
+export CXXFLAGS="%{optflags}"
+export LDFLAGS="%{build_ldflags}"
+cmake -S . -B build -G "Unix Makefiles" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=%{_prefix} \
+    -DCMAKE_INSTALL_LIBDIR=%{_libdir} \
+    -DCMAKE_SKIP_INSTALL_RPATH=ON
+cmake --build build -j"$(nproc)"
+
+%check
+cd build && QT_QPA_PLATFORM=offscreen ctest --output-on-failure
+
+%install
+DESTDIR=%{buildroot} cmake --install build
+desktop-file-validate %{buildroot}%{_datadir}/applications/lmp.desktop
+
+%post
+/bin/touch --no-create %{_datadir}/icons/hicolor &>/dev/null || :
+/usr/bin/update-desktop-database &>/dev/null || :
+
+%postun
+if [ $1 -eq 0 ]; then
+    /bin/touch --no-create %{_datadir}/icons/hicolor &>/dev/null || :
+    /usr/bin/gtk-update-icon-cache --quiet %{_datadir}/icons/hicolor &>/dev/null || :
+    /usr/bin/update-desktop-database &>/dev/null || :
+fi
+
+%posttrans
+/usr/bin/gtk-update-icon-cache --quiet %{_datadir}/icons/hicolor &>/dev/null || :
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/lmp
+%{_mandir}/man1/lmp.1*
+%{_datadir}/applications/lmp.desktop
+%{_datadir}/icons/hicolor/scalable/apps/lmp.svg

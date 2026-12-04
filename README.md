@@ -1,0 +1,155 @@
+# Linux Media Player
+
+Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest of the Enterprise Linux 10 family. The window follows the Windows Media Player 11/12 library: a classic menu bar, a navigation pane, a track list, Play / Burn / Sync tabs, and a playback bar. The part that has to match Windows Media Player is USB sync: the on-device folders, the playlist files, and the rule that a later sync copies only what changed and removes what is no longer in the sync set.
+
+**No warranty or support is provided.** Packages from this repository are supplied as-is.
+
+![Linux Media Player library](docs/lmp-library.png)
+
+## Toolkit
+
+LMP uses **Qt 6 Widgets**, **GStreamer 1**, **TagLib**, and **SQLite**.
+
+AlmaLinux 10 ships these in AppStream, with TagLib's development files in CRB:
+
+| Piece | Package | Role |
+| --- | --- | --- |
+| Qt 6 Widgets, SQL, Concurrent | `qt6-qtbase`, `qt6-qtbase-gui`, `qt6-qtbase-devel` | Classic menu bar, panes, and the SQLite driver |
+| GStreamer | `gstreamer1`, `gstreamer1-plugins-base`, `gstreamer1-plugins-good` | Playback. Base covers WAV, FLAC, and Ogg Vorbis. Good includes the mpg123 MP3 decoder |
+| TagLib 1.13 | `taglib`, `taglib-devel` (CRB) | Artist, album, album artist, genre, year, track, disc, and embedded art |
+| SQLite | through Qt's `QSQLITE` driver | Library database |
+
+GTK 4 would also be packaged, but a Windows Media Player style menu bar, tree, and table is a closer fit for Qt Widgets than for a libadwaita layout. Qt Multimedia is not required; playback talks to GStreamer `playbin` directly, which is the plugin set already used by the EL desktop.
+
+WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). AAC (M4A) and WMA audio decoding need a decoder element such as one from `gstreamer1-plugins-bad-free` or a GStreamer libav plugin, when that package is available. Check with `gst-inspect-1.0 mpg123audiodec`, `avdec_aac`, or `avdec_wmav2`.
+
+## Features
+
+- Library folders are scanned for MP3, FLAC, Ogg Vorbis, Opus, M4A/AAC, MP4 audio, WMA, and WAV.
+- Tags stored: title, artist, album artist, album, genre, year, track number, disc number, duration, and embedded artwork.
+- The library is a SQLite database at `$XDG_DATA_HOME/lmp/library.db` (normally `~/.local/share/lmp/library.db`).
+- Playback controls: play/pause, stop, previous, next, seek, volume, mute, shuffle, and repeat (off, all, one).
+- Playlists: create, rename, reorder, delete, and add from the library. Import and export `.wpl`, `.m3u`, and `.m3u8` (UTF-8, UTF-8 with BOM, and UTF-16, which is what some Windows Media Player exports use).
+- USB mass-storage sync, described below.
+- A Burn tab that holds a list. Disc burning itself is not implemented; the list can be exported as M3U.
+
+## Sync behavior
+
+This is the Windows Media Player 11/12 mass-storage sync model, as documented by Microsoft's synchronization engine (`PercentSpaceReserved`, playlist priority, "Shuffle what syncs") and by the on-device layout WMP writes for a removable drive.
+
+### What matches Windows Media Player
+
+| Behavior | LMP |
+| --- | --- |
+| Device appears in the navigation pane | Removable and USB/MMC mounts from `lsblk`, with `/proc/mounts` plus `/sys/block/*/removable` as a fallback |
+| Manual sync | Drag items to the Sync list and press **Start Sync** |
+| Automatic sync | **Set Up Sync** chooses playlists, in priority order, and can start sync when the device connects |
+| Audio layout | `Music/<Album Artist>/<Album>/<NN Title>.ext` |
+| Album artist fallback | Album artist, then artist, then `Unknown Artist`. Empty album becomes `Unknown Album` |
+| Track numbers | Present track numbers are zero-padded to at least two digits (`01 Song.mp3`). A missing track number is omitted (`Song.mp3`) |
+| Empty title | Source file name, then `Unknown Title` |
+| Invalid file name characters | `\ / : * ? " < > \|` and ASCII controls become `_`. This is the Windows Media Player rule "characters that are not valid in file names are replaced with an underscore" |
+| Windows path cleanup | Trailing dots and spaces are removed. `.` and `..` cannot be path components. `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, and `LPT1`–`LPT9` gain a trailing `_` so the name is legal on FAT/NTFS |
+| Collisions | A second file that wants the same name becomes `01 Song (2).mp3`. Comparison is case-insensitive, as on FAT |
+| Playlists on the device | `Playlists/<name>.wpl`, Windows Media Playlist 1.0, with paths relative to that folder (`..\Music\...`) and backslashes |
+| Album art | `Folder.jpg` and `AlbumArtSmall.jpg` in the album folder when the track has embedded art and that file name is not already taken by something LMP does not manage |
+| Sync relationship | Only files LMP recorded are eligible for deletion. A file copied onto the stick by hand is left alone. If that file already occupies the target name, the synced copy is written beside it as ` (2)` |
+| Incremental sync | A managed file is copied again when its source size or modification time changed, when the tag-derived path changed (the old path is then removed), or when the file is missing from the device. Unchanged files are not copied again |
+| Removal | A managed file, playlist, or album-art file that is no longer in the sync set is deleted. Empty directories left behind are removed. The device root is not |
+| Reserve space | A percentage of capacity, the same quantity as `IWMPSyncDevice2` `PercentSpaceReserved`. The slider is on **Set Up Sync** |
+| Priority when the set does not fit | Lower priority number is synced first (the top of the list). Items that do not fit are skipped and later, smaller items can still be copied. Their status is **Will not fit** |
+| Shuffle what syncs | When the selection does not fit, membership is a random subset that fills the budget. When it does fit, everything is synced |
+| Progress | The Sync list shows **Synchronized to device**, **Removed from device**, **Will not fit**, or an error. The progress bar follows bytes copied. The status bar reports copied, unchanged, removed, skipped, and error counts |
+| PC is the master | Deleting a synced file on the device causes the next sync to copy it again, as long as it is still in the sync set |
+| Original bytes | USB storage accepts the source format, so WMP does not transcode. LMP copies the original file |
+
+A manual **Start Sync** treats the Sync list as the whole desired set, in list order. One-off rows are labeled **Files you added**. An automatic sync uses only the playlists saved for that device, in the priority set in **Set Up Sync**. A track that appears in more than one of those playlists is stored once and is listed in each playlist file that included it and that fit.
+
+The relationship file on the device is `WMPInfo.xml`. It records the partnership id, each managed relative path, the source size, and the source modification time. The same partnership id is stored in the library database, keyed by the filesystem UUID.
+
+### Deliberate differences
+
+1. **Playlist files are always written.** Windows Media Player's generic USB mass-storage provider often did not copy the `.wpl` onto the stick; people copied the playlist by hand and then found the paths still pointed at the PC. LMP writes `Playlists/<name>.wpl` with paths relative to that folder, which is the layout those workarounds were aiming at and the layout this project requires.
+2. **"Shuffle what syncs" only randomizes when the selection does not fit.** Windows Media Player's help text says that with the box checked, every connection removes the previous set and adds a new random one, even when the library would fit. LMP syncs the full set when it fits. When it does not, LMP picks a random subset. Files that remain in the set and have not changed are not copied again.
+3. **The relationship is `WMPInfo.xml` on the device.** Windows Media Player keeps the partnership in its own library (`CurrentDatabase_*.wmdb` under the user's Local AppData) and does not publish a portable manifest. LMP writes `WMPInfo.xml` so a later sync can tell its files from files the user copied, including after the library database is new. Adopting a device that already has a different partnership id asks first, because the next sync can delete files that partnership managed.
+4. **Mass storage only.** Windows Media Player also syncs MTP phones and players through Windows Portable Devices. LMP sees USB mass-storage mounts. **Tools → Sync to folder** adds a directory as a sync target; Windows Media Player has no equivalent.
+5. **No transcoding.** Device profiles in Windows Media Player can transcode to a bitrate and codec the device accepts. A USB flash drive accepts the original file, which is the case LMP implements. There is no converter.
+6. **UTF-8 names through the Linux mount.** udisks mounts vfat with UTF-8. Windows Media Player writes names through the Windows FAT driver. On a modern stick those names round-trip; a stick mounted with a legacy code page will not.
+7. **Hyphens stay.** They are legal in file names. A report of Windows Media Player "removing a hyphen" was the album tag differing from a folder name the user had typed. Characters that are illegal in a Windows file name become `_`.
+8. **Path length.** Each component is limited to 127 characters, and the relative path is kept within 240 characters by shortening the file name. That stays inside the traditional 260-character path a FAT device still has to survive on older Windows and car stereos. Windows Media Player itself will use a longer name when the filesystem allows it.
+
+## What is not implemented
+
+- Optical disc burning. The Burn tab keeps and exports a list; **Start Burn** says burning is not available.
+- MTP / Windows Portable Devices phones and players.
+- Transcoding.
+- CD ripping, auto playlists, the video and picture libraries, visualizations, skins, and the online media guide.
+- Playback of a format whose GStreamer decoder is not installed. The error from GStreamer is shown in the status bar.
+
+## Build from source
+
+On AlmaLinux 10, enable CRB (TagLib's headers live there) and install the toolchain:
+
+```bash
+sudo dnf install dnf-plugins-core
+sudo dnf config-manager --set-enabled crb
+sudo dnf install gcc-c++ make cmake pkgconf-pkg-config \
+  qt6-qtbase-devel gstreamer1-devel gstreamer1-plugins-base-devel \
+  gstreamer1-plugins-base gstreamer1-plugins-good taglib-devel
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+sudo cmake --install build
+```
+
+Runtime packages for playback are `qt6-qtbase`, `qt6-qtbase-gui`, `gstreamer1`, `gstreamer1-plugins-base`, and `gstreamer1-plugins-good`. `udisks2` is used by **Eject**.
+
+A local build on another distribution needs the same libraries (Qt 6.4 or newer, GStreamer 1, TagLib 1.13). The unit tests do not need a display or a sound device.
+
+## RPM build and install
+
+Releases are AlmaLinux 10 RPMs, using the same layout as the GnuCOBOL packages in `azwieg103/gnucobol`: the spec is in `packaging/`, `scripts/build-rpm.sh` drives `rpmbuild`, and `.github/workflows/build-rpm.yml` builds in an `almalinux:10` container. The release field is `ZWIEGNET.N.el10`. A local build uses `ZWIEGNET.1.el10`. The workflow reads published GitHub releases and picks the next `N` for that version. There is no separate upstream snapshot; this repository is the source.
+
+```bash
+sudo dnf install gcc-c++ make cmake pkgconf-pkg-config rpm-build \
+  qt6-qtbase-devel gstreamer1-devel gstreamer1-plugins-base-devel \
+  taglib-devel desktop-file-utils
+# taglib-devel is in CRB:
+sudo dnf config-manager --set-enabled crb
+bash scripts/build-rpm.sh
+sudo dnf install dist/lmp-*.x86_64.rpm
+```
+
+The binary RPM is named:
+
+```text
+lmp-<version>-ZWIEGNET.<N>.el10.x86_64.rpm
+```
+
+For this version that is `lmp-1.0.0-ZWIEGNET.1.el10.x86_64.rpm` on a local build. The script also copies the source RPM and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes the RPMs as a GitHub release. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
+
+The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon.
+
+## Tests
+
+`ctest` runs `lmp-tests`. Coverage is concentrated on sync:
+
+- file-name sanitizing, reserved DOS names, and the `Music/<Album Artist>/<Album>/<NN Title>.ext` layout
+- collisions, including a name already occupied by a file LMP does not manage
+- WPL text, XML escaping, and UTF-16 M3U import
+- first sync, a second sync that copies nothing, a changed source that is copied again, and removal of files that left the sync set
+- a deleted on-device file that is copied back
+- an unmanaged file that survives a sync which removes everything LMP owns
+- a `..` path and a symlink that must not delete anything outside the device
+- reserved space, playlist priority, and shuffle fill
+- a foreign partnership id that is refused until it is adopted
+- a tag change that moves the file to a new album folder and deletes the old one
+- SQLite playlists and device settings, WAV tag reading, and `lsblk` / mount parsing
+
+## Usage notes
+
+- **File** adds folders, files, and playlists, and imports or exports `.wpl` and `.m3u` / `.m3u8`.
+- **Play** is play/pause, stop, next, previous, shuffle, and repeat.
+- **Tools → Options** edits watched folders and whether they are rescanned at startup. Folders are also watched while the application is open.
+- **Tools → Set up sync** sets the device name, reserved percent, shuffle, automatic sync, and playlist priority.
+- The manual page is `man lmp`.

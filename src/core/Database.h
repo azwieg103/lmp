@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QList>
+#include <QPair>
+#include <QSqlDatabase>
+#include <QString>
+#include <QStringList>
+#include <QtGlobal>
+
+namespace lmp {
+
+struct TrackRecord {
+    qint64 id = 0;
+    qint64 folderId = 0;
+    QString path;
+    QString title;
+    QString artist;
+    QString albumArtist;
+    QString album;
+    QString genre;
+    int year = 0;
+    int trackNumber = 0;
+    int discNumber = 0;
+    qint64 durationMs = 0;
+    qint64 sizeBytes = 0;
+    qint64 mtimeSecs = 0;
+    int bitrate = 0;
+    QString artworkPath;
+};
+
+struct PlaylistRecord {
+    qint64 id = 0;
+    QString name;
+};
+
+struct PlaylistItemRecord {
+    qint64 itemId = 0;
+    int position = 0;
+    TrackRecord track;
+};
+
+struct DeviceRecord {
+    QString volumeKey;
+    QString displayName;
+    int reservedPercent = 0;
+    bool shuffleWhatSyncs = false;
+    bool autoSync = false;
+    QString partnershipId;
+    QString mountHint;
+};
+
+struct DevicePlaylistRecord {
+    qint64 playlistId = 0;
+    int priority = 0;
+    QString name;
+};
+
+class Database {
+public:
+    Database();
+    ~Database();
+
+    bool open(const QString &filePath, QString *error);
+    void close();
+    bool isOpen() const;
+
+    qint64 addFolder(const QString &path);
+    bool removeFolder(qint64 id);
+    struct Folder {
+        qint64 id = 0;
+        QString path;
+    };
+    QList<Folder> folders() const;
+
+    qint64 upsertTrack(const TrackRecord &track);
+    bool removeTrack(qint64 id);
+    TrackRecord track(qint64 id) const;
+    TrackRecord trackByPath(const QString &path) const;
+    QList<TrackRecord> allTracks() const;
+    QList<TrackRecord> tracksForArtist(const QString &name) const;
+    QList<TrackRecord> tracksForAlbum(const QString &album) const;
+    QList<TrackRecord> tracksForGenre(const QString &genre) const;
+    QList<TrackRecord> searchTracks(const QString &text) const;
+    QStringList distinctArtists() const;
+    QStringList distinctAlbums() const;
+    QStringList distinctGenres() const;
+    bool syncFolder(qint64 folderId, const QList<TrackRecord> &tracks);
+    int pruneMissingLooseTracks();
+
+    qint64 createPlaylist(const QString &name, QString *error);
+    bool renamePlaylist(qint64 id, const QString &name, QString *error);
+    bool deletePlaylist(qint64 id);
+    QList<PlaylistRecord> playlists() const;
+    PlaylistRecord playlistByName(const QString &name) const;
+    bool addToPlaylist(qint64 playlistId, qint64 trackId);
+    bool removePlaylistItem(qint64 itemId);
+    bool movePlaylistItem(qint64 playlistId, int fromIndex, int toIndex);
+    QList<PlaylistItemRecord> playlistItems(qint64 playlistId) const;
+
+    bool saveDevice(const DeviceRecord &device);
+    DeviceRecord device(const QString &volumeKey) const;
+    bool hasDevice(const QString &volumeKey) const;
+    QList<DevicePlaylistRecord> devicePlaylists(const QString &volumeKey) const;
+    bool setDevicePlaylists(const QString &volumeKey, const QList<QPair<qint64, int>> &ordered);
+
+private:
+    TrackRecord trackFromQuery(class QSqlQuery &query) const;
+    QList<TrackRecord> tracksWhere(const QString &clause, const QVariantList &args) const;
+    bool exec(class QSqlQuery &query, QString *error) const;
+
+    QString connectionName_;
+    QSqlDatabase db_;
+};
+
+} // namespace lmp

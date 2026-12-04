@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "DeviceProbe.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+
+#include <sys/statvfs.h>
+
+namespace lmp {
+namespace {
+
+bool jsonBool(const QJsonValue &value)
+{
+    if (value.isBool()) {
+        return value.toBool();
+    }
+    if (value.isDouble()) {
+        return value.toInt() != 0;
+    }
+    const QString text = value.toString().trimmed().toLower();
+    return text == QLatin1String("1") || text == QLatin1String("true");
+}
+
+QString jsonString(const QJsonObject &object, const char *key)
+{
+    const QJsonValue value = object.value(QLatin1String(key));
+    if (value.isNull() || value.isUndefined()) {
+        return {};
+    }
+    return value.toString();
+}
+
+void walkLsblk(const QJsonObject &object, bool parentRemovable, const QString &parentTransport,
+               const QString &parentPath, QList<VolumeInfo> *out)
+{
+    const QString type = jsonString(object, "type");
+    const QString name = jsonString(object, "name");
+    const QString kname = jsonString(object, "kname");
+    const QString path = jsonString(object, "path");
+    const bool removable = jsonBool(object.value(QLatin1String("rm")));
+    const bool hotplug = jsonBool(object.value(QLatin1String("hotplug")));
+    const QString transport = jsonString(object, "tran");
+    const bool selfRemovable = looksRemovable(removable, hotplug, transport, parentRemovable, parentTransport);
+
+    QStringList mounts;
+    const QString single = jsonString(object, "mountpoint");
+    if (!single.isEmpty()) {
+        mounts.append(single);
+    }
+    const QJsonValue multi = object.value(QLatin1String("mountpoints"));
+    if (multi.isArray()) {
+        for (const QJsonValue &entry : multi.toArray()) {
+            const QString mount = entry.toString();
+            if (!mount.isEmpty() && !mounts.contains(mount)) {
+                mounts.append(mount);
+            }
+        }
+    }
+
+    const bool partitionLike = type == QLatin1String("part") || type == QLatin1String("disk")
+        || type == QLatin1String("rom");
+    if (partitionLike && selfRemovable && !name.startsWith(QLatin1String("loop"))) {
+        for (const QString &mount : mounts) {
+            if (mountPointExcluded(mount)) {
+                continue;
+            }
+            const QString fs = jsonString(object, "fstype");
+            if (!filesystemEligible(fs)) {
+                continue;
+            }
+            VolumeInfo info;
+            const QString uuid = jsonString(object, "uuid");
+            info.volumeKey = uuid.isEmpty() ? QStringLiteral("dev:%1").arg(path.isEmpty() ? name : path) : uuid;
+            info.label = jsonString(object, "label");
+            if (info.label.isEmpty()) {
+                info.label = QStringLiteral("Removable Disk");
+            }
+            info.mountPoint = mount;
+            info.devicePath = path.isEmpty() ? name : path;
+            info.parentDevice = parentPath.isEmpty() ? info.devicePath : parentPath;
+            info.fsType = fs;
+            info.removable = true;
+            qint64 capacity = 0;
+            qint64 used = 0;
+            if (readDeviceSpace(mount, &capacity, &used)) {
+                info.capacityBytes = capacity;
+                info.usedBytes = used;
+            }
+            out->append(info);
+        }
+    }
+
+    const QString diskPath = (type == QLatin1String("disk")) ? (path.isEmpty() ? name : path) : parentPath;
+    const QJsonArray children = object.value(QLatin1String("children")).toArray();
+    for (const QJsonValue &child : children) {
+        if (child.isObject()) {
+            walkLsblk(child.toObject(), selfRemovable || removable, transport.isEmpty() ? parentTransport : transport,
+                      diskPath, out);
+        }
+    }
+    Q_UNUSED(kname);
+}
+
+} // namespace
+
+QList<MountEntry> parseProcMounts(const QString &text)
+{
+    QList<MountEntry> entries;
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        if (line.trimmed().isEmpty()) {
+            continue;
+        }
+        const QStringList fields = line.split(QLatin1Char(' '));
+        if (fields.size() < 3) {
+            continue;
+        }
+        MountEntry entry;
+        entry.device = fields.at(0);
+        QString mount = fields.at(1);
+        mount.replace(QLatin1String("\\040"), QLatin1String(" "));
+        mount.replace(QLatin1String("\\011"), QLatin1String("\t"));
+        mount.replace(QLatin1String("\\012"), QLatin1String("\n"));
+        mount.replace(QLatin1String("\\134"), QLatin1String("\\"));
+        entry.mountPoint = mount;
+        entry.fsType = fields.at(2);
+        entries.append(entry);
+    }
+    return entries;
+}
+
+QString diskParentName(const QString &kernelName)
+{
+    QString name = kernelName;
+    if (name.startsWith(QLatin1String("/dev/"))) {
+        name = name.mid(5);
+    }
+    if (name.startsWith(QLatin1String("nvme")) || name.startsWith(QLatin1String("mmcblk"))) {
+        const int part = name.lastIndexOf(QLatin1Char('p'));
+        if (part > 0 && part < name.size() - 1) {
+            bool digits = true;
+            for (int i = part + 1; i < name.size(); ++i) {
+                if (!name.at(i).isDigit()) {
+                    digits = false;
+                    break;
+                }
+            }
+            if (digits) {
+                return name.left(part);
+            }
+        }
+        return name;
+    }
+    while (!name.isEmpty() && name.back().isDigit()) {
+        name.chop(1);
+    }
+    return name.isEmpty() ? kernelName : name;
+}
+
+bool looksRemovable(bool removable, bool hotplug, const QString &transport,
+                    bool parentRemovable, const QString &parentTransport)
+{
+    const QString self = transport.toLower();
+    const QString parent = parentTransport.toLower();
+    if (removable || hotplug || parentRemovable) {
+        return true;
+    }
+    return self == QLatin1String("usb") || self == QLatin1String("mmc")
+        || parent == QLatin1String("usb") || parent == QLatin1String("mmc");
+}
+
+bool filesystemEligible(const QString &fsType)
+{
+    const QString fs = fsType.toLower();
+    if (fs.isEmpty()) {
+        return true;
+    }
+    static const char *blocked[] = {
+        "proc", "sysfs", "devtmpfs", "tmpfs", "devpts", "cgroup", "cgroup2",
+        "squashfs", "overlay", "autofs", "nsfs", "ramfs", "bpf", "tracefs",
+        "securityfs", "pstore", "configfs", "fusectl", "mqueue", "debugfs",
+        "hugetlbfs", "iso9660"
+    };
+    for (const char *name : blocked) {
+        if (fs == QLatin1String(name)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool mountPointExcluded(const QString &mountPoint)
+{
+    const QString path = QDir::cleanPath(mountPoint);
+    static const char *blocked[] = {
+        "/", "/boot", "/boot/efi", "/home", "/usr", "/var", "/opt", "/tmp", "/root"
+    };
+    for (const char *name : blocked) {
+        if (path == QLatin1String(name)) {
+            return true;
+        }
+    }
+    return path.startsWith(QLatin1String("/sys")) || path.startsWith(QLatin1String("/proc"))
+        || path.startsWith(QLatin1String("/dev")) || path.startsWith(QLatin1String("/run/user"));
+}
+
+QList<VolumeInfo> parseLsblkJson(const QByteArray &json)
+{
+    QList<VolumeInfo> volumes;
+    const QJsonDocument document = QJsonDocument::fromJson(json);
+    if (!document.isObject()) {
+        return volumes;
+    }
+    const QJsonArray devices = document.object().value(QLatin1String("blockdevices")).toArray();
+    for (const QJsonValue &device : devices) {
+        if (device.isObject()) {
+            walkLsblk(device.toObject(), false, QString(), QString(), &volumes);
+        }
+    }
+    return volumes;
+}
+
+bool readDeviceSpace(const QString &mountPoint, qint64 *capacity, qint64 *used)
+{
+    struct statvfs stat {};
+    if (statvfs(mountPoint.toLocal8Bit().constData(), &stat) != 0) {
+        return false;
+    }
+    const qint64 block = stat.f_frsize > 0 ? static_cast<qint64>(stat.f_frsize) : static_cast<qint64>(stat.f_bsize);
+    if (capacity) {
+        *capacity = static_cast<qint64>(stat.f_blocks) * block;
+    }
+    if (used) {
+        const qint64 freeBlocks = static_cast<qint64>(stat.f_blocks) - static_cast<qint64>(stat.f_bfree);
+        *used = freeBlocks > 0 ? freeBlocks * block : 0;
+    }
+    return true;
+}
+
+QList<VolumeInfo> probeVolumes()
+{
+    QProcess process;
+    process.start(QStringLiteral("lsblk"),
+                  {QStringLiteral("-J"), QStringLiteral("-o"),
+                   QStringLiteral("NAME,PATH,LABEL,UUID,FSTYPE,TRAN,RM,HOTPLUG,TYPE,MOUNTPOINT")});
+    if (process.waitForFinished(4000) && process.exitCode() == 0) {
+        const QList<VolumeInfo> parsed = parseLsblkJson(process.readAllStandardOutput());
+        if (!parsed.isEmpty() || process.readAllStandardError().isEmpty()) {
+            return parsed;
+        }
+    }
+    QFile mounts(QStringLiteral("/proc/mounts"));
+    if (!mounts.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    QList<VolumeInfo> volumes;
+    for (const MountEntry &entry : parseProcMounts(QString::fromUtf8(mounts.readAll()))) {
+        if (!entry.device.startsWith(QLatin1String("/dev/"))) {
+            continue;
+        }
+        if (mountPointExcluded(entry.mountPoint) || !filesystemEligible(entry.fsType)) {
+            continue;
+        }
+        const QString kernel = entry.device.mid(5);
+        const QString parent = diskParentName(kernel);
+        QFile removableFile(QStringLiteral("/sys/block/%1/removable").arg(parent));
+        bool removable = false;
+        if (removableFile.open(QIODevice::ReadOnly)) {
+            removable = removableFile.readAll().trimmed() == "1";
+        }
+        if (!removable) {
+            continue;
+        }
+        VolumeInfo info;
+        info.volumeKey = QStringLiteral("dev:%1").arg(entry.device);
+        info.label = QFileInfo(entry.mountPoint).fileName();
+        if (info.label.isEmpty()) {
+            info.label = QStringLiteral("Removable Disk");
+        }
+        info.mountPoint = entry.mountPoint;
+        info.devicePath = entry.device;
+        info.parentDevice = QStringLiteral("/dev/") + parent;
+        info.fsType = entry.fsType;
+        info.removable = true;
+        readDeviceSpace(entry.mountPoint, &info.capacityBytes, &info.usedBytes);
+        volumes.append(info);
+    }
+    return volumes;
+}
+
+} // namespace lmp

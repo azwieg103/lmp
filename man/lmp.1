@@ -1,0 +1,136 @@
+.TH LMP 1 "December 2026" "lmp 1.0.0" "Linux Media Player"
+.SH NAME
+lmp \- play a music library and sync it to a USB drive
+.SH SYNOPSIS
+.B lmp
+[\fB\-\-screenshot\fR \fIfile\fR]
+.br
+.B lmp
+\fB\-\-help\fR
+.br
+.B lmp
+\fB\-\-version\fR
+.SH DESCRIPTION
+.B lmp
+is Linux Media Player, a desktop music player with a Windows Media Player
+library layout. It scans folders of audio files, stores the library in SQLite,
+plays common audio formats through GStreamer, and copies music to a USB mass-storage
+device using Windows Media Player's folder layout and sync relationship rules.
+.PP
+The window has a menu bar (File, View, Play, Tools, Help), a navigation pane
+(Library, Music, Artist, Album, Genre, Playlists, and connected devices), a
+track list, a list pane with Play, Burn, and Sync tabs, and a playback bar
+(play/pause, stop, previous, next, seek, volume, shuffle, and repeat).
+.SH OPTIONS
+.TP
+.BR \-\-help
+Show a short usage summary and exit.
+.TP
+.BR \-\-version
+Print the version and exit.
+.TP
+.BR \-\-screenshot " \fIfile\fR"
+Show the window, save a PNG of it to \fIfile\fR, and exit. This is intended for
+documentation screenshots.
+.SH USAGE
+Use
+.B "File > Add folder to library"
+to watch a directory tree. LMP reads artist, album, album artist, genre, year,
+track number, disc number, and embedded artwork, then stores the result under
+the XDG data directory.
+.PP
+Double-click a track to play it. The Play tab shows the current queue. Shuffle
+and repeat on the playback bar apply to that queue, not to device sync.
+.PP
+Drag tracks onto the Sync tab, or choose
+.B Set Up Sync
+and pick playlists. Priority is top to bottom.
+.B Start Sync
+copies the sync list. If
+.B Start sync automatically when this device connects
+is enabled, connecting that device copies its chosen playlists.
+.PP
+.B "Tools > Sync to folder"
+treats a directory as a device. That is useful for testing and for drives that
+are already mounted somewhere other than the usual removable path.
+.PP
+The Burn tab keeps a list of tracks. Optical burning is not implemented;
+.B Export M3U
+writes the list as a playlist.
+.SH FILES
+.TP
+.I $XDG_DATA_HOME/lmp/library.db
+SQLite library. When
+.B XDG_DATA_HOME
+is unset this is
+.IR ~/.local/share/lmp/library.db .
+.TP
+.I $XDG_CONFIG_HOME/lmp/lmp.conf
+Window geometry, volume, shuffle, repeat, and whether folders are rescanned
+at startup.
+.TP
+.I $XDG_CACHE_HOME/lmp/
+Cached embedded artwork.
+.TP
+.I <device>/Music/<Album Artist>/<Album>/<NN Title>.<ext>
+On-device audio layout. See
+.BR README.md
+for the naming rules.
+.TP
+.I <device>/Playlists/<name>.wpl
+Windows Media Playlist files written for each synced playlist.
+.TP
+.I <device>/WMPInfo.xml
+Sync relationship. LMP deletes only files recorded here.
+.SH ENVIRONMENT
+.TP
+.B XDG_DATA_HOME
+Overrides the base directory for
+.IR lmp/library.db .
+.TP
+.B XDG_CONFIG_HOME
+Overrides the base directory for
+.IR lmp.conf .
+.TP
+.B XDG_CACHE_HOME
+Overrides the base directory for cached artwork.
+.TP
+.B LMP_DATA_DIR
+If set, used as the data directory instead of the XDG path.
+.TP
+.B LMP_CONFIG_DIR
+If set, used as the config directory instead of the XDG path.
+.TP
+.B LMP_CACHE_DIR
+If set, used as the cache directory instead of the XDG path.
+.TP
+.B LMP_NO_RESCAN
+When set to
+.BR 1 ,
+startup does not rescan folders and does not auto-sync a newly seen device.
+.SH SYNC
+Device sync follows Windows Media Player's mass-storage behavior: files are
+laid out from tags, playlists are written as WPL, and a later sync copies only
+what changed and removes managed files that are no longer in the sync set.
+Space reserved for other files is a percentage of device capacity
+(WMP's PercentSpaceReserved). Shuffle-what-syncs fills the device with a
+random subset only when the selection does not fit. Files LMP did not sync
+are left in place.
+.PP
+The full mapping, including deliberate differences from Windows Media Player,
+is in the project
+.BR README.md .
+.SH EXIT STATUS
+.TP
+.B 0
+The application exited normally, or
+.B \-\-help
+/
+.B \-\-version
+succeeded.
+.TP
+.B non-zero
+The process failed to start.
+.SH SEE ALSO
+.BR gst-inspect-1.0 (1),
+.BR udisksctl (1)
