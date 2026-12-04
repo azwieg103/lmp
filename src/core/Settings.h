@@ -54,7 +54,7 @@ struct Settings {
     bool defaultVehicleProfile = false;
 
     bool streamEnabled = false;
-    QString streamName = QStringLiteral("Zwiegnet LMP");
+    QString streamName = QStringLiteral("Linux Media Player");
     bool streamAllowAllLocal = true;
     QStringList streamAllowed;
     QStringList streamDenied;
