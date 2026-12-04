@@ -2,6 +2,8 @@
 
 #include "MainWindow.h"
 
+#include "Session.h"
+
 #include "CoverArtService.h"
 #include "NowPlayingView.h"
 #include "Dialogs.h"
@@ -59,7 +61,11 @@
 #include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QDBusConnection>
+#include <QDBusInterface>
+#include <QDBusMessage>
 #include <QStatusBar>
+#include <QSystemTrayIcon>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTimer>
@@ -75,64 +81,56 @@
 namespace lmp {
 namespace {
 
+void desktopNotification(const QString &summary, const QString &body);
+
 const char *kTrackMime = "application/x-lmp-track-ids";
 
 QPixmap zwiegnetMark(int height)
 {
-    const QImage source(QStringLiteral(":/brand/zwiegnet.png"));
-    if (source.isNull()) {
+    const QPixmap source(QStringLiteral(":/brand/lmp-icon.png"));
+    if (source.isNull() || height <= 0) {
         return {};
     }
-    int top = source.height();
-    int bottom = 0;
-    int left = source.width();
-    int right = 0;
-    for (int y = 0; y < source.height(); ++y) {
-        for (int x = 0; x < source.width(); x += 2) {
-            const QColor color = source.pixelColor(x, y);
-            if (color.red() < 245 || color.green() < 245 || color.blue() < 245) {
-                top = qMin(top, y);
-                bottom = qMax(bottom, y);
-                left = qMin(left, x);
-                right = qMax(right, x);
-            }
-        }
-    }
-    QPixmap mark = QPixmap::fromImage(source);
-    if (bottom > top && right > left) {
-        mark = mark.copy(qMax(0, left - 4), qMax(0, top - 4),
-                         qMin(source.width() - left, right - left + 12),
-                         qMin(source.height() - top, bottom - top + 12));
-    }
-    return mark.scaledToHeight(height, Qt::SmoothTransformation);
+    return source.scaledToHeight(height, Qt::SmoothTransformation);
 }
 
 QString theme()
 {
     return QStringLiteral(
-        "QMainWindow { background: #0c2d5e; }"
-        "QMenuBar { background: #0e3a78; color: white; }"
+        "QMainWindow { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #12386e, stop:1 #071833); }"
+        "QMenuBar { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3d86e0, stop:0.45 #1a56b0, stop:1 #0e3a78);"
+        " color: white; border-bottom: 1px solid #9ec7ff; }"
         "QMenuBar::item { padding: 5px 12px; background: transparent; color: white; }"
-        "QMenuBar::item:selected { background: #1a56b0; }"
+        "QMenuBar::item:selected { background: rgba(255, 255, 255, 70); }"
         "QMenu { background: #f7f7f7; color: #111111; }"
         "QMenu::item:selected { background: #1e4f9c; color: white; }"
-        "#header { background: #0e3a78; border-bottom: 3px solid #11E365; }"
-        "#brand { color: #11E365; font-weight: 700; font-size: 15px; }"
+        "#header { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5aa2f2, stop:0.18 #1e6fd4, stop:0.55 #0e3a78, stop:1 #0a2754);"
+        " border-bottom: 3px solid #11E365; }"
+        "#brand { color: white; font-weight: 700; font-size: 15px; }"
         "#viewTitle { color: white; font-size: 16px; }"
-        "#transport { background: #0a2754; border-top: 1px solid #11E365; }"
+        "#transport { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3d86e0, stop:0.12 #12386e, stop:1 #061833);"
+        " border-top: 1px solid #d6e8ff; }"
+        "#transport QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f4f8ff, stop:0.22 #7eb6ff, stop:0.5 #1e6fd4, stop:1 #0a2754);"
+        " color: white; border: 1px solid #d6e8ff; border-radius: 6px; padding: 2px 8px; }"
+        "#transport QPushButton:hover, #transport QPushButton:checked { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:0.3 #9ec7ff, stop:1 #1e6fd4); }"
         "QTreeWidget, QTableWidget { background: #12386e; color: #f4f7fb; alternate-background-color: #16407a;"
         " gridline-color: #1d4d8c; selection-background-color: #1e6fd4; selection-color: white; }"
-        "QHeaderView::section { background: #0e3a78; color: #e8eef8; padding: 4px; border: none; }"
-        "QLineEdit, QComboBox { background: #0a2754; color: white; border: 1px solid #1e6fd4; padding: 4px; }"
+        "QHeaderView::section { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1e6fd4, stop:1 #0e3a78);"
+        " color: #e8eef8; padding: 4px; border: none; }"
+        "QLineEdit, QComboBox { background: #0a2754; color: white; border: 1px solid #7eb6ff; border-radius: 4px; padding: 4px; }"
         "QTabWidget::pane { background: #12386e; border: 1px solid #1d4d8c; }"
         "QTabBar::tab { background: #0e3a78; color: #d6e4f5; padding: 7px 16px; }"
-        "QTabBar::tab:selected { background: #1e6fd4; color: white; }"
+        "QTabBar::tab:selected { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5aa2f2, stop:1 #1e6fd4); color: white; }"
         "QMainWindow QLabel { color: #e8eef8; }"
-        "QPushButton { background: #0e3a78; color: white; border: 1px solid #1e6fd4; padding: 4px 10px; }"
+        "QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3d86e0, stop:0.48 #1e6fd4, stop:0.52 #0e3a78, stop:1 #071833);"
+        " color: white; border: 1px solid #9ec7ff; border-radius: 4px; padding: 4px 10px; }"
         "QPushButton:hover, QPushButton:checked { background: #1e6fd4; }"
-        "QProgressBar { background: #0a2754; border: 1px solid #1e6fd4; color: white; text-align: center; }"
-        "QProgressBar::chunk { background: #11E365; }"
-        "QStatusBar { background: #0a2754; color: #e8eef8; }"
+        "QSlider::groove:horizontal { height: 6px; background: #061833; border-radius: 3px; }"
+        "QSlider::handle:horizontal { width: 14px; margin: -5px 0; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:1 #1e6fd4);"
+        " border: 1px solid white; border-radius: 7px; }"
+        "QProgressBar { background: #0a2754; border: 1px solid #1e6fd4; color: white; text-align: center; border-radius: 3px; }"
+        "QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0a6b38, stop:0.55 #11E365, stop:1 #d8ffe8); }"
+        "QStatusBar { background: #061833; color: #e8eef8; }"
         "QSplitter::handle { background: #0a2754; }"
         "QDialog, QMessageBox { background: #f4f7fb; }"
         "QDialog QLabel, QDialog QCheckBox, QMessageBox QLabel { color: #10233f; }"
@@ -368,7 +366,8 @@ MainWindow::MainWindow(QWidget *parent)
     connect(player_, &PlaybackEngine::stateChanged, this, &MainWindow::onState);
     connect(player_, &PlaybackEngine::endOfStream, this, &MainWindow::onPlaybackEnded);
     connect(player_, &PlaybackEngine::errorOccurred, this, &MainWindow::onPlayerError);
-    connect(player_, &PlaybackEngine::spectrumUpdated, nowPlaying_, &NowPlayingView::setMagnitudes);
+    connect(player_, &PlaybackEngine::spectrumUpdated, nowPlaying_, &NowPlayingView::setMagnitudes, Qt::QueuedConnection);
+    connect(player_, &PlaybackEngine::videoFrameReady, nowPlaying_, &NowPlayingView::setVideoFrame, Qt::QueuedConnection);
     connect(&scanWatcher_, &QFutureWatcher<QList<ScanResult>>::finished, this, [this] {
         if (closing_) {
             return;
@@ -434,6 +433,7 @@ MainWindow::MainWindow(QWidget *parent)
         }
     }
     deviceTimer_->start(2000);
+    setupTray();
 }
 
 MainWindow::~MainWindow() = default;
@@ -456,15 +456,15 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::buildUi()
 {
-    qApp->setStyle(QStringLiteral("Fusion"));
+    qApp->setStyle(widgetStyleName());
     qApp->setStyleSheet(theme());
     auto *headerBar = new QWidget(this);
     headerBar->setObjectName(QStringLiteral("header"));
     auto *headerLayout = new QHBoxLayout(headerBar);
     headerLayout->setContentsMargins(10, 6, 12, 6);
     auto *logo = new QLabel(headerBar);
-    logo->setPixmap(zwiegnetMark(42));
-    logo->setStyleSheet(QStringLiteral("background: white; padding: 2px;"));
+    logo->setPixmap(zwiegnetMark(48));
+    logo->setStyleSheet(QStringLiteral("background: transparent;"));
     auto *brand = new QLabel(QStringLiteral("ZWIEGNET"), headerBar);
     brand->setObjectName(QStringLiteral("brand"));
     header_ = new QLabel(QStringLiteral("Library"), headerBar);
@@ -1346,8 +1346,12 @@ void MainWindow::playCurrent()
         setStatus(QStringLiteral("File is missing"));
         return;
     }
+    if (nowPlaying_) {
+        nowPlaying_->setVideoFrame(QImage());
+    }
     player_->playFile(item.path);
     nowPlayingTitle_ = item.artist.isEmpty() ? item.title : item.artist + QStringLiteral(" — ") + item.title;
+    desktopNotification(QStringLiteral("Now playing"), nowPlayingTitle_);
     header_->setText(nowPlayingTitle_);
     if (nowPlaying_) {
         nowPlaying_->setTrack(item.title, item.artist);
@@ -2309,6 +2313,54 @@ void MainWindow::help()
 void MainWindow::setStatus(const QString &text)
 {
     statusBar()->showMessage(text);
+}
+
+namespace {
+
+void desktopNotification(const QString &summary, const QString &body)
+{
+    if (!QDBusConnection::sessionBus().isConnected()) {
+        return;
+    }
+    QDBusInterface notifications(QStringLiteral("org.freedesktop.Notifications"),
+                                 QStringLiteral("/org/freedesktop/Notifications"),
+                                 QStringLiteral("org.freedesktop.Notifications"),
+                                 QDBusConnection::sessionBus());
+    if (!notifications.isValid()) {
+        return;
+    }
+    notifications.call(QStringLiteral("Notify"), QStringLiteral("Linux Media Player"), static_cast<uint>(0),
+                       QStringLiteral("lmp"), summary, body, QStringList(), QVariantMap(), 4000);
+}
+
+} // namespace
+
+void MainWindow::setupTray()
+{
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) {
+        return;
+    }
+    tray_ = new QSystemTrayIcon(windowIcon(), this);
+    auto *menu = new QMenu(this);
+    menu->addAction(QStringLiteral("Show"), this, [this] {
+        show();
+        raise();
+        activateWindow();
+    });
+    menu->addAction(QStringLiteral("Play/Pause"), this, &MainWindow::playPause);
+    menu->addAction(QStringLiteral("Stop"), this, &MainWindow::stop);
+    menu->addSeparator();
+    menu->addAction(QStringLiteral("Quit"), qApp, &QCoreApplication::quit);
+    tray_->setContextMenu(menu);
+    tray_->setToolTip(QStringLiteral("Linux Media Player"));
+    connect(tray_, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
+            show();
+            raise();
+            activateWindow();
+        }
+    });
+    tray_->show();
 }
 
 bool MainWindow::onlineArtEnabled() const

@@ -63,6 +63,12 @@ void NowPlayingView::setAlbumArt(const QPixmap &art)
     update();
 }
 
+void NowPlayingView::setVideoFrame(const QImage &frame)
+{
+    videoFrame_ = frame;
+    update();
+}
+
 void NowPlayingView::setMagnitudes(const QVector<float> &magnitudeDb)
 {
     target_ = barLevels(magnitudeDb);
@@ -124,6 +130,14 @@ void NowPlayingView::advance()
 void NowPlayingView::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
+    if (!videoFrame_.isNull()) {
+        painter.fillRect(rect(), QColor(QStringLiteral("#061833")));
+        const QRect area = rect().adjusted(24, 16, -24, -72);
+        const QPixmap frame = QPixmap::fromImage(videoFrame_).scaled(area.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        painter.drawPixmap(area.center() - QPoint(frame.width() / 2, frame.height() / 2), frame);
+        paintCaption(painter);
+        return;
+    }
     painter.setRenderHint(QPainter::Antialiasing);
     QLinearGradient background(0, 0, 0, height());
     background.setColorAt(0, kBlue);

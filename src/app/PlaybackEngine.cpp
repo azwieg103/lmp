@@ -2,65 +2,171 @@
 
 #include "PlaybackEngine.h"
 
+#include "Session.h"
+
+#include <QImage>
 #include <QTimer>
 #include <QUrl>
 
-#include <gst/gst.h>
+#include <cstring>
 
+#include <gst/app/gstappsink.h>
+#include <gst/gst.h>
+#include <gst/video/video-frame.h>
+
+namespace lmp {
 namespace {
 
-// playbin's default video sink is autovideosink. On KDE that picks
-// glimagesink, xvimagesink, or a Qt sink and asks for a window handle.
-// Doing that before the Now Playing widget is realized, or on Wayland
-// when the plugin is missing, aborts the process. The frame is drawn by
-// NowPlayingView, so video is discarded.
-void keepVideoOffTheWindow(GstElement *playbin)
+void setPlayFlags(GstElement *playbin, bool video)
 {
     gint flags = 0;
     g_object_get(playbin, "flags", &flags, nullptr);
-    constexpr int kPlayVideo = 1 << 0;
-    constexpr int kPlayAudio = 1 << 1;
-    constexpr int kPlayVis = 1 << 3;
-    constexpr int kPlayNativeVideo = 1 << 6;
-    flags &= ~kPlayVideo;
-    flags &= ~kPlayVis;
-    flags &= ~kPlayNativeVideo;
-    flags |= kPlayAudio;
+    constexpr int kVideo = 1 << 0;
+    constexpr int kAudio = 1 << 1;
+    constexpr int kVis = 1 << 3;
+    constexpr int kNativeVideo = 1 << 6;
+    flags = video ? (flags | kVideo) : (flags & ~kVideo);
+    flags |= kAudio;
+    flags &= ~kVis;
+    flags &= ~kNativeVideo;
     g_object_set(playbin, "flags", flags, nullptr);
+}
 
-    GstElement *sink = gst_element_factory_make("fakesink", "lmp-video-fallback");
-    if (!sink) {
-        qWarning("fakesink is missing. Video flags were cleared so glimagesink, xvimagesink, and Qt sinks are not created.");
-        return;
+GstElement *makeNamedSink(const QString &factory, const char *name)
+{
+    if (factory.isEmpty() || videoSinkNeedsNativeWindow(factory)) {
+        return nullptr;
     }
-    g_object_set(sink, "sync", FALSE, "silent", TRUE, nullptr);
-    g_object_set(playbin, "video-sink", sink, nullptr);
-    gst_object_unref(sink);
+    return gst_element_factory_make(factory.toUtf8().constData(), name);
+}
 
-    // autoaudiosink can hand playsink a null element when every device
-    // probe fails, and playsink then trips GStreamer assertions. A real
-    // PulseAudio or ALSA sink reports that failure on the bus instead.
-    GstElement *audio = gst_element_factory_make("pulsesink", "lmp-audio");
-    if (!audio) {
-        audio = gst_element_factory_make("alsasink", "lmp-audio");
+} // namespace
+
+int deliverVideoSample(void *sink, void *enginePtr)
+{
+    auto *engine = static_cast<PlaybackEngine *>(enginePtr);
+    auto *appsink = static_cast<GstAppSink *>(sink);
+    if (!engine || !engine->acceptVideo_.load() || !appsink) {
+        return GST_FLOW_OK;
     }
-    if (!audio) {
-        audio = gst_element_factory_make("fakesink", "lmp-audio");
-        if (audio) {
-            g_object_set(audio, "sync", TRUE, "silent", TRUE, nullptr);
+    GstSample *sample = gst_app_sink_pull_sample(appsink);
+    if (!sample) {
+        return GST_FLOW_OK;
+    }
+    QImage image;
+    GstCaps *caps = gst_sample_get_caps(sample);
+    GstBuffer *buffer = gst_sample_get_buffer(sample);
+    GstVideoInfo info;
+    if (caps && buffer && gst_video_info_from_caps(&info, caps)) {
+        GstVideoFrame frame;
+        if (gst_video_frame_map(&frame, &info, buffer, GST_MAP_READ)) {
+            const int width = GST_VIDEO_FRAME_WIDTH(&frame);
+            const int height = GST_VIDEO_FRAME_HEIGHT(&frame);
+            const int stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
+            const auto *source = static_cast<const uchar *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0));
+            if (width > 0 && height > 0 && source && stride >= width * 4) {
+                image = QImage(width, height, QImage::Format_ARGB32);
+                for (int y = 0; y < height; ++y) {
+                    std::memcpy(image.scanLine(y), source + static_cast<size_t>(y) * static_cast<size_t>(stride),
+                                static_cast<size_t>(width) * 4);
+                }
+            }
+            gst_video_frame_unmap(&frame);
         }
-        qWarning("No PulseAudio or ALSA output is available. Showing the visualizer instead.");
+    }
+    gst_sample_unref(sample);
+    if (!image.isNull() && engine->acceptVideo_.load()) {
+        QMetaObject::invokeMethod(engine, [engine, image] {
+            if (engine->acceptVideo_.load()) {
+                emit engine->videoFrameReady(image);
+            }
+        }, Qt::QueuedConnection);
+    }
+    return GST_FLOW_OK;
+}
+
+namespace {
+
+GstElement *makeFrameSink(PlaybackEngine *engine)
+{
+    GstElement *convert = gst_element_factory_make("videoconvert", "lmp-vconvert");
+    GstElement *appsink = gst_element_factory_make("appsink", "lmp-frames");
+    if (!convert || !appsink) {
+        qWarning("videoconvert or appsink is missing. Video frames will not be drawn.");
+        if (convert) {
+            gst_object_unref(convert);
+        }
+        if (appsink) {
+            gst_object_unref(appsink);
+        }
+        return nullptr;
+    }
+    GstElement *bin = gst_bin_new("lmp-video-frames");
+    if (!bin) {
+        gst_object_unref(convert);
+        gst_object_unref(appsink);
+        return nullptr;
+    }
+    gst_bin_add_many(GST_BIN(bin), convert, appsink, nullptr);
+    if (!gst_element_link(convert, appsink)) {
+        qWarning("Could not link videoconvert to appsink. Showing the visualizer instead.");
+        gst_object_unref(bin);
+        return nullptr;
+    }
+    GstPad *pad = gst_element_get_static_pad(convert, "sink");
+    if (!pad) {
+        gst_object_unref(bin);
+        return nullptr;
+    }
+    gst_element_add_pad(bin, gst_ghost_pad_new("sink", pad));
+    gst_object_unref(pad);
+    GstCaps *caps = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "BGRA", nullptr);
+    g_object_set(appsink, "caps", caps, "emit-signals", TRUE, "sync", TRUE, "max-buffers", 1, "drop", TRUE, nullptr);
+    gst_caps_unref(caps);
+    g_signal_connect(appsink, "new-sample", G_CALLBACK(deliverVideoSample), engine);
+    return bin;
+}
+
+bool configureSinks(GstElement *playbin, PlaybackEngine *engine)
+{
+    GstElement *audio = nullptr;
+    for (const QString &factory : preferredAudioSinks()) {
+        audio = makeNamedSink(factory, "lmp-audio");
+        if (!audio) {
+            qWarning("Audio sink %s is not installed.", qPrintable(factory));
+            continue;
+        }
+        if (factory == QLatin1String("fakesink")) {
+            g_object_set(audio, "sync", TRUE, "silent", TRUE, nullptr);
+            qWarning("No hardware audio sink is available. Showing the visualizer instead of sound.");
+        } else {
+            qWarning("Using audio sink %s.", qPrintable(factory));
+        }
+        break;
     }
     if (audio) {
         g_object_set(playbin, "audio-sink", audio, nullptr);
         gst_object_unref(audio);
     }
-    qWarning("Now Playing is using the visualizer. A windowed video sink was not attached.");
+
+    GstElement *video = makeFrameSink(engine);
+    if (video) {
+        g_object_set(playbin, "video-sink", video, nullptr);
+        gst_object_unref(video);
+        setPlayFlags(playbin, true);
+        qWarning("Video frames are drawn into Now Playing. Windowed sinks are not used.");
+        return true;
+    }
+    if (GstElement *fake = gst_element_factory_make("fakesink", "lmp-video-off")) {
+        g_object_set(fake, "sync", FALSE, "silent", TRUE, nullptr);
+        g_object_set(playbin, "video-sink", fake, nullptr);
+        gst_object_unref(fake);
+    }
+    setPlayFlags(playbin, false);
+    return false;
 }
 
 } // namespace
-
-namespace lmp {
 
 struct PlaybackEngine::Impl {
     GstElement *playbin = nullptr;
@@ -80,6 +186,7 @@ PlaybackEngine::PlaybackEngine(QObject *parent)
 
 PlaybackEngine::~PlaybackEngine()
 {
+    acceptVideo_.store(false);
     if (impl_->playbin && !impl_->broken) {
         gst_element_set_state(impl_->playbin, GST_STATE_NULL);
         gst_object_unref(impl_->playbin);
@@ -115,12 +222,14 @@ void PlaybackEngine::ensurePipeline()
         emit errorOccurred(QStringLiteral("GStreamer playbin is not available. Showing the visualizer instead."));
         return;
     }
-    keepVideoOffTheWindow(impl_->playbin);
+    acceptVideo_.store(configureSinks(impl_->playbin, this));
     if (GstElement *spectrum = gst_element_factory_make("spectrum", "lmp-spectrum")) {
         g_object_set(spectrum, "bands", 64, "threshold", -80, "interval", static_cast<guint64>(80 * GST_MSECOND),
                      "post-messages", TRUE, "message-magnitude", TRUE, nullptr);
         g_object_set(impl_->playbin, "audio-filter", spectrum, nullptr);
         gst_object_unref(spectrum);
+    } else {
+        qWarning("The spectrum element is not installed. Playback continues without visualizer levels.");
     }
     applyVolume();
     auto *busTimer = new QTimer(this);
@@ -205,6 +314,7 @@ void PlaybackEngine::toggle()
 
 void PlaybackEngine::stop()
 {
+    acceptVideo_.store(false);
     if (impl_->playbin && !impl_->broken) {
         gst_element_set_state(impl_->playbin, GST_STATE_NULL);
     }

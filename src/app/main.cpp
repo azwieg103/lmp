@@ -2,7 +2,10 @@
 
 #include "MainWindow.h"
 
+#include "Session.h"
+
 #include <QApplication>
+#include <QGuiApplication>
 #include <QCommandLineParser>
 #include <QTimer>
 
@@ -10,8 +13,11 @@ int main(int argc, char *argv[])
 {
     QApplication application(argc, argv);
     QApplication::setApplicationName(QStringLiteral("lmp"));
+    QApplication::setApplicationDisplayName(QStringLiteral("Linux Media Player"));
     QApplication::setApplicationVersion(QStringLiteral(LMP_VERSION));
     QApplication::setOrganizationName(QStringLiteral("Zwiegnet"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("lmp"));
+    QApplication::setStyle(lmp::widgetStyleName());
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Linux Media Player"));

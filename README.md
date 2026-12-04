@@ -6,7 +6,9 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 ![Linux Media Player library](docs/lmp-library.png)
 
-The window uses the Zwiegnet arch mark from [zwiegnet.com](https://zwiegnet.com) (`img/zwiegnet.svg` and `img/zwiegnet.png` in the `azwieg103/zwiegnet` repository). The site's own colors are green `#11E365` on near-black `#0d1117`, not a blue. The player chrome stays a Windows Media Player blue (`#0e3a78` through `#1e6fd4`) across the menu bar, header, navigation pane, lists, and playback bar, with the logo's green as the header rule and the progress bar. The same SVG is the application icon.
+The application icon is the Zwiegnet arch mark, in white and `#11E365`, on the same glossy blue tile as the player (`#0e3a78` through `#1e6fd4`), with the Zwiegnet name on the tile. The header, window icon, and About box use that icon. The widget style is Fusion plus that stylesheet, so GNOME and KDE Plasma look the same. Qt does not follow Breeze or Adwaita for the player chrome.
+
+On a Wayland session the package requires `qt6-qtwayland`, so the window is a native Wayland client instead of an XWayland window. On X11 it uses the Xcb platform plugin that comes with Qt. Video frames, when a file has any, are copied out of a GStreamer appsink and painted in Now Playing. `xvimagesink`, `waylandsink`, `glimagesink`, and other windowed sinks are not used. Audio tries PipeWire, then PulseAudio, then ALSA. The spectrum visualizer is optional: if that element is missing, playback continues. A tray icon is shown when the desktop offers one (Plasma does; GNOME often does not). Track changes also send a FreeDesktop notification, which both GNOME and KDE display. These Wayland and X11 sessions were checked with an offscreen and Xvfb build; a full GNOME or Plasma login is still the place to confirm the live compositor.
 
 ## Toolkit
 
@@ -16,7 +18,7 @@ AlmaLinux 10 ships these in AppStream, with TagLib's development files in CRB:
 
 | Piece | Package | Role |
 | --- | --- | --- |
-| Qt 6 Widgets, SQL, Concurrent | `qt6-qtbase`, `qt6-qtbase-gui`, `qt6-qtbase-devel` | Classic menu bar, panes, and the SQLite driver |
+| Qt 6 Widgets, SQL, Concurrent | `qt6-qtbase`, `qt6-qtbase-gui`, `qt6-qtwayland`, `qt6-qtbase-devel` | Classic menu bar, panes, the SQLite driver, and a native Wayland window |
 | GStreamer | `gstreamer1`, `gstreamer1-plugins-base`, `gstreamer1-plugins-good` | Playback. Base covers WAV, FLAC, and Ogg Vorbis. Good includes the mpg123 MP3 decoder |
 | TagLib 1.13 | `taglib`, `taglib-devel` (CRB) | Artist, album, album artist, genre, year, track, disc, and embedded art |
 | SQLite | through Qt's `QSQLITE` driver | Library database |

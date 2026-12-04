@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QImage>
 #include <QObject>
 #include <QString>
 #include <QVector>
 #include <QtGlobal>
+
+#include <atomic>
 
 namespace lmp {
 
@@ -34,8 +37,12 @@ signals:
     void endOfStream();
     void errorOccurred(const QString &message);
     void spectrumUpdated(const QVector<float> &magnitudeDb);
+    void videoFrameReady(const QImage &frame);
 
 private:
+    friend int deliverVideoSample(void *sink, void *engine);
+    std::atomic<bool> acceptVideo_{false};
+
     void ensurePipeline();
     void pollBus();
     void pollPosition();

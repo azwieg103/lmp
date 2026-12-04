@@ -23,6 +23,7 @@ class QProgressBar;
 class QPushButton;
 class QShowEvent;
 class QStackedWidget;
+class QSystemTrayIcon;
 class QTableWidget;
 class QTimer;
 class QTreeWidget;
@@ -75,6 +76,7 @@ private:
     void updateSpaceLabel();
     VolumeInfo currentVolume() const;
     void setStatus(const QString &text);
+    void setupTray();
     QString artworkFile(const QByteArray &bytes) const;
     void onNavChanged();
     void showNowPlaying();
@@ -147,6 +149,7 @@ private:
     QFileSystemWatcher *watcher_ = nullptr;
     QTimer *deviceTimer_ = nullptr;
     QTimer *rescanTimer_ = nullptr;
+    QSystemTrayIcon *tray_ = nullptr;
     QAction *shuffleAction_ = nullptr;
     QAction *repeatOffAction_ = nullptr;
     QAction *repeatAllAction_ = nullptr;

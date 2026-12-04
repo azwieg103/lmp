@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "CoverArt.h"
+#include "Session.h"
 #include "Database.h"
 #include "DeviceProbe.h"
 #include "Manifest.h"
@@ -1382,6 +1383,25 @@ private:
     }
 };
 
+class TestSession : public QObject {
+    Q_OBJECT
+private slots:
+    void styleAndSinksAreSharedByGnomeAndKde()
+    {
+        QCOMPARE(lmp::widgetStyleName(), QStringLiteral("Fusion"));
+        const QStringList audio = lmp::preferredAudioSinks();
+        QVERIFY(audio.contains(QStringLiteral("pipewiresink")));
+        QVERIFY(audio.contains(QStringLiteral("pulsesink")));
+        QVERIFY(!audio.contains(QStringLiteral("autoaudiosink")));
+        QVERIFY(lmp::videoSinkNeedsNativeWindow(QStringLiteral("xvimagesink")));
+        QVERIFY(lmp::videoSinkNeedsNativeWindow(QStringLiteral("waylandsink")));
+        QVERIFY(lmp::videoSinkNeedsNativeWindow(QStringLiteral("gtkwaylandsink")));
+        QVERIFY(lmp::videoSinkNeedsNativeWindow(QStringLiteral("glimagesink")));
+        QVERIFY(!lmp::videoSinkNeedsNativeWindow(QStringLiteral("appsink")));
+        QVERIFY(!lmp::videoSinkNeedsNativeWindow(QStringLiteral("fakesink")));
+    }
+};
+
 int main(int argc, char **argv)
 {
     // Qt 6.10 refuses QSqlDatabase unless a QCoreApplication already exists.
@@ -1409,6 +1429,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&librarySafety, argc, argv);
     TestSecondLaunch secondLaunch;
     status |= QTest::qExec(&secondLaunch, argc, argv);
+    TestSession session;
+    status |= QTest::qExec(&session, argc, argv);
     return status;
 }
 
