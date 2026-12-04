@@ -109,6 +109,8 @@ jobs:
           ./scripts/build-rpm.sh
         env:
           RPM_RELEASE: ${{ steps.release.outputs.release }}
+          LMP_GOOGLE_CLIENT_ID: ${{ secrets.LMP_GOOGLE_CLIENT_ID }}
+          LMP_GOOGLE_CLIENT_SECRET: ${{ secrets.LMP_GOOGLE_CLIENT_SECRET }}
 
       - name: Confirm this is still the latest main build
         if: success()

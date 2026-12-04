@@ -56,6 +56,15 @@ target_include_directories(lmp-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/core
 target_link_libraries(lmp-core PUBLIC Qt6::Core Qt6::Network Qt6::Sql PkgConfig::TAGLIB)
 target_compile_definitions(lmp-core PUBLIC LMP_VERSION="${PROJECT_VERSION}")
 
+set(LMP_GOOGLE_CLIENT_ID "" CACHE STRING "Built-in Google OAuth desktop client id, injected at build time")
+set(LMP_GOOGLE_CLIENT_SECRET "" CACHE STRING "Built-in Google OAuth desktop client secret, injected at build time")
+mark_as_advanced(LMP_GOOGLE_CLIENT_ID LMP_GOOGLE_CLIENT_SECRET)
+string(REPLACE "\\" "\\\\" LMP_GOOGLE_CLIENT_ID_ESCAPED "${LMP_GOOGLE_CLIENT_ID}")
+string(REPLACE "\"" "\\\"" LMP_GOOGLE_CLIENT_ID_ESCAPED "${LMP_GOOGLE_CLIENT_ID_ESCAPED}")
+string(REPLACE "\\" "\\\\" LMP_GOOGLE_CLIENT_SECRET_ESCAPED "${LMP_GOOGLE_CLIENT_SECRET}")
+string(REPLACE "\"" "\\\"" LMP_GOOGLE_CLIENT_SECRET_ESCAPED "${LMP_GOOGLE_CLIENT_SECRET_ESCAPED}")
+configure_file(src/app/GoogleCredentials.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/GoogleCredentials.h" @ONLY)
+
 set(LMP_APP_SOURCES
     src/app/main.cpp
     src/app/PlaybackEngine.cpp
@@ -76,6 +85,7 @@ set(LMP_APP_SOURCES
 )
 
 add_executable(lmp ${LMP_APP_SOURCES})
+target_include_directories(lmp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::DBus Qt6Keychain::Qt6Keychain PkgConfig::GST PkgConfig::GST_VIDEO)
 target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}")
 

@@ -52,7 +52,9 @@ cmake -S . -B build -G "Unix Makefiles" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=%{_prefix} \
     -DCMAKE_INSTALL_LIBDIR=%{_libdir} \
-    -DCMAKE_SKIP_INSTALL_RPATH=ON
+    -DCMAKE_SKIP_INSTALL_RPATH=ON \
+    -DLMP_GOOGLE_CLIENT_ID="%{?lmp_google_client_id}" \
+    -DLMP_GOOGLE_CLIENT_SECRET="%{?lmp_google_client_secret}"
 cmake --build build -j"$(nproc)"
 
 %check
@@ -97,6 +99,8 @@ update-desktop-database %{_datadir}/applications || :
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.3.1-1
+- Sign in with Google from the browser. The package can carry a desktop OAuth client injected at build time.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.3.0-1
 - Sync YouTube playlist membership both ways. Videos stay on YouTube and are not downloaded.
 - View Google Photos chosen in the Photos Picker. Pictures and videos are streamed in memory and are not saved.

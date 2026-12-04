@@ -216,11 +216,18 @@ The Burn tab keeps a list of tracks. Optical burning is not implemented;
 writes the list as a playlist.
 .SH GOOGLE
 .B "Tools > Options > Google Account"
-stores one OAuth desktop client ID. The client secret and refresh token go to
-the desktop keyring (KWallet or GNOME Keyring), not to
+is a browser sign-in. Turn on YouTube playlists, Google Photos, or both, and
+click
+.B "Sign in with Google" .
+The refresh token goes to the desktop keyring (KWallet or GNOME Keyring), not
+to
 .IR lmp.conf .
-YouTube playlist sync and the Google Photos viewer share this account.
-The Photos Picker permission is requested only when Google Photos is turned on.
+The signed-in account is shown by its email. A package built with the project
+client does not ask for a client ID. A build without one says so.
+.B Advanced
+can hold a different desktop OAuth client. YouTube playlist sync and the
+Google Photos viewer share this account. The Photos Picker permission is
+requested only when Google Photos is turned on.
 .PP
 Linked playlists sync membership both ways. A match of
 .B "artist - title"

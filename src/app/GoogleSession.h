@@ -3,6 +3,7 @@
 
 #include "PhotosPicker.h"
 #include "Settings.h"
+#include "YouTubeSync.h"
 
 #include <QByteArray>
 #include <QObject>
@@ -58,6 +59,7 @@ signals:
 private:
     QString ensureAccess();
     QString storeTokens(const QString &refreshToken);
+    GoogleOAuthClient oauthClient() const;
 
     Database *db_ = nullptr;
     Settings settings_;

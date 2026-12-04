@@ -4,10 +4,10 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 **No warranty or support is provided.** Packages from this repository are supplied as-is.
 
-Current release **1.3.0** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
+Current release **1.3.1** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
 
 ```bash
-sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.3.0-ZWIEGNET.1.el10/lmp-1.3.0-ZWIEGNET.1.el10.x86_64.rpm
+sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.3.1-ZWIEGNET.1.el10/lmp-1.3.1-ZWIEGNET.1.el10.x86_64.rpm
 ```
 
 ![Linux Media Player library](docs/lmp-library.png)
@@ -18,6 +18,7 @@ The volume slider runs from 0 to 200 percent (100, 125, 150, or 200 in Options).
 
 ## Changelog
 
+- **1.3.1** — Sign in with Google from the browser. The package can include the desktop OAuth client, so there is no client ID to paste.
 - **1.3.0** — Two-way YouTube playlist sync, and a stream-only Google Photos viewer. YouTube videos stay on YouTube. Photos you pick are shown in memory and are not saved.
 - **1.2.10** — Video with a picture stream is drawn in the center instead of the album-art panel, with a thumbnail in Now Playing. The 10-second skip buttons fit their labels. The launcher icon is `com.zwiegnet.lmp`.
 - **1.2.9** — Volume to 200 percent with a soft limiter, and library video in the center with full-screen transport.
@@ -203,7 +204,9 @@ Corrected titles, artists, album names, numbers, year, and genre are stored in t
 
 ## Google account
 
-Options → Google Account is the Google sign-in for Linux Media Player. It takes one OAuth desktop client that you create in Google Cloud. Linux Media Player does not ship a client secret. Paste the client ID and secret, turn on **YouTube playlists**, **Google Photos**, or both, and choose **Sign in with Google**. That opens the system browser and returns through a local `127.0.0.1` address. The secret and the refresh token are stored in KWallet or GNOME Keyring. The Photos Picker permission is requested only when Google Photos is turned on, including when you sign in again after YouTube was already connected.
+Options → Google Account is a browser sign-in. Turn on **YouTube playlists**, **Google Photos**, or both, and click **Sign in with Google**. The system browser opens. Approve access, then return to Linux Media Player. The page shows the account email. **Sign out** clears it. The refresh token stays in KWallet or GNOME Keyring. The Photos Picker permission is requested only when Google Photos is turned on, including when you sign in again after YouTube was already connected.
+
+The published package carries the project's OAuth desktop client, so you do not paste a client ID or secret. A build that was made without that client says so on this page. **Advanced** is collapsed. Open it only to use a different desktop client of your own. Clear the client ID there to return to the built-in client. Sign-in still uses PKCE and a `http://127.0.0.1` redirect.
 
 YouTube sync is two-way for playlist membership only. A local song is searched as `artist - title`. Official, Topic, and VEVO results that are within 15 seconds of the track length are used automatically. Weaker matches ask first. The video stays on YouTube. Songs that exist only on YouTube stay in the playlist as grey **YouTube only** rows and open in the browser. They are not downloaded. If both sides changed since the last sync, LMP keeps the union and says so. Search uses 100 units of the 10,000-unit daily quota, and results are cached. When the quota is gone, sync stops with “YouTube quota reached, resume tomorrow.”
 
@@ -235,7 +238,21 @@ sudo cmake --install build
 
 Runtime packages for playback are `qt6-qtbase`, `qt6-qtbase-gui`, `gstreamer1`, `gstreamer1-plugins-base`, and `gstreamer1-plugins-good`. `udisks2` is used by **Eject**.
 
-A local build on another distribution needs the same libraries (Qt 6.4 or newer, GStreamer 1, TagLib 1.13). The unit tests do not need a display or a sound device.
+A local build on another distribution needs the same libraries (Qt 6.4 or newer, GStreamer 1, TagLib 1.13). The unit tests do not need a display or a sound device. A local build has no built-in Google client unless you pass `-DLMP_GOOGLE_CLIENT_ID` and `-DLMP_GOOGLE_CLIENT_SECRET`. Do not commit those values.
+
+## Google client for maintainers
+
+Users of the published RPM click **Sign in with Google**. The client ID and secret are injected when GitHub Actions builds the RPM. They are not in this repository. Do this once:
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and create or select a project, for example `Linux Media Player`.
+2. **APIs & Services → Library**. Enable **YouTube Data API v3**. Enable **Photos Picker API** (`photospicker.googleapis.com`).
+3. **APIs & Services → OAuth consent screen**. Choose **External**. Set the app name to `Linux Media Player`, and set the user support email and developer contact to your address. If Google asks for an app home page, use `https://github.com/azwieg103/lmp`.
+4. Add these scopes: `openid`, `email` (`https://www.googleapis.com/auth/userinfo.email`), `https://www.googleapis.com/auth/youtube`, and `https://www.googleapis.com/auth/photospicker.mediaitems.readonly`.
+5. Add every Google account that should sign in as a **test user**. While the consent screen stays in **Testing**, only those accounts can sign in, and their refresh tokens expire after 7 days, so they sign in again. The YouTube scope is restricted. Publishing the app to everyone needs Google's OAuth verification. Testing plus test users is the setup that works before that review.
+6. **APIs & Services → Credentials → Create credentials → OAuth client ID**. Application type: **Desktop app**. Name: `Linux Media Player`. Create it and copy the client ID and client secret. A desktop client does not need a redirect URI. Linux Media Player uses PKCE and `http://127.0.0.1:<port>/`.
+7. On GitHub, open this repository's **Settings → Secrets and variables → Actions** and add two repository secrets: `LMP_GOOGLE_CLIENT_ID` and `LMP_GOOGLE_CLIENT_SECRET`. Do not commit either value. The next RPM build on `main` passes them into CMake. A build without the secrets still succeeds; that package shows the "no built-in Google sign-in client" message and can use **Advanced**.
+
+Google treats a desktop client secret as non-confidential. It still stays out of git and is compiled into the package at build time.
 
 ## RPM build and install
 

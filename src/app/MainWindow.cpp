@@ -4272,6 +4272,7 @@ void MainWindow::options()
             dialog.setGoogleAccount(error.isEmpty() ? google_->accountLabel() : error);
             if (error.isEmpty()) {
                 preferences_.googleAccountLabel = google_->accountLabel();
+                saveSettings();
             }
         }
     });
@@ -4280,6 +4281,7 @@ void MainWindow::options()
             google_->signOut();
             preferences_.googleAccountLabel.clear();
             dialog.setGoogleAccount({});
+            saveSettings();
         }
     });
     if (dialog.exec() != QDialog::Accepted) {
@@ -4288,11 +4290,13 @@ void MainWindow::options()
     const QString secret = dialog.googleClientSecret();
     const bool secretEdited = dialog.googleSecretEdited();
     preferences_ = dialog.settings();
-    if (secretEdited && !secret.isEmpty()) {
-        KeychainStore keys;
-        QString error;
-        if (!keys.write(QStringLiteral("google-client-secret"), secret, &error)) {
-            setStatus(error);
+    KeychainStore keys;
+    QString keyError;
+    if (preferences_.googleClientId.trimmed().isEmpty()) {
+        keys.remove(QStringLiteral("google-client-secret"), &keyError);
+    } else if (secretEdited && !secret.isEmpty()) {
+        if (!keys.write(QStringLiteral("google-client-secret"), secret, &keyError)) {
+            setStatus(keyError);
         }
     }
     if (google_) {
