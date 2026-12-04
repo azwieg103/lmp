@@ -38,6 +38,7 @@ signals:
     void embeddingBlocked();
 
 private:
+    void ensureEngine();
     void run(const QString &script);
     void showFallback(bool on);
 

@@ -1812,6 +1812,10 @@ private:
         process.setProcessChannelMode(QProcess::SeparateChannels);
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
+        // The package check runs these launches as root. Chromium refuses that
+        // unless its sandbox is off. The installed player never sets this.
+        env.insert(QStringLiteral("QTWEBENGINE_DISABLE_SANDBOX"), QStringLiteral("1"));
+        env.insert(QStringLiteral("QTWEBENGINE_CHROMIUM_FLAGS"), QStringLiteral("--no-sandbox"));
         env.insert(QStringLiteral("LMP_DATA_DIR"), data);
         env.insert(QStringLiteral("LMP_CONFIG_DIR"), config);
         env.insert(QStringLiteral("LMP_CACHE_DIR"), cache);
