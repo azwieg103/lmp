@@ -23,6 +23,7 @@ struct DeviceSetupResult {
     int reservedPercent = 0;
     bool shuffleWhatSyncs = false;
     bool autoSync = false;
+    bool syncEntireLibrary = false;
     QList<qint64> playlistIds;
     VehicleProfile vehicle;
 };
@@ -44,6 +45,7 @@ private:
     QSlider *reserve_ = nullptr;
     QCheckBox *shuffle_ = nullptr;
     QCheckBox *autoSync_ = nullptr;
+    QCheckBox *allSongs_ = nullptr;
     QCheckBox *vehicle_ = nullptr;
     QComboBox *preset_ = nullptr;
     QSpinBox *maxFiles_ = nullptr;
