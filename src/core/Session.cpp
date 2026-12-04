@@ -11,8 +11,8 @@ QString widgetStyleName()
 
 QStringList preferredAudioSinks()
 {
-    return {QStringLiteral("pipewiresink"), QStringLiteral("pulsesink"), QStringLiteral("alsasink"),
-            QStringLiteral("fakesink")};
+    return {QStringLiteral("autoaudiosink"), QStringLiteral("pipewiresink"), QStringLiteral("pulsesink"),
+            QStringLiteral("alsasink"), QStringLiteral("fakesink")};
 }
 
 bool videoSinkNeedsNativeWindow(const QString &factory)

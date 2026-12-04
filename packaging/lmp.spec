@@ -94,6 +94,9 @@ fi
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.1-1
+- Play music with playbin's own audio sinks. A visualizer or video error no longer stops or crashes playback.
+- Recolor the Zwiegnet arches to dark navy and theme blue.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.0-1
 - Share the library read-only with DLNA TVs while LMP is open, including Play To.
 - Add a tabbed Options window and CD ripping with MusicBrainz disc lookup.
