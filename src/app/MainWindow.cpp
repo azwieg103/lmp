@@ -2,6 +2,8 @@
 
 #include "MainWindow.h"
 
+#include "Mpris.h"
+
 #include "Session.h"
 
 #include "CoverArtService.h"
@@ -53,6 +55,7 @@
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QEvent>
+#include <QKeyEvent>
 #include <QHash>
 #include <QStyle>
 #include <QUrl>
@@ -507,6 +510,8 @@ MainWindow::MainWindow(QWidget *parent)
     setWindowTitle(QStringLiteral("Linux Media Player"));
     resize(1180, 740);
     player_ = new PlaybackEngine(this);
+    mpris_ = new MprisService(this);
+    connect(mpris_, &MprisService::volumeRequested, this, &MainWindow::setVolume);
     covers_ = new CoverArtService(&db_, this);
     connect(covers_, &CoverArtService::statusMessage, this, &MainWindow::setStatus);
     connect(covers_, &CoverArtService::artworkUpdated, this, &MainWindow::refreshCover);
@@ -554,6 +559,13 @@ MainWindow::MainWindow(QWidget *parent)
     connect(player_, &PlaybackEngine::spectrumUpdated, nowPlaying_, &NowPlayingView::setMagnitudes, Qt::QueuedConnection);
     connect(player_, &PlaybackEngine::videoFrameReady, nowPlaying_, &NowPlayingView::setVideoFrame, Qt::QueuedConnection);
     connect(player_, &PlaybackEngine::videoFrameReady, this, [this](const QImage &frame) {
+        if (playingVideo_ || centerVideo_) {
+            if (sideVideo_.isNull()) {
+                sideVideo_ = frame;
+                fitMiniPlayer();
+            }
+            return;
+        }
         sideVideo_ = frame;
         fitMiniPlayer();
     });
@@ -1013,6 +1025,28 @@ void MainWindow::buildUi()
     nowPlayingLayout_ = new QVBoxLayout(nowPlayingPage_);
     nowPlayingLayout_->setContentsMargins(0, 0, 0, 0);
     nowPlayingLayout_->addWidget(nowPlaying_, 1);
+    videoOverlay_ = new QWidget(nowPlayingPage_);
+    videoOverlay_->setObjectName(QStringLiteral("videoOverlay"));
+    auto *overlayLayout = new QHBoxLayout(videoOverlay_);
+    auto *rewind = new QPushButton(QStringLiteral("−10s"), videoOverlay_);
+    auto *overlayPlay = new QPushButton(QStringLiteral("Play/Pause"), videoOverlay_);
+    auto *forward = new QPushButton(QStringLiteral("+10s"), videoOverlay_);
+    rewind->setAutoRepeat(true);
+    forward->setAutoRepeat(true);
+    overlayLayout->addWidget(rewind);
+    overlayLayout->addWidget(overlayPlay);
+    overlayLayout->addWidget(forward);
+    overlayLayout->addStretch(1);
+    videoOverlay_->hide();
+    overlayTimer_ = new QTimer(this);
+    overlayTimer_->setSingleShot(true);
+    overlayTimer_->setInterval(2500);
+    connect(overlayTimer_, &QTimer::timeout, videoOverlay_, &QWidget::hide);
+    connect(rewind, &QPushButton::clicked, this, [this] { skipBy(-10000); });
+    connect(forward, &QPushButton::clicked, this, [this] { skipBy(10000); });
+    connect(overlayPlay, &QPushButton::clicked, this, &MainWindow::playPause);
+    nowPlaying_->setMouseTracking(true);
+    nowPlaying_->installEventFilter(this);
     connect(playingStrip_, &AlbumStrip::albumClicked, browseStrip_, &AlbumStrip::albumClicked);
     connect(playingStrip_, &AlbumStrip::albumPlayed, browseStrip_, &AlbumStrip::albumPlayed);
     connect(playingStrip_, &AlbumStrip::albumMenuRequested, browseStrip_, &AlbumStrip::albumMenuRequested);
@@ -1037,6 +1071,7 @@ void MainWindow::buildUi()
     nav_->setAcceptDrops(true);
     nav_->viewport()->setAcceptDrops(true);
     nav_->viewport()->installEventFilter(this);
+    mediaGrid_->installEventFilter(this);
 
     auto *central = new QWidget(this);
     auto *layout = new QVBoxLayout(central);
@@ -1064,6 +1099,22 @@ void MainWindow::buildUi()
     connect(sideTabs_, &QTabWidget::currentChanged, this, [this](int) {
         updateSearchChrome();
         filterSideLists();
+    });
+    auto *volumeUp = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Up), this);
+    auto *volumeDown = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Down), this);
+    connect(volumeUp, &QShortcut::activated, this, [this] { setVolume(player_->volume() + 5); });
+    connect(volumeDown, &QShortcut::activated, this, [this] { setVolume(player_->volume() - 5); });
+    auto *videoFull = new QShortcut(QKeySequence(Qt::Key_F), this);
+    connect(videoFull, &QShortcut::activated, this, [this] {
+        if (playingVideo_ || centerVideo_) {
+            toggleVideoFullScreen();
+        }
+    });
+    auto *leaveFull = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+    connect(leaveFull, &QShortcut::activated, this, [this] {
+        if (videoFullscreen_) {
+            toggleVideoFullScreen();
+        }
     });
     auto *find = new QShortcut(QKeySequence::Find, this);
     connect(find, &QShortcut::activated, this, [this] {
@@ -1099,6 +1150,8 @@ void MainWindow::buildUi()
     connect(transport_, &TransportBar::playPauseClicked, this, &MainWindow::playPause);
     connect(transport_, &TransportBar::stopClicked, this, &MainWindow::stop);
     connect(transport_, &TransportBar::previousClicked, this, &MainWindow::previous);
+    connect(transport_, &TransportBar::rewindClicked, this, [this] { skipBy(-10000); });
+    connect(transport_, &TransportBar::forwardClicked, this, [this] { skipBy(10000); });
     connect(transport_, &TransportBar::nextClicked, this, &MainWindow::next);
     connect(transport_, &TransportBar::seekRequested, this, &MainWindow::seekTo);
     connect(transport_, &TransportBar::volumeChanged, this, &MainWindow::setVolume);
@@ -1304,10 +1357,10 @@ void MainWindow::buildMenus()
     view->addAction(QStringLiteral("&Visualization"), this, &MainWindow::showNowPlaying);
     view->addAction(QStringLiteral("&Library"), this, &MainWindow::showLibrary);
     view->addSeparator();
-    view->addAction(QStringLiteral("Next &visualization"), QKeySequence(Qt::CTRL | Qt::Key_Right), this, [this] {
+    view->addAction(QStringLiteral("Next &visualization"), QKeySequence(Qt::ALT | Qt::Key_Right), this, [this] {
         stepVisualization(1);
     });
-    view->addAction(QStringLiteral("Previous visuali&zation"), QKeySequence(Qt::CTRL | Qt::Key_Left), this, [this] {
+    view->addAction(QStringLiteral("Previous visuali&zation"), QKeySequence(Qt::ALT | Qt::Key_Left), this, [this] {
         stepVisualization(-1);
     });
     view->addAction(QStringLiteral("&Full screen"), QKeySequence(Qt::Key_F11), this, &MainWindow::toggleFullScreen);
@@ -1323,6 +1376,14 @@ void MainWindow::buildMenus()
     play->addAction(QStringLiteral("&Stop"), QKeySequence(Qt::Key_MediaStop), this, &MainWindow::stop);
     play->addAction(QStringLiteral("&Next"), QKeySequence(Qt::Key_MediaNext), this, &MainWindow::next);
     play->addAction(QStringLiteral("P&revious"), QKeySequence(Qt::Key_MediaPrevious), this, &MainWindow::previous);
+    play->addAction(QStringLiteral("&Rewind 10 seconds"), QKeySequence(Qt::SHIFT | Qt::Key_Left), this, [this] { skipBy(-10000); });
+    play->addAction(QStringLiteral("&Forward 10 seconds"), QKeySequence(Qt::SHIFT | Qt::Key_Right), this, [this] { skipBy(10000); });
+    play->addAction(QStringLiteral("Back 1 &minute"), QKeySequence(Qt::CTRL | Qt::Key_Left), this, [this] { skipBy(-60000); });
+    play->addAction(QStringLiteral("Forward 1 m&inute"), QKeySequence(Qt::CTRL | Qt::Key_Right), this, [this] { skipBy(60000); });
+    auto *speed = play->addMenu(QStringLiteral("Speed"));
+    for (double rate : {0.5, 0.75, 1.0, 1.25, 1.5, 2.0}) {
+        speed->addAction(QStringLiteral("%1x").arg(rate), this, [this, rate] { player_->setPlaybackRate(rate); });
+    }
     for (QAction *action : play->actions()) {
         if (!action->shortcut().isEmpty()) {
             action->setShortcutContext(Qt::ApplicationShortcut);
@@ -1458,12 +1519,16 @@ void MainWindow::loadSettings()
     }
     shuffle_ = preferences_.shuffle;
     repeatMode_ = preferences_.repeatMode;
-    player_->setVolume(preferences_.volume);
+    transport_->setVolumeCeiling(preferences_.maxVolume);
+    player_->setVolume(qMin(preferences_.volume, preferences_.maxVolume));
     player_->setGapless(preferences_.gapless);
     player_->setFadeInMs(preferences_.crossfade ? preferences_.crossfadeMs : 0);
     player_->setVolumeLeveling(preferences_.volumeLeveling);
     player_->setOutputDevice(preferences_.outputDevice);
-    transport_->setVolume(preferences_.volume);
+    transport_->setVolume(player_->volume());
+    if (mpris_) {
+        mpris_->setVolumePercent(player_->volume());
+    }
     transport_->setShuffle(shuffle_);
     transport_->setRepeatMode(repeatMode_);
     if (shuffleAction_) {
@@ -1813,21 +1878,27 @@ void MainWindow::playVideoPath(const QString &path)
         setStatus(QStringLiteral("That video is missing."));
         return;
     }
+    playingVideo_ = true;
+    centerVideo_ = true;
+    videoPath_ = path;
+    sideVideo_ = QImage();
     nowPlayingTitle_ = QFileInfo(path).completeBaseName();
-    if (!libraryFillsCenter_) {
-        header_->setText(nowPlayingTitle_);
-    } else if (nowTitle_) {
+    header_->setText(nowPlayingTitle_);
+    if (nowTitle_) {
         nowTitle_->setText(nowPlayingTitle_);
-        nowArtist_->clear();
+        nowArtist_->setText(QStringLiteral("Video"));
         nowAlbum_->clear();
         nowDetails_->clear();
     }
+    showNowPlaying();
     if (nowPlaying_) {
         nowPlaying_->setTrack(nowPlayingTitle_, QString());
         nowPlaying_->setVideoMode(true);
     }
     player_->playVideo(path);
-    fitMiniPlayer();
+    if (mpris_) {
+        mpris_->setPlaybackStatus(QStringLiteral("Playing"));
+    }
 }
 
 bool MainWindow::librarySearchActive() const
@@ -2137,6 +2208,7 @@ void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QMainWindow::resizeEvent(event);
     fitMiniPlayer();
+    positionVideoOverlay();
 }
 
 void MainWindow::ensureDefaultFolders()
@@ -2276,6 +2348,28 @@ bool MainWindow::followPlayback() const
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    if (nowPlaying_ && watched == nowPlaying_) {
+        if (event->type() == QEvent::MouseButtonDblClick && (playingVideo_ || centerVideo_)) {
+            toggleVideoFullScreen();
+            return true;
+        }
+        if (event->type() == QEvent::MouseMove && videoFullscreen_ && videoOverlay_) {
+            positionVideoOverlay();
+            videoOverlay_->show();
+            if (overlayTimer_) {
+                overlayTimer_->start();
+            }
+        }
+    }
+    if (mediaGrid_ && watched == mediaGrid_ && event->type() == QEvent::KeyPress && mode_ == ViewMode::Videos) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter || key->key() == Qt::Key_MediaPlay) {
+            if (QListWidgetItem *item = mediaGrid_->currentItem()) {
+                playVideoPath(item->data(Qt::UserRole).toString());
+                return true;
+            }
+        }
+    }
     if (nowPlayingCover_ && watched == nowPlayingCover_ && event->type() == QEvent::MouseButtonDblClick) {
         showNowPlaying();
         return true;
@@ -2809,6 +2903,8 @@ void MainWindow::playCurrent()
         nowPlaying_->setVideoFrame(QImage());
         nowPlaying_->setVideoMode(false);
     }
+    playingVideo_ = false;
+    centerVideo_ = false;
     audioFallback_.clear();
     QString video;
     if (preferences_.showVideoWhenAvailable) {
@@ -2826,6 +2922,8 @@ void MainWindow::playCurrent()
         }
     }
     if (!video.isEmpty()) {
+        centerVideo_ = true;
+        sideVideo_ = QImage();
         if (nowPlaying_) {
             nowPlaying_->setVideoMode(true);
         }
@@ -3040,6 +3138,8 @@ void MainWindow::playPause()
         player_->pause();
     } else if (player_->isPaused()) {
         player_->resume();
+    } else if (mode_ == ViewMode::Videos && mediaGrid_ && mediaGrid_->currentItem()) {
+        playVideoPath(mediaGrid_->currentItem()->data(Qt::UserRole).toString());
     } else if (!queue_.isEmpty()) {
         if (queuePos_ < 0) {
             queuePos_ = 0;
@@ -3052,14 +3152,43 @@ void MainWindow::playPause()
 
 void MainWindow::stop()
 {
+    if (videoFullscreen_) {
+        toggleVideoFullScreen();
+    }
+    playingVideo_ = false;
+    centerVideo_ = false;
     player_->stop();
     if (nowPlaying_) {
+        nowPlaying_->setVideoMode(false);
         nowPlaying_->setMagnitudes({});
     }
+    if (mpris_) {
+        mpris_->setPlaybackStatus(QStringLiteral("Stopped"));
+    }
+}
+
+void MainWindow::skipBy(qint64 deltaMs)
+{
+    player_->seekFast(positionMs_ + deltaMs);
+}
+
+void MainWindow::playAdjacentVideo(int delta)
+{
+    const int index = videoFiles_.indexOf(videoPath_);
+    const int next = index + delta;
+    if (index < 0 || next < 0 || next >= videoFiles_.size()) {
+        stop();
+        return;
+    }
+    playVideoPath(videoFiles_.at(next));
 }
 
 void MainWindow::next()
 {
+    if (playingVideo_) {
+        playAdjacentVideo(1);
+        return;
+    }
     if (order_.isEmpty()) {
         return;
     }
@@ -3076,6 +3205,10 @@ void MainWindow::next()
 
 void MainWindow::previous()
 {
+    if (playingVideo_ && positionMs_ <= 3000) {
+        playAdjacentVideo(-1);
+        return;
+    }
     if (positionMs_ > 3000) {
         player_->seek(0);
         return;
@@ -3090,6 +3223,14 @@ void MainWindow::previous()
 
 void MainWindow::onPlaybackEnded()
 {
+    if (playingVideo_) {
+        if (repeatMode_ == 2) {
+            playVideoPath(videoPath_);
+        } else {
+            playAdjacentVideo(1);
+        }
+        return;
+    }
     if (repeatMode_ == 2) {
         playCurrent();
         return;
@@ -3104,6 +3245,8 @@ void MainWindow::onPlayerError(const QString &message)
     if (nowPlaying_) {
         nowPlaying_->setVideoMode(false);
     }
+    playingVideo_ = false;
+    centerVideo_ = false;
     const QString audio = audioFallback_;
     audioFallback_.clear();
     if (!audio.isEmpty() && QFileInfo::exists(audio)) {
@@ -3134,6 +3277,11 @@ void MainWindow::onPosition(qint64 position, qint64 duration)
 void MainWindow::onState(int state)
 {
     transport_->setPlaying(state == 1);
+    if (mpris_) {
+        mpris_->setPlaybackStatus(state == 1 ? QStringLiteral("Playing")
+                                             : state == 2 ? QStringLiteral("Paused")
+                                                          : QStringLiteral("Stopped"));
+    }
 }
 
 void MainWindow::seekTo(qint64 position)
@@ -3143,9 +3291,13 @@ void MainWindow::seekTo(qint64 position)
 
 void MainWindow::setVolume(int volume)
 {
-    player_->setVolume(volume);
+    const int capped = qBound(0, volume, preferences_.maxVolume > 0 ? preferences_.maxVolume : 200);
+    player_->setVolume(capped);
     if (transport_) {
-        transport_->setVolume(volume);
+        transport_->setVolume(capped);
+    }
+    if (mpris_) {
+        mpris_->setVolumePercent(capped);
     }
 }
 
@@ -4637,7 +4789,7 @@ QString MainWindow::coverForAlbum(const QString &album) const
 
 void MainWindow::applyVisualization(int index)
 {
-    if (!nowPlaying_) {
+    if (!nowPlaying_ || playingVideo_ || centerVideo_) {
         return;
     }
     const int bounded = qBound(0, index, NowPlayingView::kStyleCount - 1);
@@ -4647,7 +4799,7 @@ void MainWindow::applyVisualization(int index)
 
 void MainWindow::stepVisualization(int delta)
 {
-    if (!nowPlaying_) {
+    if (!nowPlaying_ || playingVideo_ || centerVideo_) {
         return;
     }
     const int count = NowPlayingView::kStyleCount;
@@ -4658,6 +4810,10 @@ void MainWindow::stepVisualization(int delta)
 
 void MainWindow::toggleFullScreen()
 {
+    if (playingVideo_ || centerVideo_) {
+        toggleVideoFullScreen();
+        return;
+    }
     if (isFullScreen()) {
         showNormal();
     } else {
@@ -4666,9 +4822,68 @@ void MainWindow::toggleFullScreen()
     }
 }
 
+void MainWindow::positionVideoOverlay()
+{
+    if (!videoOverlay_ || !nowPlayingPage_) {
+        return;
+    }
+    videoOverlay_->setGeometry(0, qMax(0, nowPlayingPage_->height() - 64), nowPlayingPage_->width(), 64);
+    videoOverlay_->raise();
+}
+
+void MainWindow::toggleVideoFullScreen()
+{
+    if (!mainSplitter_) {
+        return;
+    }
+    if (videoFullscreen_) {
+        showNormal();
+        if (QWidget *left = mainSplitter_->widget(0)) {
+            left->show();
+        }
+        if (QWidget *right = mainSplitter_->widget(2)) {
+            right->show();
+        }
+        if (!splitterBeforeFull_.isEmpty()) {
+            mainSplitter_->restoreState(splitterBeforeFull_);
+        }
+        videoFullscreen_ = false;
+        if (videoOverlay_) {
+            videoOverlay_->hide();
+        }
+        return;
+    }
+    splitterBeforeFull_ = mainSplitter_->saveState();
+    showNowPlaying();
+    if (QWidget *left = mainSplitter_->widget(0)) {
+        left->hide();
+    }
+    if (QWidget *right = mainSplitter_->widget(2)) {
+        right->hide();
+    }
+    showFullScreen();
+    videoFullscreen_ = true;
+    positionVideoOverlay();
+    if (videoOverlay_) {
+        videoOverlay_->show();
+    }
+    if (overlayTimer_) {
+        overlayTimer_->start();
+    }
+}
+
 void MainWindow::showVisualizationMenu(const QPoint &globalPosition)
 {
     if (!nowPlaying_) {
+        return;
+    }
+    if (playingVideo_ || centerVideo_) {
+        QMenu menu(this);
+        QAction *note = menu.addAction(QStringLiteral("Visualization is off while a video is playing"));
+        note->setEnabled(false);
+        menu.addAction(isFullScreen() || videoFullscreen_ ? QStringLiteral("Exit full screen") : QStringLiteral("Full screen"),
+                       this, &MainWindow::toggleFullScreen);
+        menu.exec(globalPosition);
         return;
     }
     const QStringList names = {QStringLiteral("Album art"), QStringLiteral("Bars and Waves"), QStringLiteral("Ambience"),

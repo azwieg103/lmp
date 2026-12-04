@@ -86,6 +86,9 @@ void OptionsDialog::load(const Settings &settings)
 {
     startup_->setCurrentIndex(settings.startupView);
     visualization_->setCurrentIndex(settings.visualization);
+    const int maxIndex = settings.maxVolume == 100 ? 0 : settings.maxVolume == 125 ? 1 : settings.maxVolume == 150 ? 2 : 3;
+    maxVolume_->setCurrentIndex(maxIndex);
+    volume_->setMaximum(settings.maxVolume);
     volume_->setValue(settings.volume);
     repeat_->setCurrentIndex(settings.repeatMode);
     shuffle_->setChecked(settings.shuffle);
@@ -143,7 +146,9 @@ Settings OptionsDialog::collect() const
     Settings settings = original_;
     settings.startupView = startup_->currentIndex();
     settings.visualization = visualization_->currentIndex();
-    settings.volume = volume_->value();
+    const int ceilings[] = {100, 125, 150, 200};
+    settings.maxVolume = ceilings[qBound(0, maxVolume_->currentIndex(), 3)];
+    settings.volume = qMin(volume_->value(), settings.maxVolume);
     settings.repeatMode = repeat_->currentIndex();
     settings.shuffle = shuffle_->isChecked();
     settings.crossfade = crossfade_->isChecked();
@@ -220,7 +225,14 @@ void OptionsDialog::addPlayer(QTabWidget *tabs)
                               QStringLiteral("Bars"), QStringLiteral("Scope"), QStringLiteral("Spectrum peaks"),
                               QStringLiteral("Battery")});
     volume_ = new QSpinBox(this);
-    volume_->setRange(0, 100);
+    volume_->setRange(0, 200);
+    volume_->setSuffix(QStringLiteral("%"));
+    maxVolume_ = new QComboBox(this);
+    maxVolume_->addItems({QStringLiteral("100%"), QStringLiteral("125%"), QStringLiteral("150%"), QStringLiteral("200%")});
+    connect(maxVolume_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) {
+        const int ceilings[] = {100, 125, 150, 200};
+        volume_->setMaximum(ceilings[qBound(0, index, 3)]);
+    });
     repeat_ = new QComboBox(this);
     repeat_->addItems({QStringLiteral("Off"), QStringLiteral("All"), QStringLiteral("One")});
     shuffle_ = new QCheckBox(QStringLiteral("Shuffle"), this);
@@ -236,6 +248,7 @@ void OptionsDialog::addPlayer(QTabWidget *tabs)
     form->addRow(QStringLiteral("Startup view"), startup_);
     form->addRow(QStringLiteral("Now Playing"), visualization_);
     form->addRow(QStringLiteral("Volume"), volume_);
+    form->addRow(QStringLiteral("Max volume"), maxVolume_);
     form->addRow(QStringLiteral("Repeat"), repeat_);
     form->addRow(QString(), shuffle_);
     form->addRow(QString(), crossfade_);

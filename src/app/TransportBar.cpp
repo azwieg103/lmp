@@ -4,6 +4,9 @@
 
 #include <QColor>
 #include <QHBoxLayout>
+#include <QPaintEvent>
+#include <QStyle>
+#include <QStyleOptionSlider>
 #include <QHelpEvent>
 #include <QLabel>
 #include <QMouseEvent>
@@ -17,6 +20,37 @@
 #include <QWheelEvent>
 
 namespace lmp {
+namespace {
+
+class BoostVolumeSlider : public QSlider {
+public:
+    explicit BoostVolumeSlider(QWidget *parent = nullptr)
+        : QSlider(Qt::Horizontal, parent)
+    {
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        QSlider::paintEvent(event);
+        if (maximum() <= 100) {
+            return;
+        }
+        QStyleOptionSlider option;
+        initStyleOption(&option);
+        const QRect groove = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderGroove, this);
+        const int x100 = groove.x() + QStyle::sliderPositionFromValue(minimum(), maximum(), 100, groove.width());
+        QPainter painter(this);
+        painter.setPen(QPen(QColor(QStringLiteral("#EAF2FF")), 2));
+        painter.drawLine(x100, groove.top() - 4, x100, groove.bottom() + 4);
+        if (value() > 100) {
+            const int xValue = groove.x() + QStyle::sliderPositionFromValue(minimum(), maximum(), value(), groove.width());
+            painter.fillRect(QRect(x100, groove.top(), qMax(0, xValue - x100), groove.height()), QColor(255, 170, 40, 210));
+        }
+    }
+};
+
+} // namespace
 namespace {
 
 QString formatClock(qint64 ms)
@@ -91,9 +125,17 @@ TransportBar::TransportBar(QWidget *parent)
 {
     setObjectName(QStringLiteral("transport"));
     previous_ = new QPushButton(this);
+    rewind_ = new QPushButton(QStringLiteral("−10"), this);
     play_ = new QPushButton(this);
     stop_ = new QPushButton(this);
+    forward_ = new QPushButton(QStringLiteral("+10"), this);
     next_ = new QPushButton(this);
+    rewind_->setAutoRepeat(true);
+    rewind_->setAutoRepeatDelay(400);
+    rewind_->setAutoRepeatInterval(400);
+    forward_->setAutoRepeat(true);
+    forward_->setAutoRepeatDelay(400);
+    forward_->setAutoRepeatInterval(400);
     shuffle_ = new QPushButton(QStringLiteral("Shuffle"), this);
     repeat_ = new QPushButton(QStringLiteral("Repeat"), this);
     mute_ = new QPushButton(this);
@@ -104,14 +146,16 @@ TransportBar::TransportBar(QWidget *parent)
     mute_->setIcon(icon(QStringLiteral("speaker")));
     mute_->setObjectName(QStringLiteral("volumeButton"));
     previous_->setToolTip(QStringLiteral("Previous"));
+    rewind_->setToolTip(QStringLiteral("Rewind 10 seconds (hold to keep skipping)"));
     play_->setToolTip(QStringLiteral("Play"));
     stop_->setToolTip(QStringLiteral("Stop"));
+    forward_->setToolTip(QStringLiteral("Fast forward 10 seconds (hold to keep skipping)"));
     next_->setToolTip(QStringLiteral("Next"));
     shuffle_->setCheckable(true);
     shuffle_->setToolTip(QStringLiteral("Shuffle playback"));
     repeat_->setToolTip(QStringLiteral("Repeat: off"));
     mute_->setToolTip(QStringLiteral("Mute"));
-    for (QPushButton *button : {previous_, play_, stop_, next_, mute_}) {
+    for (QPushButton *button : {previous_, rewind_, play_, stop_, forward_, next_, mute_}) {
         button->setFixedSize(36, 32);
     }
 
@@ -119,14 +163,17 @@ TransportBar::TransportBar(QWidget *parent)
     duration_ = new QLabel(QStringLiteral("0:00"), this);
     seek_ = new QSlider(Qt::Horizontal, this);
     seek_->setRange(0, 1000);
-    volume_ = new QSlider(Qt::Horizontal, this);
-    volume_->setRange(0, 100);
+    volume_ = new BoostVolumeSlider(this);
+    volume_->setRange(0, 200);
     volume_->setValue(80);
-    volume_->setFixedWidth(110);
+    volume_->setFixedWidth(140);
     volume_->setObjectName(QStringLiteral("volumeSlider"));
+    volumeReadout_ = new QLabel(QStringLiteral("80%"), this);
+    volumeReadout_->setMinimumWidth(42);
     seek_->setObjectName(QStringLiteral("seekSlider"));
     seek_->setMouseTracking(true);
     seek_->installEventFilter(this);
+    volume_->installEventFilter(this);
     volume_->setToolTip(QStringLiteral("Volume: 80%"));
 
     seekRow_ = new QWidget(this);
@@ -141,8 +188,10 @@ TransportBar::TransportBar(QWidget *parent)
     auto *buttonLayout = new QHBoxLayout(buttonRow_);
     buttonLayout->setContentsMargins(8, 4, 8, 4);
     buttonLayout->addWidget(previous_);
+    buttonLayout->addWidget(rewind_);
     buttonLayout->addWidget(play_);
     buttonLayout->addWidget(stop_);
+    buttonLayout->addWidget(forward_);
     buttonLayout->addWidget(next_);
     buttonLayout->addStretch(1);
 
@@ -155,17 +204,23 @@ TransportBar::TransportBar(QWidget *parent)
     mixLayout->addStretch(1);
     mixLayout->addWidget(mute_);
     mixLayout->addWidget(volume_);
+    mixLayout->addWidget(volumeReadout_);
     hide();
 
     connect(play_, &QPushButton::clicked, this, &TransportBar::playPauseClicked);
     connect(stop_, &QPushButton::clicked, this, &TransportBar::stopClicked);
     connect(previous_, &QPushButton::clicked, this, &TransportBar::previousClicked);
+    connect(rewind_, &QPushButton::clicked, this, &TransportBar::rewindClicked);
+    connect(forward_, &QPushButton::clicked, this, &TransportBar::forwardClicked);
     connect(next_, &QPushButton::clicked, this, &TransportBar::nextClicked);
     connect(shuffle_, &QPushButton::toggled, this, &TransportBar::shuffleToggled);
     connect(repeat_, &QPushButton::clicked, this, &TransportBar::repeatClicked);
     connect(mute_, &QPushButton::clicked, this, &TransportBar::muteToggled);
     connect(volume_, &QSlider::valueChanged, this, [this](int percent) {
         refreshVolumeChrome();
+        if (volumeReadout_) {
+            volumeReadout_->setText(QStringLiteral("%1%").arg(percent));
+        }
         emit volumeChanged(percent);
     });
     connect(seek_, &QSlider::sliderReleased, this, [this] {
@@ -236,6 +291,14 @@ void TransportBar::previewSeek(int sliderValue)
 
 bool TransportBar::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == volume_ && event->type() == QEvent::Wheel) {
+        auto *wheel = static_cast<QWheelEvent *>(event);
+        const int steps = wheel->angleDelta().y() / 120;
+        if (steps != 0) {
+            volume_->setValue(qBound(volume_->minimum(), volume_->value() + steps * 5, volume_->maximum()));
+        }
+        return true;
+    }
     if (watched != seek_) {
         return QWidget::eventFilter(watched, event);
     }
@@ -301,7 +364,21 @@ void TransportBar::refreshVolumeChrome()
     }
     mute_->setIcon(icon(kind));
     volume_->setToolTip(muted_ ? QStringLiteral("Muted") : QStringLiteral("Volume: %1%").arg(percent));
+    if (volumeReadout_) {
+        volumeReadout_->setText(QStringLiteral("%1%").arg(percent));
+    }
     mute_->setToolTip(muted_ ? QStringLiteral("Unmute") : QStringLiteral("Mute"));
+}
+
+void TransportBar::setVolumeCeiling(int percent)
+{
+    const int ceiling = percent < 125 ? 100 : percent > 200 ? 200 : percent;
+    const int allowed = ceiling == 125 || ceiling == 150 || ceiling == 200 ? ceiling : 100;
+    volume_->setMaximum(allowed);
+    if (volume_->value() > allowed) {
+        volume_->setValue(allowed);
+    }
+    volume_->update();
 }
 
 void TransportBar::setVolume(int percent)

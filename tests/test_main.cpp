@@ -15,6 +15,7 @@
 #include "Paths.h"
 #include "PlaylistResolve.h"
 #include "Playlists.h"
+#include "Volume.h"
 #include "Scanner.h"
 #include "Search.h"
 #include "SyncExecute.h"
@@ -1977,6 +1978,22 @@ private slots:
     }
 };
 
+class TestVolume : public QObject {
+    Q_OBJECT
+private slots:
+    void staysLinearThroughUnityAndCubicAboveIt()
+    {
+        QCOMPARE(lmp::playbackGainForPercent(0), 0.0);
+        QCOMPARE(lmp::playbackGainForPercent(50), 0.5);
+        QCOMPARE(lmp::playbackGainForPercent(100), 1.0);
+        QVERIFY(lmp::playbackGainForPercent(150) > 1.0);
+        QCOMPARE(lmp::playbackGainForPercent(200), 8.0);
+        QCOMPARE(lmp::mprisVolumeForPercent(150), 1.5);
+        QVERIFY(lmp::volumeCeilingAllowed(200));
+        QVERIFY(!lmp::volumeCeilingAllowed(180));
+    }
+};
+
 int main(int argc, char **argv)
 {
     // Qt 6.10 refuses QSqlDatabase unless a QCoreApplication already exists.
@@ -2020,6 +2037,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&session, argc, argv);
     TestLibraryPersistence persistence;
     status |= QTest::qExec(&persistence, argc, argv);
+    TestVolume volumeGain;
+    status |= QTest::qExec(&volumeGain, argc, argv);
     return status;
 }
 

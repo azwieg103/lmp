@@ -41,6 +41,7 @@ private:
     QComboBox *startup_ = nullptr;
     QComboBox *visualization_ = nullptr;
     QSpinBox *volume_ = nullptr;
+    QComboBox *maxVolume_ = nullptr;
     QComboBox *repeat_ = nullptr;
     QCheckBox *shuffle_ = nullptr;
     QCheckBox *crossfade_ = nullptr;

@@ -26,6 +26,9 @@ public:
     void toggle();
     void stop();
     void seek(qint64 positionMs);
+    void seekFast(qint64 positionMs);
+    void setPlaybackRate(double rate);
+    double playbackRate() const;
     void setVolume(int percent);
     void setMuted(bool muted);
     void setGapless(bool enabled);

@@ -3,6 +3,7 @@
 #include "PlaybackEngine.h"
 
 #include "Session.h"
+#include "Volume.h"
 
 #include <QImage>
 #include <QStringList>
@@ -95,11 +96,16 @@ GstElement *makeVisualizer(bool leveling)
         return nullptr;
     }
     const bool level = leveling && haveFactory("rgvolume");
-    const char *description = level
-        ? "rgvolume name=lmp-level ! audioconvert ! audioresample ! spectrum name=lmp-spectrum"
-        : "audioconvert ! audioresample ! spectrum name=lmp-spectrum";
+    QString description = level
+        ? QStringLiteral("rgvolume name=lmp-level ! audioconvert ! audioresample ! spectrum name=lmp-spectrum")
+        : QStringLiteral("audioconvert ! audioresample ! spectrum name=lmp-spectrum");
+    if (haveFactory("audiodynamic")) {
+        description += QStringLiteral(" ! audiodynamic name=lmp-limit");
+    } else if (haveFactory("rglimiter")) {
+        description += QStringLiteral(" ! rglimiter name=lmp-limit");
+    }
     GError *error = nullptr;
-    GstElement *bin = gst_parse_bin_from_description(description, TRUE, &error);
+    GstElement *bin = gst_parse_bin_from_description(description.toUtf8().constData(), TRUE, &error);
     if (!bin || error) {
         qWarning("Visualizer was not attached (%s). Audio continues.",
                  error ? error->message : "could not build the audio filter");
@@ -115,6 +121,12 @@ GstElement *makeVisualizer(bool leveling)
         g_object_set(spectrum, "bands", 64, "threshold", -80, "interval", static_cast<guint64>(80 * GST_MSECOND),
                      "post-messages", TRUE, "message-magnitude", TRUE, nullptr);
         gst_object_unref(spectrum);
+    }
+    if (GstElement *limit = gst_bin_get_by_name(GST_BIN(bin), "lmp-limit")) {
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(limit), "mode")) {
+            g_object_set(limit, "mode", 0, "characteristics", 1, "threshold", 0.9, "ratio", 1.0, nullptr);
+        }
+        gst_object_unref(limit);
     }
     return bin;
 }
@@ -220,6 +232,7 @@ struct PlaybackEngine::Impl {
     GstElement *playbin = nullptr;
     bool ready = false;
     int volume = 80;
+    double rate = 1.0;
     bool muted = false;
     int state = 0;
     bool broken = false;
@@ -310,8 +323,24 @@ void PlaybackEngine::applyVolume()
     if (!impl_->playbin) {
         return;
     }
-    const double value = impl_->muted ? 0.0 : qBound(0, impl_->volume, 100) / 100.0;
+    const double value = impl_->muted ? 0.0 : playbackGainForPercent(impl_->volume);
     g_object_set(impl_->playbin, "volume", value, nullptr);
+    GstElement *filter = nullptr;
+    g_object_get(impl_->playbin, "audio-filter", &filter, nullptr);
+    if (filter && GST_IS_BIN(filter)) {
+        if (GstElement *limit = gst_bin_get_by_name(GST_BIN(filter), "lmp-limit")) {
+            const bool boost = !impl_->muted && impl_->volume > 100;
+            if (g_object_class_find_property(G_OBJECT_GET_CLASS(limit), "ratio")) {
+                g_object_set(limit, "ratio", boost ? 20.0 : 1.0, "threshold", 0.9, nullptr);
+            } else if (g_object_class_find_property(G_OBJECT_GET_CLASS(limit), "enabled")) {
+                g_object_set(limit, "enabled", boost, nullptr);
+            }
+            gst_object_unref(limit);
+        }
+    }
+    if (filter) {
+        gst_object_unref(filter);
+    }
 }
 
 void PlaybackEngine::setState(int state)
@@ -438,7 +467,8 @@ void PlaybackEngine::playFile(const QString &path)
         impl_->fadeTimer->disconnect();
         connect(impl_->fadeTimer, &QTimer::timeout, this, [this, target, steps] {
             ++impl_->fadeStep;
-            const double value = impl_->fadeStep >= steps ? target / 100.0 : (target / 100.0) * impl_->fadeStep / steps;
+            const double full = playbackGainForPercent(target);
+            const double value = impl_->fadeStep >= steps ? full : full * impl_->fadeStep / steps;
             if (impl_->playbin && !impl_->broken) {
                 g_object_set(impl_->playbin, "volume", value, nullptr);
             }
@@ -526,9 +556,37 @@ void PlaybackEngine::seek(qint64 positionMs)
     if (!impl_->playbin || impl_->state == 0) {
         return;
     }
-    gst_element_seek_simple(impl_->playbin, GST_FORMAT_TIME,
-                            static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT),
-                            positionMs * GST_MSECOND);
+    gst_element_seek(impl_->playbin, impl_->rate, GST_FORMAT_TIME,
+                     static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), GST_SEEK_TYPE_SET,
+                     positionMs * GST_MSECOND, GST_SEEK_TYPE_NONE, GST_CLOCK_TIME_NONE);
+}
+
+void PlaybackEngine::seekFast(qint64 positionMs)
+{
+    if (!impl_->playbin || impl_->state == 0) {
+        return;
+    }
+    gst_element_seek(impl_->playbin, impl_->rate, GST_FORMAT_TIME,
+                     static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT), GST_SEEK_TYPE_SET,
+                     qMax<qint64>(0, positionMs) * GST_MSECOND, GST_SEEK_TYPE_NONE, GST_CLOCK_TIME_NONE);
+}
+
+void PlaybackEngine::setPlaybackRate(double rate)
+{
+    impl_->rate = qBound(0.5, rate, 2.0);
+    if (!impl_->playbin || impl_->state == 0) {
+        return;
+    }
+    gint64 position = 0;
+    gst_element_query_position(impl_->playbin, GST_FORMAT_TIME, &position);
+    gst_element_seek(impl_->playbin, impl_->rate, GST_FORMAT_TIME,
+                     static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), GST_SEEK_TYPE_SET, position,
+                     GST_SEEK_TYPE_NONE, GST_CLOCK_TIME_NONE);
+}
+
+double PlaybackEngine::playbackRate() const
+{
+    return impl_->rate;
 }
 
 void PlaybackEngine::setGapless(bool enabled)
@@ -556,7 +614,7 @@ void PlaybackEngine::setOutputDevice(const QString &gstreamerSink)
 
 void PlaybackEngine::setVolume(int percent)
 {
-    impl_->volume = qBound(0, percent, 100);
+    impl_->volume = qBound(0, percent, 200);
     if (impl_->volume > 0) {
         impl_->muted = false;
     }

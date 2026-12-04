@@ -3,6 +3,7 @@
 
 #include "AlbumStrip.h"
 #include "Database.h"
+#include "Mpris.h"
 #include "PlaylistFixDialog.h"
 #include "Settings.h"
 #include "DeviceProbe.h"
@@ -128,6 +129,10 @@ private:
     void stepVisualization(int delta);
     void showVisualizationMenu(const QPoint &globalPosition);
     void toggleFullScreen();
+    void toggleVideoFullScreen();
+    void skipBy(qint64 deltaMs);
+    void playAdjacentVideo(int delta);
+    void positionVideoOverlay();
     void onSearchChanged(const QString &text);
     void updateSearchChrome();
     void filterSideLists();
@@ -186,6 +191,14 @@ private:
     Database db_;
     Settings preferences_;
     PlaybackEngine *player_ = nullptr;
+    MprisService *mpris_ = nullptr;
+    bool playingVideo_ = false;
+    bool centerVideo_ = false;
+    QString videoPath_;
+    QWidget *videoOverlay_ = nullptr;
+    QTimer *overlayTimer_ = nullptr;
+    bool videoFullscreen_ = false;
+    QByteArray splitterBeforeFull_;
     TransportBar *transport_ = nullptr;
     QTreeWidget *nav_ = nullptr;
     QTreeWidgetItem *deviceRoot_ = nullptr;

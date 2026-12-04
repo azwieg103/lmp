@@ -2,6 +2,8 @@
 
 #include "Settings.h"
 
+#include "Volume.h"
+
 #include <QFile>
 #include <QSettings>
 #include <QTemporaryFile>
@@ -44,7 +46,11 @@ Settings Settings::load(QSettings &store)
     Settings settings;
     settings.startupView = bounded(store.value(QStringLiteral("startupView"), 1), 1, 0, 1);
     settings.visualization = bounded(store.value(QStringLiteral("visualization"), 1), 1, 0, 6);
-    settings.volume = bounded(store.value(QStringLiteral("volume"), 80), 80, 0, 100);
+    settings.maxVolume = bounded(store.value(QStringLiteral("maxVolume"), 200), 200, 100, 200);
+    if (!volumeCeilingAllowed(settings.maxVolume)) {
+        settings.maxVolume = 200;
+    }
+    settings.volume = bounded(store.value(QStringLiteral("volume"), 80), 80, 0, settings.maxVolume);
     settings.shuffle = store.value(QStringLiteral("shuffle"), false).toBool();
     settings.repeatMode = bounded(store.value(QStringLiteral("repeat"), 0), 0, 0, 2);
     settings.crossfade = store.value(QStringLiteral("crossfade"), false).toBool();
@@ -121,6 +127,7 @@ void Settings::save(QSettings &store) const
     store.setValue(QStringLiteral("startupView"), settings.startupView);
     store.setValue(QStringLiteral("visualization"), settings.visualization);
     store.setValue(QStringLiteral("volume"), settings.volume);
+    store.setValue(QStringLiteral("maxVolume"), settings.maxVolume);
     store.setValue(QStringLiteral("shuffle"), settings.shuffle);
     store.setValue(QStringLiteral("repeat"), settings.repeatMode);
     store.setValue(QStringLiteral("crossfade"), settings.crossfade);
@@ -184,8 +191,11 @@ QStringList Settings::validate() const
     if (visualization < 0 || visualization > 6) {
         errors.append(QStringLiteral("Visualization must be one of the Now Playing styles."));
     }
-    if (volume < 0 || volume > 100) {
-        errors.append(QStringLiteral("Volume must be from 0 to 100."));
+    if (!volumeCeilingAllowed(maxVolume)) {
+        errors.append(QStringLiteral("Max volume must be 100, 125, 150, or 200 percent."));
+    }
+    if (volume < 0 || volume > maxVolume) {
+        errors.append(QStringLiteral("Volume must be from 0 up to the chosen maximum."));
     }
     if (repeatMode < 0 || repeatMode > 2) {
         errors.append(QStringLiteral("Repeat mode is off, all, or one."));
