@@ -11,11 +11,15 @@
 #include "SyncExecute.h"
 #include "SyncPlan.h"
 #include "TagReader.h"
+#include "Vehicle.h"
+#include "Visualizer.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QUrlQuery>
 #include <QtTest>
@@ -809,6 +813,226 @@ private slots:
     }
 };
 
+class TestVisualizer : public QObject {
+    Q_OBJECT
+private slots:
+    void silenceAndFullScale()
+    {
+        const QVector<float> silent = lmp::barLevels({-80.f, -90.f});
+        QVERIFY(qAbs(silent.at(0)) < 0.001f);
+        QVERIFY(qAbs(silent.at(1)) < 0.001f);
+        QVERIFY(qAbs(lmp::spectrumEnergy(silent)) < 0.001f);
+        QVERIFY(qAbs(lmp::barLevels({0.f}).first() - 1.f) < 0.001f);
+    }
+
+    void midpointIsHalf()
+    {
+        const float level = lmp::barLevels({-40.f}).first();
+        QVERIFY(level > 0.49f);
+        QVERIFY(level < 0.51f);
+        QVERIFY(qAbs(lmp::spectrumEnergy({0.25f, 0.75f}) - 0.5f) < 0.001f);
+    }
+
+    void emptyInputStaysEmpty()
+    {
+        QVERIFY(lmp::barLevels({}).isEmpty());
+        QVERIFY(qAbs(lmp::spectrumEnergy({})) < 0.001f);
+    }
+};
+
+class TestVehicle : public QObject {
+    Q_OBJECT
+private slots:
+    void leavesANormalPlanAlone()
+    {
+        lmp::TrackMeta track = song(QStringLiteral("The Band"), QStringLiteral("Debut"), 1, QStringLiteral("Song"));
+        track.artworkJpeg = QByteArray::fromHex("ffd8ffd9");
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("partner");
+        const lmp::SyncPlan built = lmp::buildSyncPlan({track}, {}, options);
+        lmp::VehicleProfile off;
+        const lmp::SyncPlan plan = lmp::applyVehicleProfile(built, off);
+        QCOMPARE(plan.playlists.size(), 1);
+        QCOMPARE(plan.artwork.size(), 2);
+        QCOMPARE(plan.relationshipFile, QString());
+    }
+
+    void flattensSplitsAndShortens()
+    {
+        QList<lmp::TrackMeta> tracks;
+        for (int number = 1; number <= 5; ++number) {
+            tracks.append(song(QStringLiteral("The Band"), QStringLiteral("Debut"), number,
+                               QStringLiteral("This Title Is Long %1").arg(number)));
+        }
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("partner");
+        lmp::SyncPlan plan = lmp::buildSyncPlan(tracks, {}, options);
+        lmp::VehicleProfile profile = lmp::typicalVehicleProfile();
+        profile.maxFilesPerFolder = 2;
+        profile.maxDepth = 3;
+        profile.maxNameLength = 16;
+        plan = lmp::applyVehicleProfile(plan, profile);
+        QCOMPARE(plan.copies.size(), 5);
+        QCOMPARE(plan.playlists.size(), 0);
+        QCOMPARE(plan.artwork.size(), 0);
+        QCOMPARE(plan.relationshipFile, QStringLiteral(".LMPSync.xml"));
+        QVERIFY(plan.orderDirectories);
+        QStringList paths;
+        for (const lmp::PlannedCopy &copy : plan.copies) {
+            paths.append(copy.relativePath);
+            QVERIFY2(!copy.relativePath.contains(QStringLiteral("This Title Is Long")), qPrintable(copy.relativePath));
+            const QStringList parts = copy.relativePath.split(QLatin1Char('/'));
+            QVERIFY(parts.size() <= 3);
+            for (const QString &part : parts) {
+                QVERIFY(part.size() <= 16);
+            }
+        }
+        QCOMPARE(paths.at(0), QStringLiteral("Music/The Band - Debut/01 This Titl.mp3"));
+        QCOMPARE(paths.at(1), QStringLiteral("Music/The Band - Debut/02 This Titl.mp3"));
+        QCOMPARE(paths.at(2), QStringLiteral("Music/The Band - D (2)/03 This Titl.mp3"));
+        QCOMPARE(paths.at(3), QStringLiteral("Music/The Band - D (2)/04 This Titl.mp3"));
+        QCOMPARE(paths.at(4), QStringLiteral("Music/The Band - D (3)/05 This Titl.mp3"));
+        QVERIFY(plan.notices.join(QLatin1Char(' ')).contains(QStringLiteral("Split")));
+    }
+
+    void warnsInsteadOfExceedingTheTrackCap()
+    {
+        QList<lmp::TrackMeta> tracks;
+        tracks.append(song(QStringLiteral("A"), QStringLiteral("One"), 1, QStringLiteral("Keep")));
+        tracks.append(song(QStringLiteral("B"), QStringLiteral("Two"), 1, QStringLiteral("Keep Too")));
+        tracks.append(song(QStringLiteral("C"), QStringLiteral("Three"), 1, QStringLiteral("Drop")));
+        tracks.append(song(QStringLiteral("D"), QStringLiteral("Four"), 1, QStringLiteral("Drop Too")));
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("partner");
+        lmp::VehicleProfile profile = lmp::typicalVehicleProfile();
+        profile.maxTracks = 2;
+        const lmp::SyncPlan plan = lmp::applyVehicleProfile(lmp::buildSyncPlan(tracks, {}, options), profile);
+        QCOMPARE(plan.copies.size(), 2);
+        QCOMPARE(plan.skipped.size(), 2);
+        QCOMPARE(plan.skipped.first().message, QStringLiteral("Exceeds vehicle limit"));
+        QCOMPARE(plan.copies.first().relativePath, QStringLiteral("Music/A/One/01 Keep.mp3"));
+        QCOMPARE(plan.copies.last().relativePath, QStringLiteral("Music/B/Two/01 Keep Too.mp3"));
+        QVERIFY(plan.notices.first().startsWith(QStringLiteral("Warning:")));
+    }
+
+    void writesHiddenRelationshipAndSkipsNonAudio()
+    {
+        QTemporaryDir library;
+        QTemporaryDir device;
+        QVERIFY(library.isValid());
+        QVERIFY(device.isValid());
+        const QString source = library.path() + QStringLiteral("/song.mp3");
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QByteArray(16, 'a'));
+        file.close();
+
+        lmp::TrackMeta track = song(QStringLiteral("The Band"), QStringLiteral("Debut"), 1, QStringLiteral("Song"));
+        track.sourcePath = source;
+        track.sizeBytes = 16;
+        track.artworkJpeg = QByteArray::fromHex("ffd8ffd9");
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("partner-car");
+        options.deviceName = QStringLiteral("Car");
+        lmp::SyncPlan plan = lmp::applyVehicleProfile(lmp::buildSyncPlan({track}, {}, options), lmp::strictVehicleProfile());
+        const lmp::SyncReport report = lmp::executeSyncPlan(device.path(), plan, {}, nullptr);
+        QCOMPARE(report.fatalError, QString());
+        QCOMPARE(report.copied, 1);
+        QVERIFY(QFile::exists(device.path() + QStringLiteral("/.LMPSync.xml")));
+        QVERIFY(!QFile::exists(device.path() + QStringLiteral("/WMPInfo.xml")));
+        QVERIFY(!QFile::exists(device.path() + QStringLiteral("/Playlists/Road.wpl")));
+        QVERIFY(!QFile::exists(device.path() + QStringLiteral("/Music/The Band - Debut/Folder.jpg")));
+        const lmp::ManifestLoad loaded = lmp::readManifest(device.path());
+        QVERIFY(loaded.exists);
+        QCOMPARE(loaded.manifest.partnershipId, QStringLiteral("partner-car"));
+        QCOMPARE(loaded.manifest.tracks.size(), 1);
+
+        QStringList created;
+        const QString folder = device.path() + QStringLiteral("/Music/The Band - Debut");
+        QVERIFY(lmp::orderDirectoryForPlayback(folder, {QStringLiteral("01 Song.mp3")}, nullptr, &created));
+        QCOMPARE(created, QStringList({QStringLiteral("01 Song.mp3")}));
+    }
+
+    void rewritesDirectoryEntriesInRequestedOrder()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        for (const char *name : {"c.mp3", "a.mp3", "b.mp3"}) {
+            QFile file(dir.path() + QLatin1Char('/') + QString::fromLatin1(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(name);
+        }
+        QStringList created;
+        QVERIFY(lmp::orderDirectoryForPlayback(dir.path(),
+                                               {QStringLiteral("a.mp3"), QStringLiteral("b.mp3"), QStringLiteral("c.mp3")},
+                                               nullptr, &created));
+        QCOMPARE(created, QStringList({QStringLiteral("a.mp3"), QStringLiteral("b.mp3"), QStringLiteral("c.mp3")}));
+        QVERIFY(QFile::exists(dir.path() + QStringLiteral("/b.mp3")));
+    }
+
+    void storesTheProfileAndUpgradesAnOlderDatabase()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + QStringLiteral("/library.db");
+        {
+            QSqlDatabase raw = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("vehicle-old"));
+            raw.setDatabaseName(path);
+            QVERIFY(raw.open());
+            QSqlQuery query(raw);
+            QVERIFY(query.exec(QStringLiteral(
+                "CREATE TABLE devices (volume_key TEXT PRIMARY KEY, display_name TEXT,"
+                " reserved_percent INTEGER NOT NULL DEFAULT 0, shuffle_what_syncs INTEGER NOT NULL DEFAULT 0,"
+                " auto_sync INTEGER NOT NULL DEFAULT 0, partnership_id TEXT, mount_hint TEXT)")));
+            QVERIFY(query.exec(QStringLiteral("INSERT INTO devices(volume_key, display_name) VALUES ('OLD', 'Legacy')")));
+            raw.close();
+        }
+        QSqlDatabase::removeDatabase(QStringLiteral("vehicle-old"));
+
+        lmp::Database db;
+        QString error;
+        QVERIFY2(db.open(path, &error), qPrintable(error));
+        lmp::DeviceRecord legacy = db.device(QStringLiteral("OLD"));
+        QCOMPARE(legacy.displayName, QStringLiteral("Legacy"));
+        QVERIFY(!legacy.vehicleEnabled);
+        QCOMPARE(legacy.vehicleMaxTracks, 2500);
+
+        lmp::DeviceRecord device;
+        device.volumeKey = QStringLiteral("CAR");
+        device.displayName = QStringLiteral("Head unit");
+        lmp::storeVehicleProfile(device, lmp::strictVehicleProfile());
+        QVERIFY(db.saveDevice(device));
+        const lmp::DeviceRecord loaded = db.device(QStringLiteral("CAR"));
+        QVERIFY(loaded.vehicleEnabled);
+        QCOMPARE(loaded.vehicleMaxFiles, 255);
+        QCOMPARE(loaded.vehicleMaxFolders, 255);
+        QCOMPARE(loaded.vehicleMaxTracks, 999);
+        QCOMPARE(loaded.vehicleMaxDepth, 3);
+        QCOMPARE(loaded.vehicleMaxName, 32);
+        QVERIFY(loaded.vehicleSkipPlaylists);
+        QVERIFY(loaded.vehicleHideRelationship);
+    }
+
+private:
+    static lmp::TrackMeta song(const QString &artist, const QString &album, int number, const QString &title)
+    {
+        lmp::TrackMeta track;
+        track.libraryKey = artist + QLatin1Char('/') + album + QLatin1Char('/') + QString::number(number);
+        track.sourcePath = QStringLiteral("/music/") + track.libraryKey + QStringLiteral(".mp3");
+        track.title = title;
+        track.artist = artist;
+        track.albumArtist = artist;
+        track.album = album;
+        track.trackNumber = number;
+        track.extension = QStringLiteral("mp3");
+        track.sizeBytes = 1000;
+        track.sourceMtime = 10;
+        track.playlistName = QStringLiteral("Road");
+        track.playlistPriority = 0;
+        track.orderInPlaylist = number;
+        return track;
+    }
+};
+
 int main(int argc, char **argv)
 {
     // Qt 6.10 refuses QSqlDatabase unless a QCoreApplication already exists.
@@ -828,6 +1052,10 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&devices, argc, argv);
     TestCoverArt covers;
     status |= QTest::qExec(&covers, argc, argv);
+    TestVehicle vehicle;
+    status |= QTest::qExec(&vehicle, argc, argv);
+    TestVisualizer visualizer;
+    status |= QTest::qExec(&visualizer, argc, argv);
     return status;
 }
 

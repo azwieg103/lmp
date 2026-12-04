@@ -89,5 +89,7 @@ fi
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.1.0-1
 - Look up missing album covers from MusicBrainz and the Cover Art Archive.
 - Brand the player with the Zwiegnet logo and a cohesive blue chrome.
+- Add a per-device car stereo sync profile so a stick stays inside common head-unit index limits.
+- Add a Now Playing visualization view driven by the GStreamer spectrum element.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.0.0-1
 - Initial Enterprise Linux 10 package.

@@ -27,12 +27,14 @@ set(LMP_CORE_SOURCES
     src/core/Manifest.cpp
     src/core/SyncPlan.cpp
     src/core/SyncExecute.cpp
+    src/core/Vehicle.cpp
     src/core/Paths.cpp
     src/core/DeviceProbe.cpp
     src/core/TagReader.cpp
     src/core/Scanner.cpp
     src/core/Database.cpp
     src/core/CoverArt.cpp
+    src/core/Visualizer.cpp
 )
 
 add_library(lmp-core STATIC ${LMP_CORE_SOURCES})
@@ -46,6 +48,7 @@ set(LMP_APP_SOURCES
     src/app/TransportBar.cpp
     src/app/Dialogs.cpp
     src/app/CoverArtService.cpp
+    src/app/NowPlayingView.cpp
     src/app/MainWindow.cpp
     data/lmp.qrc
 )

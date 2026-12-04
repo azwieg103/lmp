@@ -6,6 +6,7 @@
 namespace lmp {
 
 ManifestLoad readManifest(const QString &deviceRoot);
-bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString *error);
+bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString *error,
+                   const QString &fileName = QStringLiteral("WMPInfo.xml"));
 
 } // namespace lmp

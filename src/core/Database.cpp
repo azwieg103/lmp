@@ -6,6 +6,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QSet>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
@@ -99,7 +100,17 @@ bool Database::open(const QString &filePath, QString *error)
         " shuffle_what_syncs INTEGER NOT NULL DEFAULT 0,"
         " auto_sync INTEGER NOT NULL DEFAULT 0,"
         " partnership_id TEXT,"
-        " mount_hint TEXT)",
+        " mount_hint TEXT,"
+        " vehicle_enabled INTEGER NOT NULL DEFAULT 0,"
+        " vehicle_max_files INTEGER NOT NULL DEFAULT 255,"
+        " vehicle_max_folders INTEGER NOT NULL DEFAULT 512,"
+        " vehicle_max_tracks INTEGER NOT NULL DEFAULT 2500,"
+        " vehicle_max_depth INTEGER NOT NULL DEFAULT 8,"
+        " vehicle_max_name INTEGER NOT NULL DEFAULT 64,"
+        " vehicle_skip_playlists INTEGER NOT NULL DEFAULT 1,"
+        " vehicle_skip_artwork INTEGER NOT NULL DEFAULT 1,"
+        " vehicle_hide_relationship INTEGER NOT NULL DEFAULT 1,"
+        " vehicle_sort INTEGER NOT NULL DEFAULT 1)",
         "CREATE TABLE IF NOT EXISTS device_playlists ("
         " volume_key TEXT NOT NULL,"
         " playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,"
@@ -111,6 +122,39 @@ bool Database::open(const QString &filePath, QString *error)
     };
     for (const char *sql : statements) {
         if (!query.exec(QString::fromUtf8(sql))) {
+            if (error) {
+                *error = query.lastError().text();
+            }
+            return false;
+        }
+    }
+    QSet<QString> deviceColumns;
+    if (!query.exec(QStringLiteral("PRAGMA table_info(devices)"))) {
+        if (error) {
+            *error = query.lastError().text();
+        }
+        return false;
+    }
+    while (query.next()) {
+        deviceColumns.insert(query.value(1).toString());
+    }
+    const QList<QPair<QString, QString>> added = {
+        {QStringLiteral("vehicle_enabled"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+        {QStringLiteral("vehicle_max_files"), QStringLiteral("INTEGER NOT NULL DEFAULT 255")},
+        {QStringLiteral("vehicle_max_folders"), QStringLiteral("INTEGER NOT NULL DEFAULT 512")},
+        {QStringLiteral("vehicle_max_tracks"), QStringLiteral("INTEGER NOT NULL DEFAULT 2500")},
+        {QStringLiteral("vehicle_max_depth"), QStringLiteral("INTEGER NOT NULL DEFAULT 8")},
+        {QStringLiteral("vehicle_max_name"), QStringLiteral("INTEGER NOT NULL DEFAULT 64")},
+        {QStringLiteral("vehicle_skip_playlists"), QStringLiteral("INTEGER NOT NULL DEFAULT 1")},
+        {QStringLiteral("vehicle_skip_artwork"), QStringLiteral("INTEGER NOT NULL DEFAULT 1")},
+        {QStringLiteral("vehicle_hide_relationship"), QStringLiteral("INTEGER NOT NULL DEFAULT 1")},
+        {QStringLiteral("vehicle_sort"), QStringLiteral("INTEGER NOT NULL DEFAULT 1")},
+    };
+    for (const auto &column : added) {
+        if (deviceColumns.contains(column.first)) {
+            continue;
+        }
+        if (!query.exec(QStringLiteral("ALTER TABLE devices ADD COLUMN %1 %2").arg(column.first, column.second))) {
             if (error) {
                 *error = query.lastError().text();
             }
@@ -654,11 +698,20 @@ bool Database::saveDevice(const DeviceRecord &device)
     QSqlQuery query(db_);
     query.prepare(QStringLiteral(
         "INSERT INTO devices(volume_key, display_name, reserved_percent, shuffle_what_syncs, auto_sync,"
-        " partnership_id, mount_hint) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        " partnership_id, mount_hint, vehicle_enabled, vehicle_max_files, vehicle_max_folders,"
+        " vehicle_max_tracks, vehicle_max_depth, vehicle_max_name, vehicle_skip_playlists,"
+        " vehicle_skip_artwork, vehicle_hide_relationship, vehicle_sort)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         " ON CONFLICT(volume_key) DO UPDATE SET"
         " display_name = excluded.display_name, reserved_percent = excluded.reserved_percent,"
         " shuffle_what_syncs = excluded.shuffle_what_syncs, auto_sync = excluded.auto_sync,"
-        " partnership_id = excluded.partnership_id, mount_hint = excluded.mount_hint"));
+        " partnership_id = excluded.partnership_id, mount_hint = excluded.mount_hint,"
+        " vehicle_enabled = excluded.vehicle_enabled, vehicle_max_files = excluded.vehicle_max_files,"
+        " vehicle_max_folders = excluded.vehicle_max_folders, vehicle_max_tracks = excluded.vehicle_max_tracks,"
+        " vehicle_max_depth = excluded.vehicle_max_depth, vehicle_max_name = excluded.vehicle_max_name,"
+        " vehicle_skip_playlists = excluded.vehicle_skip_playlists,"
+        " vehicle_skip_artwork = excluded.vehicle_skip_artwork,"
+        " vehicle_hide_relationship = excluded.vehicle_hide_relationship, vehicle_sort = excluded.vehicle_sort"));
     query.addBindValue(device.volumeKey);
     query.addBindValue(device.displayName);
     query.addBindValue(device.reservedPercent);
@@ -666,6 +719,16 @@ bool Database::saveDevice(const DeviceRecord &device)
     query.addBindValue(device.autoSync ? 1 : 0);
     query.addBindValue(device.partnershipId);
     query.addBindValue(device.mountHint);
+    query.addBindValue(device.vehicleEnabled ? 1 : 0);
+    query.addBindValue(device.vehicleMaxFiles);
+    query.addBindValue(device.vehicleMaxFolders);
+    query.addBindValue(device.vehicleMaxTracks);
+    query.addBindValue(device.vehicleMaxDepth);
+    query.addBindValue(device.vehicleMaxName);
+    query.addBindValue(device.vehicleSkipPlaylists ? 1 : 0);
+    query.addBindValue(device.vehicleSkipArtwork ? 1 : 0);
+    query.addBindValue(device.vehicleHideRelationship ? 1 : 0);
+    query.addBindValue(device.vehicleSort ? 1 : 0);
     return query.exec();
 }
 
@@ -674,7 +737,9 @@ DeviceRecord Database::device(const QString &volumeKey) const
     DeviceRecord device;
     QSqlQuery query(db_);
     query.prepare(QStringLiteral(
-        "SELECT volume_key, display_name, reserved_percent, shuffle_what_syncs, auto_sync, partnership_id, mount_hint"
+        "SELECT volume_key, display_name, reserved_percent, shuffle_what_syncs, auto_sync, partnership_id, mount_hint,"
+        " vehicle_enabled, vehicle_max_files, vehicle_max_folders, vehicle_max_tracks, vehicle_max_depth,"
+        " vehicle_max_name, vehicle_skip_playlists, vehicle_skip_artwork, vehicle_hide_relationship, vehicle_sort"
         " FROM devices WHERE volume_key = ?"));
     query.addBindValue(volumeKey);
     if (query.exec() && query.next()) {
@@ -685,6 +750,16 @@ DeviceRecord Database::device(const QString &volumeKey) const
         device.autoSync = query.value(4).toInt() != 0;
         device.partnershipId = query.value(5).toString();
         device.mountHint = query.value(6).toString();
+        device.vehicleEnabled = query.value(7).toInt() != 0;
+        device.vehicleMaxFiles = query.value(8).toInt();
+        device.vehicleMaxFolders = query.value(9).toInt();
+        device.vehicleMaxTracks = query.value(10).toInt();
+        device.vehicleMaxDepth = query.value(11).toInt();
+        device.vehicleMaxName = query.value(12).toInt();
+        device.vehicleSkipPlaylists = query.value(13).toInt() != 0;
+        device.vehicleSkipArtwork = query.value(14).toInt() != 0;
+        device.vehicleHideRelationship = query.value(15).toInt() != 0;
+        device.vehicleSort = query.value(16).toInt() != 0;
     }
     return device;
 }

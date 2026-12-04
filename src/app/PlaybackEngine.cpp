@@ -45,10 +45,16 @@ void PlaybackEngine::ensurePipeline()
         emit errorOccurred(QStringLiteral("GStreamer playbin is not available."));
         return;
     }
+    if (GstElement *spectrum = gst_element_factory_make("spectrum", "lmp-spectrum")) {
+        g_object_set(spectrum, "bands", 64, "threshold", -80, "interval", static_cast<guint64>(80 * GST_MSECOND),
+                     "post-messages", TRUE, "message-magnitude", TRUE, nullptr);
+        g_object_set(impl_->playbin, "audio-filter", spectrum, nullptr);
+        gst_object_unref(spectrum);
+    }
     applyVolume();
     auto *busTimer = new QTimer(this);
     connect(busTimer, &QTimer::timeout, this, &PlaybackEngine::pollBus);
-    busTimer->start(100);
+    busTimer->start(40);
     auto *positionTimer = new QTimer(this);
     connect(positionTimer, &QTimer::timeout, this, &PlaybackEngine::pollPosition);
     positionTimer->start(200);
@@ -191,6 +197,31 @@ void PlaybackEngine::pollBus()
         case GST_MESSAGE_EOS:
             emit endOfStream();
             break;
+        case GST_MESSAGE_ELEMENT: {
+            const GstStructure *structure = gst_message_get_structure(message);
+            if (!structure || !gst_structure_has_name(structure, "spectrum")) {
+                break;
+            }
+            const GValue *magnitudes = gst_structure_get_value(structure, "magnitude");
+            if (!magnitudes || !GST_VALUE_HOLDS_LIST(magnitudes)) {
+                break;
+            }
+            const guint count = gst_value_list_get_size(magnitudes);
+            QVector<float> values;
+            values.reserve(static_cast<int>(count));
+            for (guint i = 0; i < count; ++i) {
+                const GValue *entry = gst_value_list_get_value(magnitudes, i);
+                if (G_VALUE_HOLDS_FLOAT(entry)) {
+                    values.append(g_value_get_float(entry));
+                } else if (G_VALUE_HOLDS_DOUBLE(entry)) {
+                    values.append(static_cast<float>(g_value_get_double(entry)));
+                }
+            }
+            if (!values.isEmpty()) {
+                emit spectrumUpdated(values);
+            }
+            break;
+        }
         default:
             break;
         }

@@ -20,6 +20,7 @@ class QLabel;
 class QLineEdit;
 class QProgressBar;
 class QPushButton;
+class QStackedWidget;
 class QTableWidget;
 class QTimer;
 class QTreeWidget;
@@ -28,6 +29,7 @@ class QTreeWidgetItem;
 namespace lmp {
 
 class CoverArtService;
+class NowPlayingView;
 class PlaybackEngine;
 class TransportBar;
 
@@ -67,6 +69,8 @@ private:
     void setStatus(const QString &text);
     QString artworkFile(const QByteArray &bytes) const;
     void onNavChanged();
+    void showNowPlaying();
+    void showLibrary();
     void onSearchChanged(const QString &text);
     void playPause();
     void stop();
@@ -119,6 +123,8 @@ private:
     QLabel *emptyLabel_ = nullptr;
     QLabel *libraryCover_ = nullptr;
     QLabel *nowPlayingCover_ = nullptr;
+    NowPlayingView *nowPlaying_ = nullptr;
+    QStackedWidget *centerStack_ = nullptr;
     CoverArtService *covers_ = nullptr;
     QTableWidget *tracks_ = nullptr;
     QTableWidget *playList_ = nullptr;
@@ -137,6 +143,11 @@ private:
     QAction *repeatOffAction_ = nullptr;
     QAction *repeatAllAction_ = nullptr;
     QAction *repeatOneAction_ = nullptr;
+    QAction *vizAlbumAction_ = nullptr;
+    QAction *vizBarsAction_ = nullptr;
+    QAction *vizAlchemyAction_ = nullptr;
+    bool nowPlayingActive_ = false;
+    QString nowPlayingTitle_;
 
     ViewMode mode_ = ViewMode::All;
     QString filter_;

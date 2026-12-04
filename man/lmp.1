@@ -54,8 +54,32 @@ and
 .I AlbumArtSmall.jpg
 next to that album's files. Device sync writes those same two names into the album folder on the device.
 .PP
-Double-click a track to play it. The Play tab shows the current queue and its cover. Shuffle
+Double-click a track to play it. The center pane switches to
+.B "Now Playing" ,
+the graphics window. The Play tab still shows the current queue and its cover. Shuffle
 and repeat on the playback bar apply to that queue, not to device sync.
+.PP
+.B "View > Now Playing"
+and
+.B "View > Library"
+switch the center pane.
+.B "View > Visualizations"
+chooses
+.B "Album art"
+(visualization off),
+.B "Bars and Waves"
+(the default), or
+.BR Alchemy .
+Bars, waves, and Alchemy are drawn from GStreamer's spectrum element in
+.B gstreamer1-plugins-good ,
+using the blue window colors and the Zwiegnet green
+.BR #11E365 .
+The choice is stored as
+.I visualization
+in
+.IR lmp.conf .
+.B "View > Library"
+or a click in the navigation pane leaves Now Playing without stopping playback.
 .PP
 Drag tracks onto the Sync tab, or choose
 .B Set Up Sync
@@ -98,6 +122,11 @@ Windows Media Playlist files written for each synced playlist.
 .TP
 .I <device>/WMPInfo.xml
 Sync relationship. LMP deletes only files recorded here.
+.TP
+.I <device>/.LMPSync.xml
+Same relationship, written when
+.B Vehicle / car stereo compatibility
+is on for that device. The dot name and, on FAT, the hidden attribute keep it out of players that index every file. LMP reads either name.
 .SH ENVIRONMENT
 .TP
 .B XDG_DATA_HOME
@@ -136,6 +165,27 @@ are left in place.
 The full mapping, including deliberate differences from Windows Media Player,
 is in the project
 .BR README.md .
+.SH VEHICLE
+.B Set Up Sync
+has a
+.B Vehicle / car stereo compatibility
+profile for head units that reject a Windows Media Player stick with a max-index or too-many-files error. It is off until enabled, and it is stored with the device.
+.PP
+The
+.B Typical
+preset allows 255 files in a folder, 512 folders, 2500 tracks, 8 folder levels, and 64-character names.
+.B Strict
+is 255 files, 255 folders, 999 tracks, 3 levels, and 32-character names.
+.B Large
+is 255 files, 999 folders, and 9999 tracks, with the Typical depth and name length. A zero in a numeric field means that one cap is not applied.
+.PP
+Albums with too many files are split
+.RI ( "Album (2)" ).
+Paths deeper than the limit are flattened. Names are shortened. Playlists and album art are left off the device because head units count them as indexed files. Audio is written in playback order and each folder is rewritten in that order, which is the order a FAT head unit walks. Format the stick FAT32; exFAT and NTFS are invisible to many units, and LMP does not reformat the drive.
+.PP
+Tracks that still do not fit are not copied. The sync list shows
+.B Exceeds vehicle limit
+and the status bar warns with the cap that was hit.
 .SH EXIT STATUS
 .TP
 .B 0

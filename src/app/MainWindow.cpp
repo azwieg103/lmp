@@ -3,13 +3,16 @@
 #include "MainWindow.h"
 
 #include "CoverArtService.h"
+#include "NowPlayingView.h"
 #include "Dialogs.h"
 #include "Manifest.h"
 #include "Paths.h"
 #include "PlaybackEngine.h"
 #include "Playlists.h"
+#include "SyncExecute.h"
 #include "SyncPlan.h"
 #include "TagReader.h"
+#include "Vehicle.h"
 #include "TransportBar.h"
 
 #include <QActionGroup>
@@ -51,6 +54,7 @@
 #include <QSettings>
 #include <QShortcut>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -295,6 +299,10 @@ QStringList blockedFiles(const QString &root, const Manifest &manifest, qint64 *
     if (relationship.isFile()) {
         bytes += relationship.size();
     }
+    const QFileInfo hiddenRelationship(root + QStringLiteral("/.LMPSync.xml"));
+    if (hiddenRelationship.isFile()) {
+        bytes += hiddenRelationship.size();
+    }
     if (managedBytes) {
         *managedBytes = bytes;
     }
@@ -303,7 +311,8 @@ QStringList blockedFiles(const QString &root, const Manifest &manifest, qint64 *
     while (iterator.hasNext()) {
         const QString full = iterator.next();
         const QString relative = QDir::cleanPath(QDir(root).relativeFilePath(full));
-        if (relative.compare(QLatin1String("WMPInfo.xml"), Qt::CaseInsensitive) == 0) {
+        if (relative.compare(QLatin1String("WMPInfo.xml"), Qt::CaseInsensitive) == 0
+            || relative.compare(QLatin1String(".LMPSync.xml"), Qt::CaseInsensitive) == 0) {
             continue;
         }
         if (!managed.contains(relative.toLower())) {
@@ -319,7 +328,10 @@ SyncReport runSyncJob(const QString &root, const QList<TrackMeta> &tracks, const
     qint64 managed = 0;
     options.blockedRelativePaths = blockedFiles(root, manifest, &managed);
     options.unmanagedBytes = usedBytes > managed ? usedBytes - managed : 0;
-    const SyncPlan plan = buildSyncPlan(tracks, manifest, options);
+    SyncPlan plan = buildSyncPlan(tracks, manifest, options);
+    if (options.vehicle.enabled && plan.fatalError.isEmpty()) {
+        plan = applyVehicleProfile(std::move(plan), options.vehicle);
+    }
     if (!plan.fatalError.isEmpty()) {
         SyncReport report;
         report.fatalError = plan.fatalError;
@@ -352,6 +364,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(player_, &PlaybackEngine::stateChanged, this, &MainWindow::onState);
     connect(player_, &PlaybackEngine::endOfStream, this, &MainWindow::onPlaybackEnded);
     connect(player_, &PlaybackEngine::errorOccurred, this, &MainWindow::onPlayerError);
+    connect(player_, &PlaybackEngine::spectrumUpdated, nowPlaying_, &NowPlayingView::setMagnitudes);
     connect(&scanWatcher_, &QFutureWatcher<QList<ScanResult>>::finished, this, [this] {
         if (closing_) {
             return;
@@ -554,8 +567,8 @@ void MainWindow::buildUi()
     libraryCover_->setFixedSize(160, 160);
     libraryCover_->setAlignment(Qt::AlignCenter);
     libraryCover_->setText(QStringLiteral("No art"));
-    auto *center = new QWidget(this);
-    auto *centerLayout = new QVBoxLayout(center);
+    auto *libraryPage = new QWidget(this);
+    auto *centerLayout = new QVBoxLayout(libraryPage);
     centerLayout->setContentsMargins(0, 0, 0, 0);
     centerLayout->addWidget(search_);
     centerLayout->addWidget(libraryCover_, 0, Qt::AlignLeft);
@@ -563,9 +576,14 @@ void MainWindow::buildUi()
     centerLayout->addWidget(tracks_, 1);
     centerLayout->addLayout(libraryButtons);
 
+    nowPlaying_ = new NowPlayingView(this);
+    centerStack_ = new QStackedWidget(this);
+    centerStack_->addWidget(libraryPage);
+    centerStack_->addWidget(nowPlaying_);
+
     auto *splitter = new QSplitter(this);
     splitter->addWidget(nav_);
-    splitter->addWidget(center);
+    splitter->addWidget(centerStack_);
     splitter->addWidget(tabs);
     splitter->setStretchFactor(1, 1);
 
@@ -748,6 +766,29 @@ void MainWindow::buildMenus()
     file->addAction(QStringLiteral("E&xit"), QKeySequence::Quit, this, &QWidget::close);
 
     auto *view = menuBar()->addMenu(QStringLiteral("&View"));
+    view->addAction(QStringLiteral("Now &Playing"), this, &MainWindow::showNowPlaying);
+    view->addAction(QStringLiteral("&Library"), this, &MainWindow::showLibrary);
+    view->addSeparator();
+    auto *visualizations = view->addMenu(QStringLiteral("Visuali&zations"));
+    auto *visualizationGroup = new QActionGroup(this);
+    vizAlbumAction_ = visualizations->addAction(QStringLiteral("&Album art"));
+    vizBarsAction_ = visualizations->addAction(QStringLiteral("&Bars and Waves"));
+    vizAlchemyAction_ = visualizations->addAction(QStringLiteral("&Alchemy"));
+    for (QAction *action : {vizAlbumAction_, vizBarsAction_, vizAlchemyAction_}) {
+        action->setCheckable(true);
+        visualizationGroup->addAction(action);
+    }
+    vizBarsAction_->setChecked(true);
+    connect(vizAlbumAction_, &QAction::triggered, this, [this] {
+        nowPlaying_->setStyle(NowPlayingView::Style::AlbumArt);
+    });
+    connect(vizBarsAction_, &QAction::triggered, this, [this] {
+        nowPlaying_->setStyle(NowPlayingView::Style::BarsAndWaves);
+    });
+    connect(vizAlchemyAction_, &QAction::triggered, this, [this] {
+        nowPlaying_->setStyle(NowPlayingView::Style::Alchemy);
+    });
+    view->addSeparator();
     view->addAction(QStringLiteral("&Refresh library"), this, &MainWindow::rescan);
 
     auto *play = menuBar()->addMenu(QStringLiteral("&Play"));
@@ -805,6 +846,17 @@ void MainWindow::loadSettings()
     if (shuffleAction_) {
         shuffleAction_->setChecked(shuffle_);
     }
+    const int visualization = settings.value(QStringLiteral("visualization"), 1).toInt();
+    if (visualization == 0) {
+        vizAlbumAction_->setChecked(true);
+        nowPlaying_->setStyle(NowPlayingView::Style::AlbumArt);
+    } else if (visualization == 2) {
+        vizAlchemyAction_->setChecked(true);
+        nowPlaying_->setStyle(NowPlayingView::Style::Alchemy);
+    } else {
+        vizBarsAction_->setChecked(true);
+        nowPlaying_->setStyle(NowPlayingView::Style::BarsAndWaves);
+    }
 }
 
 void MainWindow::saveSettings()
@@ -815,6 +867,13 @@ void MainWindow::saveSettings()
     settings.setValue(QStringLiteral("volume"), player_->volume());
     settings.setValue(QStringLiteral("shuffle"), shuffle_);
     settings.setValue(QStringLiteral("repeat"), repeatMode_);
+    int visualization = 1;
+    if (vizAlbumAction_ && vizAlbumAction_->isChecked()) {
+        visualization = 0;
+    } else if (vizAlchemyAction_ && vizAlchemyAction_->isChecked()) {
+        visualization = 2;
+    }
+    settings.setValue(QStringLiteral("visualization"), visualization);
 }
 
 void MainWindow::openLibrary()
@@ -1051,14 +1110,35 @@ void MainWindow::reloadTracks()
     }
     tracks_->resizeColumnsToContents();
     emptyLabel_->setVisible(rows.isEmpty());
+    if (nowPlayingActive_) {
+        header_->setText(nowPlayingTitle_.isEmpty() ? QStringLiteral("Now Playing") : nowPlayingTitle_);
+    }
     refreshCover();
     if (!syncing_) {
         setStatus(QStringLiteral("%1 tracks in the library").arg(db_.allTracks().size()));
     }
 }
 
+void MainWindow::showNowPlaying()
+{
+    nowPlayingActive_ = true;
+    centerStack_->setCurrentWidget(nowPlaying_);
+    header_->setText(nowPlayingTitle_.isEmpty() ? QStringLiteral("Now Playing") : nowPlayingTitle_);
+}
+
+void MainWindow::showLibrary()
+{
+    nowPlayingActive_ = false;
+    centerStack_->setCurrentIndex(0);
+    reloadTracks();
+}
+
 void MainWindow::onNavChanged()
 {
+    nowPlayingActive_ = false;
+    if (centerStack_) {
+        centerStack_->setCurrentIndex(0);
+    }
     QTreeWidgetItem *item = nav_->currentItem();
     if (!item) {
         return;
@@ -1161,11 +1241,22 @@ void MainWindow::playCurrent()
         return;
     }
     player_->playFile(item.path);
-    header_->setText(item.artist.isEmpty() ? item.title : item.artist + QStringLiteral(" — ") + item.title);
-    const QString art = item.trackId > 0 ? db_.track(item.trackId).artworkPath : QString();
+    nowPlayingTitle_ = item.artist.isEmpty() ? item.title : item.artist + QStringLiteral(" — ") + item.title;
+    header_->setText(nowPlayingTitle_);
+    if (nowPlaying_) {
+        nowPlaying_->setTrack(item.title, item.artist);
+        QPixmap cover;
+        const QString art = item.trackId > 0 ? db_.track(item.trackId).artworkPath : QString();
+        if (!art.isEmpty()) {
+            cover.load(art);
+        }
+        nowPlaying_->setAlbumArt(cover);
+    }
+    showNowPlaying();
     QPixmap playing;
-    if (!art.isEmpty()) {
-        playing.load(art);
+    const QString sideArt = item.trackId > 0 ? db_.track(item.trackId).artworkPath : QString();
+    if (!sideArt.isEmpty()) {
+        playing.load(sideArt);
     }
     if (playing.isNull()) {
         nowPlayingCover_->setPixmap({});
@@ -1288,6 +1379,9 @@ void MainWindow::playPause()
 void MainWindow::stop()
 {
     player_->stop();
+    if (nowPlaying_) {
+        nowPlaying_->setMagnitudes({});
+    }
 }
 
 void MainWindow::next()
@@ -1629,6 +1723,7 @@ void MainWindow::setupSync()
     device.reservedPercent = setup.reservedPercent;
     device.shuffleWhatSyncs = setup.shuffleWhatSyncs;
     device.autoSync = setup.autoSync;
+    storeVehicleProfile(device, setup.vehicle);
     device.mountHint = volume.mountPoint;
     db_.saveDevice(device);
     QList<QPair<qint64, int>> ordered;
@@ -1747,6 +1842,7 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks)
     options.partnershipId = device.partnershipId;
     options.deviceName = device.displayName;
     options.takeOver = takeOver;
+    options.vehicle = vehicleProfileFromDevice(device);
     pendingDeviceKey_ = volume.volumeKey;
     pendingPartnership_ = device.partnershipId;
     syncing_ = true;
@@ -1807,12 +1903,26 @@ void MainWindow::applySyncResult()
     if (!report.fatalError.isEmpty()) {
         QMessageBox::warning(this, QStringLiteral("Sync"), report.fatalError);
     }
-    setStatus(QStringLiteral("Sync finished. %1 copied, %2 already on device, %3 removed, %4 will not fit, %5 errors.")
-                  .arg(report.copied)
-                  .arg(report.unchanged)
-                  .arg(report.removed)
-                  .arg(report.skipped)
-                  .arg(report.errors));
+    QString summary = QStringLiteral("Sync finished. %1 copied, %2 already on device, %3 removed, %4 will not fit, %5 errors.")
+                          .arg(report.copied)
+                          .arg(report.unchanged)
+                          .arg(report.removed)
+                          .arg(report.skipped)
+                          .arg(report.errors);
+    if (!report.notices.isEmpty()) {
+        summary += QLatin1Char(' ');
+        summary += report.notices.join(QLatin1Char(' '));
+    }
+    setStatus(summary);
+    QStringList warnings;
+    for (const QString &notice : report.notices) {
+        if (notice.startsWith(QLatin1String("Warning:"))) {
+            warnings.append(notice);
+        }
+    }
+    if (!warnings.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("Car stereo limit"), warnings.join(QStringLiteral("\n\n")));
+    }
     updateSpaceLabel();
     if (mode_ == ViewMode::Device) {
         reloadTracks();

@@ -48,6 +48,16 @@ struct DeviceRecord {
     bool autoSync = false;
     QString partnershipId;
     QString mountHint;
+    bool vehicleEnabled = false;
+    int vehicleMaxFiles = 255;
+    int vehicleMaxFolders = 512;
+    int vehicleMaxTracks = 2500;
+    int vehicleMaxDepth = 8;
+    int vehicleMaxName = 64;
+    bool vehicleSkipPlaylists = true;
+    bool vehicleSkipArtwork = true;
+    bool vehicleHideRelationship = true;
+    bool vehicleSort = true;
 };
 
 struct DevicePlaylistRecord {

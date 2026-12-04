@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QVector>
 #include <QtGlobal>
 
 namespace lmp {
@@ -32,6 +33,7 @@ signals:
     void stateChanged(int state);
     void endOfStream();
     void errorOccurred(const QString &message);
+    void spectrumUpdated(const QVector<float> &magnitudeDb);
 
 private:
     void ensurePipeline();

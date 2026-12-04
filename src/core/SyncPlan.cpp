@@ -82,6 +82,8 @@ QString syncStatusText(SyncStatus status)
         return QStringLiteral("Removed from device");
     case SyncStatus::SkippedNoSpace:
         return QStringLiteral("Will not fit");
+    case SyncStatus::ExceedsVehicleLimit:
+        return QStringLiteral("Exceeds vehicle limit");
     case SyncStatus::Error:
         return QStringLiteral("Error");
     }

@@ -32,6 +32,7 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 - Missing covers can be filled from MusicBrainz and the Cover Art Archive. See below.
 - The library is a SQLite database at `$XDG_DATA_HOME/lmp/library.db` (normally `~/.local/share/lmp/library.db`).
 - Playback controls: play/pause, stop, previous, next, seek, volume, mute, shuffle, and repeat (off, all, one).
+- Now Playing fills the library pane when playback starts. **View → Visualizations** chooses Album art, Bars and Waves, or Alchemy. Bars and Waves is the default. See below.
 - Playlists: create, rename, reorder, delete, and add from the library. Import and export `.wpl`, `.m3u`, and `.m3u8` (UTF-8, UTF-8 with BOM, and UTF-16, which is what some Windows Media Player exports use).
 - USB mass-storage sync, described below.
 - A Burn tab that holds a list. Disc burning itself is not implemented; the list can be exported as M3U.
@@ -62,13 +63,13 @@ This is the Windows Media Player 11/12 mass-storage sync model, as documented by
 | Reserve space | A percentage of capacity, the same quantity as `IWMPSyncDevice2` `PercentSpaceReserved`. The slider is on **Set Up Sync** |
 | Priority when the set does not fit | Lower priority number is synced first (the top of the list). Items that do not fit are skipped and later, smaller items can still be copied. Their status is **Will not fit** |
 | Shuffle what syncs | When the selection does not fit, membership is a random subset that fills the budget. When it does fit, everything is synced |
-| Progress | The Sync list shows **Synchronized to device**, **Removed from device**, **Will not fit**, or an error. The progress bar follows bytes copied. The status bar reports copied, unchanged, removed, skipped, and error counts |
+| Progress | The Sync list shows **Synchronized to device**, **Removed from device**, **Will not fit**, **Exceeds vehicle limit**, or an error. The progress bar follows bytes copied. The status bar reports copied, unchanged, removed, skipped, and error counts, and any car-stereo warning |
 | PC is the master | Deleting a synced file on the device causes the next sync to copy it again, as long as it is still in the sync set |
 | Original bytes | USB storage accepts the source format, so WMP does not transcode. LMP copies the original file |
 
 A manual **Start Sync** treats the Sync list as the whole desired set, in list order. One-off rows are labeled **Files you added**. An automatic sync uses only the playlists saved for that device, in the priority set in **Set Up Sync**. A track that appears in more than one of those playlists is stored once and is listed in each playlist file that included it and that fit.
 
-The relationship file on the device is `WMPInfo.xml`. It records the partnership id, each managed relative path, the source size, and the source modification time. The same partnership id is stored in the library database, keyed by the filesystem UUID.
+The relationship file on the device is `WMPInfo.xml`, or `.LMPSync.xml` when that device's vehicle profile is on. It records the partnership id, each managed relative path, the source size, and the source modification time. The same partnership id is stored in the library database, keyed by the filesystem UUID.
 
 ### Deliberate differences
 
@@ -79,7 +80,43 @@ The relationship file on the device is `WMPInfo.xml`. It records the partnership
 5. **No transcoding.** Device profiles in Windows Media Player can transcode to a bitrate and codec the device accepts. A USB flash drive accepts the original file, which is the case LMP implements. There is no converter.
 6. **UTF-8 names through the Linux mount.** udisks mounts vfat with UTF-8. Windows Media Player writes names through the Windows FAT driver. On a modern stick those names round-trip; a stick mounted with a legacy code page will not.
 7. **Hyphens stay.** They are legal in file names. A report of Windows Media Player "removing a hyphen" was the album tag differing from a folder name the user had typed. Characters that are illegal in a Windows file name become `_`.
-8. **Path length.** Each component is limited to 127 characters, and the relative path is kept within 240 characters by shortening the file name. That stays inside the traditional 260-character path a FAT device still has to survive on older Windows and car stereos. Windows Media Player itself will use a longer name when the filesystem allows it.
+8. **Path length.** Each component is limited to 127 characters, and the relative path is kept within 240 characters by shortening the file name. That stays inside the traditional 260-character path a FAT device still has to survive on older Windows and car stereos. Windows Media Player itself will use a longer name when the filesystem allows it. The vehicle profile below can shorten names further.
+9. **Vehicle profile.** Windows Media Player has no car-stereo layout. A stick it filled often will not index in a head unit. LMP's vehicle profile is an extra mode on top of the same relationship rules, not a different sync engine.
+
+## Vehicle / car stereo compatibility
+
+Many head units fail a Windows Media Player stick with "max index", "too many files", or a silent empty library. The limits that show up in owner manuals and in the units that actually fail are:
+
+| Limit | What fails in the car | What LMP uses |
+| --- | --- | --- |
+| Files in one folder | 255 is the usual ceiling (Pioneer and a lot of older Ford and Japanese units). A long filename takes more than one FAT directory slot, so the real file count is lower than 255. | **255** per folder. A larger album is split into `Album`, `Album (2)`, and so on. |
+| Folders on the volume | 255 and 999 are both common. | **512** on the Typical preset, **255** on Strict, **999** on Large. |
+| Tracks on the volume | 255 (very old), **999** (older Honda, Toyota, and cheap units), **2500** (some GM), **9999** (many Kenwood, Alpine, and JVC). | **2500** Typical, **999** Strict, **9999** Large. |
+| Folder depth | Often 8. The WMP layout `Music/Artist/Album/file` is only 4 and usually fits. | **8** Typical. Strict uses **3**, which flattens the artist and album into one folder. |
+| File name length | The filesystem allows 255. Many radios only display or accept 32 or 64. | **64** Typical, **32** Strict. |
+| Filesystem | FAT32 is the one older units read. exFAT and NTFS are a frequent reason a stick that works on the PC is invisible in the car. | LMP does not reformat the drive. Use FAT32 for the car. |
+| Non-audio files | Playlists, `Folder.jpg`, `AlbumArtSmall.jpg`, `WMPInfo.xml`, and `desktop.ini` all count toward the index, and some units try to "play" them. | The vehicle profile skips playlists and artwork. The relationship file is `.LMPSync.xml`, and on a FAT filesystem LMP also sets the hidden attribute. |
+| Playback order | The radio walks the FAT directory in the order entries were created, not alphabetical order. | Audio files are copied in artist / album / track order, then each folder is rewritten in that order so a FAT directory matches playback. |
+
+Turn it on per device in **Set Up Sync → Vehicle / car stereo compatibility**. The checkbox is off until you enable it, so a phone or a drive you only use on the PC keeps the normal Windows Media Player layout. The three presets fill the limits above; Custom accepts any of them, and **No limit** (0) lifts a single cap. When the selection still does not fit, the extra tracks are not copied. Their sync status is **Exceeds vehicle limit**, and the status bar plus a warning say how many were left off and which cap they hit. That is deliberate: writing the overflow produces a stick the car cannot index.
+
+With the profile off, the relationship file remains `WMPInfo.xml`. With it on, LMP reads either name and writes `.LMPSync.xml`.
+
+## Now Playing
+
+Windows Media Player's Now Playing view is the graphics window: visualizations such as Bars and Waves and Alchemy, or album art when the visualization is turned off. LMP does the same thing in the center of the window.
+
+Starting playback switches to Now Playing. **View → Library**, or a click in the navigation pane, returns to the track list without stopping the music. **View → Now Playing** opens the graphics window again.
+
+| View → Visualizations | What you see |
+| --- | --- |
+| Album art | The cover for the current track, centered. This is visualization off. |
+| Bars and Waves | Vertical bars and a moving wave. This is the default, in the same role as Windows Media Player's Bars and Waves. |
+| Alchemy | Soft blobs that rise with the music, in the role of Alchemy. |
+
+The picture is driven by GStreamer's `spectrum` element from `gstreamer1-plugins-good`, which the package already requires. Each band arrives in decibels and is drawn in the player blue (`#0e3a78`, `#1e6fd4`) with the Zwiegnet green (`#11E365`) on the bar caps and the louder Alchemy blobs. goom and libvisual are not used: goom paints its own palette, and libvisual is not a standard Enterprise Linux 10 package. If `spectrum` is missing, playback continues and Now Playing stays on album art or a quiet field.
+
+The choice is saved as `visualization` in `lmp.conf` (`0` album art, `1` Bars and Waves, `2` Alchemy).
 
 ## Album artwork
 
@@ -109,7 +146,7 @@ LMP does not rewrite artist, title, or year tags from MusicBrainz. Windows Media
 - Optical disc burning. The Burn tab keeps and exports a list; **Start Burn** says burning is not available.
 - MTP / Windows Portable Devices phones and players.
 - Transcoding.
-- CD ripping, auto playlists, the video and picture libraries, visualizations, skins, and the online media guide.
+- CD ripping, auto playlists, the video and picture libraries, skins, and the online media guide. Windows Media Player's goom-style plugins are not embedded; Now Playing is drawn by LMP from spectrum data.
 - Playback of a format whose GStreamer decoder is not installed. The error from GStreamer is shown in the status bar.
 
 ## Build from source
@@ -171,6 +208,7 @@ The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop e
 - a foreign partnership id that is refused until it is adopted
 - a tag change that moves the file to a new album folder and deletes the old one
 - SQLite playlists and device settings, WAV tag reading, and `lsblk` / mount parsing
+- spectrum levels mapped from decibels onto the Now Playing bars
 
 ## Usage notes
 
