@@ -65,6 +65,9 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     autoSync_->setChecked(device.autoSync);
     layout->addWidget(shuffle_);
     layout->addWidget(autoSync_);
+    allSongs_ = new QCheckBox(QStringLiteral("Sync all songs in the local music library"), this);
+    allSongs_->setChecked(device.syncEntireLibrary);
+    layout->addWidget(allSongs_);
 
     auto *vehicleBox = new QGroupBox(QStringLiteral("Vehicle / car stereo compatibility"), this);
     auto *vehicleLayout = new QVBoxLayout(vehicleBox);
@@ -270,6 +273,7 @@ DeviceSetupResult DeviceSetupDialog::result() const
     setup.reservedPercent = reserve_->value();
     setup.shuffleWhatSyncs = shuffle_->isChecked();
     setup.autoSync = autoSync_->isChecked();
+    setup.syncEntireLibrary = allSongs_->isChecked();
     for (int i = 0; i < chosen_->count(); ++i) {
         setup.playlistIds.append(chosen_->item(i)->data(Qt::UserRole).toLongLong());
     }
