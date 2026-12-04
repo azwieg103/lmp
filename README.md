@@ -6,7 +6,9 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 ![Linux Media Player library](docs/lmp-library.png)
 
-The window and application icon use the Zwiegnet arch from [zwiegnet.com](https://zwiegnet.com). The path geometry is the one in `azwieg103/zwiegnet` `img/zwiegnet.svg`, which matches `img/zwiegnet-bimi.svg`. The site's own colors are green `#11E365` on near-black `#0D111A`. On the player the same arches sit on the Windows Media Player blue tile (`#0e3a78` through `#1e6fd4`), the dark arches are drawn `#F4F7FB` so the mark reads on that blue, and the green stays `#11E365`. The header, navigation pane, lists, and playback bar use the same blue, with the green as the header rule and the progress bar. `Icon=lmp` in the desktop file points at the hicolor PNG and SVG installed by the RPM.
+The application icon is the Zwiegnet arch from [zwiegnet.com](https://zwiegnet.com). The path geometry is the one in `azwieg103/zwiegnet` `img/zwiegnet.svg`, which matches `img/zwiegnet-bimi.svg`. The dark arches are drawn `#F4F7FB` on the glossy player blue (`#0e3a78` through `#1e6fd4`), the green stays `#11E365`, and the tile carries the Zwiegnet name. The header, window icon, and About box use that icon. The widget style is Fusion plus that stylesheet, so GNOME and KDE Plasma look the same. `Icon=lmp` in the desktop file points at the hicolor PNG and SVG installed by the RPM.
+
+On a Wayland session the package requires `qt6-qtwayland`, so the window is a native Wayland client instead of an XWayland window. On X11 it uses the Xcb platform plugin that comes with Qt. Video frames, when a file has any, are copied out of a GStreamer appsink and painted in Now Playing. `xvimagesink`, `waylandsink`, `glimagesink`, and other windowed sinks are not used. Audio tries PipeWire, then PulseAudio, then ALSA. The spectrum visualizer is optional: if that element is missing, playback continues. A tray icon is shown when the desktop offers one (Plasma does; GNOME often does not). Track changes also send a FreeDesktop notification, which both GNOME and KDE display. These Wayland and X11 sessions were checked with an offscreen and Xvfb build; a full GNOME or Plasma login is still the place to confirm the live compositor.
 
 ![Now Playing](docs/lmp-now-playing.png)
 
@@ -22,12 +24,12 @@ AlmaLinux 10 ships these in AppStream, with TagLib's development files in CRB:
 
 | Piece | Package | Role |
 | --- | --- | --- |
-| Qt 6 Widgets, SQL, Concurrent | `qt6-qtbase`, `qt6-qtbase-gui`, `qt6-qtbase-devel` | Classic menu bar, panes, and the SQLite driver |
+| Qt 6 Widgets, SQL, Concurrent | `qt6-qtbase`, `qt6-qtbase-gui`, `qt6-qtwayland`, `qt6-qtbase-devel` | Classic menu bar, panes, the SQLite driver, and a native Wayland window |
 | GStreamer | `gstreamer1`, `gstreamer1-plugins-base`, `gstreamer1-plugins-good` | Playback. Base covers WAV, FLAC, and Ogg Vorbis. Good includes the mpg123 MP3 decoder |
 | TagLib 1.13 | `taglib`, `taglib-devel` (CRB) | Artist, album, album artist, genre, year, track, disc, and embedded art |
 | SQLite | through Qt's `QSQLITE` driver | Library database |
 
-GTK 4 would also be packaged, but a Windows Media Player style menu bar, tree, and table is a closer fit for Qt Widgets than for a libadwaita layout. Qt Multimedia is not required; playback talks to GStreamer `playbin` directly, which is the plugin set already used by the EL desktop.
+GTK 4 would also be packaged, but a Windows Media Player style menu bar, tree, and table is a closer fit for Qt Widgets than for a libadwaita layout. Qt Multimedia is not required; playback talks to GStreamer `playbin` directly, which is the plugin set already used by the EL desktop. Now Playing does not attach glimagesink, xvimagesink, or a Qt video sink. If that window cannot be created, or the stream errors, LMP logs the failure and keeps the album-art visualizer on screen.
 
 WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). AAC (M4A) and WMA audio decoding need a decoder element such as one from `gstreamer1-plugins-bad-free` or a GStreamer libav plugin, when that package is available. Check with `gst-inspect-1.0 mpg123audiodec`, `avdec_aac`, or `avdec_wmav2`.
 

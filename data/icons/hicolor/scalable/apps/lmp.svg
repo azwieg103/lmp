@@ -1,26 +1,35 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <title>Linux Media Player</title>
-  <desc>Zwiegnet arch from azwieg103/zwiegnet img/zwiegnet.svg, on the player blue tile. Path geometry is unchanged. The dark arches are lightened so the mark reads on blue.</desc>
+  <desc>Zwiegnet arch mark on the Linux Media Player blue tile</desc>
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#5aa2f2"/>
-      <stop offset="0.18" stop-color="#1e6fd4"/>
-      <stop offset="0.55" stop-color="#0e3a78"/>
+      <stop offset="0.16" stop-color="#1e6fd4"/>
+      <stop offset="0.52" stop-color="#0e3a78"/>
       <stop offset="1" stop-color="#071833"/>
     </linearGradient>
     <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
-      <stop offset="0.45" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.62"/>
+      <stop offset="0.42" stop-color="#ffffff" stop-opacity="0.08"/>
       <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
     </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d6e8ff"/>
+      <stop offset="0.5" stop-color="#1e6fd4"/>
+      <stop offset="1" stop-color="#071833"/>
+    </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="96" fill="url(#tile)"/>
-  <ellipse cx="256" cy="150" rx="190" ry="78" fill="url(#sheen)"/>
-  <g transform="translate(256 268) scale(0.92) translate(-256 -230)">
+  <rect x="16" y="16" width="480" height="480" rx="92" fill="url(#tile)"/>
+  <rect x="16" y="16" width="480" height="480" rx="92" fill="none" stroke="url(#rim)" stroke-width="10"/>
+  <ellipse cx="256" cy="118" rx="168" ry="62" fill="url(#sheen)"/>
+  <g transform="translate(256 214) scale(0.62) translate(-256 -230)">
     <path fill="#F4F7FB" d="M 55 395 C 55 175, 140 55, 256 55 C 372 55, 457 175, 457 395 L 415 395 C 415 210, 345 110, 256 110 C 167 110, 97 210, 97 395 Z"/>
     <path fill="#11E365" d="M 105 395 C 105 225, 165 120, 256 120 C 347 120, 407 225, 407 395 L 365 395 C 365 255, 320 170, 256 170 C 192 170, 147 255, 147 395 Z"/>
     <path fill="#F4F7FB" d="M 150 395 C 150 260, 195 185, 256 185 C 317 185, 362 260, 362 395 L 320 395 C 320 285, 295 230, 256 230 C 217 230, 192 285, 192 395 Z"/>
     <path fill="#11E365" d="M 195 395 C 195 295, 220 250, 256 250 C 292 250, 317 295, 317 395 L 275 395 C 275 315, 270 285, 256 285 C 242 285, 237 315, 237 395 Z"/>
   </g>
+  <text x="256" y="458" text-anchor="middle" fill="#F4F7FB"
+        font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="52" font-weight="700"
+        letter-spacing="3">ZWIEGNET</text>
 </svg>

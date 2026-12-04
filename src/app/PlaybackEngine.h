@@ -49,6 +49,7 @@ signals:
 private:
     friend int deliverVideoSample(void *sink, void *engine);
     std::atomic<bool> acceptVideo_{false};
+
     void ensurePipeline();
     void pollBus();
     void pollPosition();

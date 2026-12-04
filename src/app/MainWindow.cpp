@@ -2,6 +2,8 @@
 
 #include "MainWindow.h"
 
+#include "Session.h"
+
 #include "CoverArtService.h"
 #include "MetadataService.h"
 #include "CdRip.h"
@@ -23,6 +25,10 @@
 
 #include <QActionGroup>
 #include <QApplication>
+#include <QDataStream>
+#include <QGuiApplication>
+#include <QScreen>
+#include <QShowEvent>
 #include <QBuffer>
 #include <QCloseEvent>
 #include <QCheckBox>
@@ -70,7 +76,11 @@
 #include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QDBusConnection>
+#include <QDBusInterface>
+#include <QDBusMessage>
 #include <QStatusBar>
+#include <QSystemTrayIcon>
 #include <QThread>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -87,6 +97,8 @@
 namespace lmp {
 namespace {
 
+void desktopNotification(const QString &summary, const QString &body);
+
 const char *kTrackMime = "application/x-lmp-track-ids";
 
 QPixmap zwiegnetMark(int height)
@@ -101,20 +113,27 @@ QPixmap zwiegnetMark(int height)
 QString theme()
 {
     return QStringLiteral(
-        "QMainWindow { background: #0c2d5e; }"
-        "QMenuBar { background: #0e3a78; color: white; }"
+        "QMainWindow { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #12386e, stop:1 #071833); }"
+        "QMenuBar { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3d86e0, stop:0.45 #1a56b0, stop:1 #0e3a78);"
+        " color: white; border-bottom: 1px solid #9ec7ff; }"
         "QMenuBar::item { padding: 5px 12px; background: transparent; color: white; }"
-        "QMenuBar::item:selected { background: #1a56b0; }"
+        "QMenuBar::item:selected { background: rgba(255, 255, 255, 70); }"
         "QMenu { background: #f7f7f7; color: #111111; }"
         "QMenu::item:selected { background: #1e4f9c; color: white; }"
-        "#header { background: #0e3a78; border-bottom: 3px solid #11E365; }"
-        "#brand { color: #11E365; font-weight: 700; font-size: 15px; }"
+        "#header { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5aa2f2, stop:0.18 #1e6fd4, stop:0.55 #0e3a78, stop:1 #0a2754);"
+        " border-bottom: 3px solid #11E365; }"
+        "#brand { color: white; font-weight: 700; font-size: 15px; }"
         "#viewTitle { color: white; font-size: 16px; }"
-        "#transport { background: #0a2754; border-top: 1px solid #11E365; }"
+        "#transport { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3d86e0, stop:0.12 #12386e, stop:1 #061833);"
+        " border-top: 1px solid #d6e8ff; }"
+        "#transport QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f4f8ff, stop:0.22 #7eb6ff, stop:0.5 #1e6fd4, stop:1 #0a2754);"
+        " color: white; border: 1px solid #d6e8ff; border-radius: 6px; padding: 2px 8px; }"
+        "#transport QPushButton:hover, #transport QPushButton:checked { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:0.3 #9ec7ff, stop:1 #1e6fd4); }"
         "QTreeWidget, QTableWidget { background: #12386e; color: #f4f7fb; alternate-background-color: #16407a;"
         " gridline-color: #1d4d8c; selection-background-color: #1e6fd4; selection-color: white; }"
-        "QHeaderView::section { background: #0e3a78; color: #e8eef8; padding: 4px; border: none; }"
-        "QLineEdit, QComboBox { background: #0a2754; color: white; border: 1px solid #1e6fd4; padding: 4px; }"
+        "QHeaderView::section { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1e6fd4, stop:1 #0e3a78);"
+        " color: #e8eef8; padding: 4px; border: none; }"
+        "QLineEdit, QComboBox { background: #0a2754; color: white; border: 1px solid #7eb6ff; border-radius: 4px; padding: 4px; }"
         "#librarySearch { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #8ec2ff, stop:0.14 #3d8eef, stop:0.48 #1456a8, stop:1 #0a2754);"
         " color: #f4f7fb; border: 1px solid #d6e8ff; border-radius: 13px; padding: 4px 12px; min-height: 20px;"
         " selection-background-color: #11E365; selection-color: #071833; }"
@@ -125,13 +144,17 @@ QString theme()
         "#searchScope QAbstractItemView { background: #0e3a78; color: white; selection-background-color: #1e6fd4; selection-color: white; }"
         "QTabWidget::pane { background: #12386e; border: 1px solid #1d4d8c; }"
         "QTabBar::tab { background: #0e3a78; color: #d6e4f5; padding: 7px 16px; }"
-        "QTabBar::tab:selected { background: #1e6fd4; color: white; }"
+        "QTabBar::tab:selected { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5aa2f2, stop:1 #1e6fd4); color: white; }"
         "QMainWindow QLabel { color: #e8eef8; }"
-        "QPushButton { background: #0e3a78; color: white; border: 1px solid #1e6fd4; padding: 4px 10px; }"
+        "QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3d86e0, stop:0.48 #1e6fd4, stop:0.52 #0e3a78, stop:1 #071833);"
+        " color: white; border: 1px solid #9ec7ff; border-radius: 4px; padding: 4px 10px; }"
         "QPushButton:hover, QPushButton:checked { background: #1e6fd4; }"
-        "QProgressBar { background: #0a2754; border: 1px solid #1e6fd4; color: white; text-align: center; }"
-        "QProgressBar::chunk { background: #11E365; }"
-        "QStatusBar { background: #0a2754; color: #e8eef8; }"
+        "QSlider::groove:horizontal { height: 6px; background: #061833; border-radius: 3px; }"
+        "QSlider::handle:horizontal { width: 14px; margin: -5px 0; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:1 #1e6fd4);"
+        " border: 1px solid white; border-radius: 7px; }"
+        "QProgressBar { background: #0a2754; border: 1px solid #1e6fd4; color: white; text-align: center; border-radius: 3px; }"
+        "QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0a6b38, stop:0.55 #11E365, stop:1 #d8ffe8); }"
+        "QStatusBar { background: #061833; color: #e8eef8; }"
         "QSplitter::handle { background: #0a2754; }"
         "QDialog, QMessageBox { background: #f4f7fb; }"
         "QDialog QLabel, QDialog QCheckBox, QMessageBox QLabel { color: #10233f; }"
@@ -391,7 +414,8 @@ MainWindow::MainWindow(QWidget *parent)
     connect(player_, &PlaybackEngine::stateChanged, this, &MainWindow::onState);
     connect(player_, &PlaybackEngine::endOfStream, this, &MainWindow::onPlaybackEnded);
     connect(player_, &PlaybackEngine::errorOccurred, this, &MainWindow::onPlayerError);
-    connect(player_, &PlaybackEngine::spectrumUpdated, nowPlaying_, &NowPlayingView::setMagnitudes);
+    connect(player_, &PlaybackEngine::spectrumUpdated, nowPlaying_, &NowPlayingView::setMagnitudes, Qt::QueuedConnection);
+    connect(player_, &PlaybackEngine::videoFrameReady, nowPlaying_, &NowPlayingView::setVideoFrame, Qt::QueuedConnection);
     connect(&scanWatcher_, &QFutureWatcher<QList<ScanResult>>::finished, this, [this] {
         if (closing_) {
             return;
@@ -465,6 +489,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(stream_, &StreamServer::statusMessage, this, &MainWindow::setStatus);
     connect(stream_, &StreamServer::renderersChanged, this, &MainWindow::refreshPlayTo);
     applyStreamSettings();
+    setupTray();
     if (preferences_.startupView == 1) {
         showNowPlaying();
     }
@@ -493,7 +518,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::buildUi()
 {
-    qApp->setStyle(QStringLiteral("Fusion"));
+    qApp->setStyle(widgetStyleName());
     qApp->setStyleSheet(theme());
     auto *headerBar = new QWidget(this);
     headerBar->setObjectName(QStringLiteral("header"));
@@ -994,12 +1019,78 @@ void MainWindow::buildMenus()
     help->addAction(QStringLiteral("&About"), this, &MainWindow::about);
 }
 
+namespace {
+
+bool geometryLooksRestorable(const QByteArray &geometry)
+{
+    if (geometry.size() < 16) {
+        return false;
+    }
+    QDataStream stream(geometry);
+    stream.setVersion(QDataStream::Qt_4_0);
+    quint32 magic = 0;
+    quint16 major = 0;
+    quint16 minor = 0;
+    stream >> magic >> major >> minor;
+    if (stream.status() != QDataStream::Ok || magic != 0x1D9D0CB || major > 8) {
+        return false;
+    }
+    QRect frame;
+    QRect normal;
+    stream >> frame >> normal;
+    if (stream.status() != QDataStream::Ok) {
+        return false;
+    }
+    const auto sane = [](const QRect &rect) {
+        return rect.width() >= 200 && rect.width() <= 10000 && rect.height() >= 150 && rect.height() <= 10000;
+    };
+    return sane(frame) || sane(normal);
+}
+
+} // namespace
+
+void MainWindow::showEvent(QShowEvent *event)
+{
+    QMainWindow::showEvent(event);
+    if (pendingGeometry_.isEmpty()) {
+        return;
+    }
+    const QByteArray geometry = pendingGeometry_;
+    pendingGeometry_.clear();
+    if (QGuiApplication::screens().isEmpty() || !QGuiApplication::primaryScreen()) {
+        qWarning("Saved window geometry was not restored because no screen is available.");
+        return;
+    }
+    if (!geometryLooksRestorable(geometry)) {
+        qWarning("Saved window geometry was ignored because it is incomplete.");
+        return;
+    }
+    restoreGeometry(geometry);
+}
+
 void MainWindow::loadSettings()
 {
     ensureDirectory(configDirectory());
-    QSettings store(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    restoreGeometry(store.value(QStringLiteral("geometry")).toByteArray());
-    preferences_ = Settings::load(store);
+    const QString settingsPath = configDirectory() + QStringLiteral("/lmp.conf");
+    QFile settingsFile(settingsPath);
+    if (settingsFile.open(QIODevice::ReadOnly)) {
+        const QByteArray raw = settingsFile.read(8192);
+        settingsFile.close();
+        if (raw.contains('\0')) {
+            const QString aside = settingsPath + QStringLiteral(".broken");
+            QFile::remove(aside);
+            QFile::rename(settingsPath, aside);
+            qWarning("Settings file %s is not text. Moved it aside and using defaults.", qPrintable(settingsPath));
+            return;
+        }
+    }
+    QSettings settings(settingsPath, QSettings::IniFormat);
+    if (settings.status() != QSettings::NoError) {
+        qWarning("Settings file %s could not be read. Using defaults.", qPrintable(settingsPath));
+        return;
+    }
+    pendingGeometry_ = settings.value(QStringLiteral("geometry")).toByteArray();
+    preferences_ = Settings::load(settings);
     if (covers_) {
         covers_->setEnabled(preferences_.onlineArtLookup);
     }
@@ -1059,6 +1150,7 @@ void MainWindow::openLibrary()
     ensureDirectory(cacheDirectory());
     QString error;
     if (!db_.open(libraryDatabasePath(), &error)) {
+        qWarning("Library database could not be opened: %s", qPrintable(error));
         QMessageBox::critical(this, QStringLiteral("Library"), error);
     }
 }
@@ -1649,8 +1741,12 @@ void MainWindow::playCurrent()
         setStatus(QStringLiteral("File is missing"));
         return;
     }
+    if (nowPlaying_) {
+        nowPlaying_->setVideoFrame(QImage());
+    }
     player_->playFile(item.path);
     nowPlayingTitle_ = item.artist.isEmpty() ? item.title : item.artist + QStringLiteral(" — ") + item.title;
+    desktopNotification(QStringLiteral("Now playing"), nowPlayingTitle_);
     header_->setText(nowPlayingTitle_);
     if (nowPlaying_) {
         nowPlaying_->setTrack(item.title, item.artist);
@@ -1842,6 +1938,20 @@ void MainWindow::onPlayerError(const QString &message)
     if (nowPlaying_) {
         nowPlaying_->setVideoMode(false);
     }
+    showNowPlaying();
+}
+
+void MainWindow::playLocalFile(const QString &path)
+{
+    queue_.clear();
+    QueueItem entry;
+    entry.path = path;
+    entry.title = QFileInfo(path).completeBaseName();
+    queue_.append(entry);
+    order_.clear();
+    order_.append(0);
+    queuePos_ = 0;
+    playCurrent();
 }
 
 void MainWindow::onPosition(qint64 position, qint64 duration)
@@ -2945,6 +3055,54 @@ void MainWindow::help()
 void MainWindow::setStatus(const QString &text)
 {
     statusBar()->showMessage(text);
+}
+
+namespace {
+
+void desktopNotification(const QString &summary, const QString &body)
+{
+    if (!QDBusConnection::sessionBus().isConnected()) {
+        return;
+    }
+    QDBusInterface notifications(QStringLiteral("org.freedesktop.Notifications"),
+                                 QStringLiteral("/org/freedesktop/Notifications"),
+                                 QStringLiteral("org.freedesktop.Notifications"),
+                                 QDBusConnection::sessionBus());
+    if (!notifications.isValid()) {
+        return;
+    }
+    notifications.call(QStringLiteral("Notify"), QStringLiteral("Linux Media Player"), static_cast<uint>(0),
+                       QStringLiteral("lmp"), summary, body, QStringList(), QVariantMap(), 4000);
+}
+
+} // namespace
+
+void MainWindow::setupTray()
+{
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) {
+        return;
+    }
+    tray_ = new QSystemTrayIcon(windowIcon(), this);
+    auto *menu = new QMenu(this);
+    menu->addAction(QStringLiteral("Show"), this, [this] {
+        show();
+        raise();
+        activateWindow();
+    });
+    menu->addAction(QStringLiteral("Play/Pause"), this, &MainWindow::playPause);
+    menu->addAction(QStringLiteral("Stop"), this, &MainWindow::stop);
+    menu->addSeparator();
+    menu->addAction(QStringLiteral("Quit"), qApp, &QCoreApplication::quit);
+    tray_->setContextMenu(menu);
+    tray_->setToolTip(QStringLiteral("Linux Media Player"));
+    connect(tray_, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
+            show();
+            raise();
+            activateWindow();
+        }
+    });
+    tray_->show();
 }
 
 bool MainWindow::onlineArtEnabled() const

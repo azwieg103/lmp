@@ -17,6 +17,7 @@ BuildRequires:  desktop-file-utils
 
 Requires:       qt6-qtbase
 Requires:       qt6-qtbase-gui
+Requires:       qt6-qtwayland
 Requires:       taglib
 Requires:       gstreamer1
 Requires:       gstreamer1-plugins-base
@@ -60,7 +61,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/lmp.desktop
 
 %post
 /bin/touch --no-create %{_datadir}/icons/hicolor &>/dev/null || :
-/usr/bin/update-desktop-database &>/dev/null || :
+/usr/bin/gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor &>/dev/null || :
+/usr/bin/update-desktop-database %{_datadir}/applications &>/dev/null || :
 
 %postun
 if [ $1 -eq 0 ]; then
@@ -89,6 +91,7 @@ fi
 %{_datadir}/icons/hicolor/256x256/apps/lmp.png
 %{_datadir}/icons/hicolor/512x512/apps/lmp.png
 %{_prefix}/lib/firewalld/services/lmp.xml
+%{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.0-1
@@ -96,8 +99,13 @@ fi
 - Add a tabbed Options window and CD ripping with MusicBrainz disc lookup.
 - Update wrong or missing album and track info from MusicBrainz, with a review list and undo.
 - Add Pictures and Videos libraries. Videos stay at the top of the folder unless subfolders are enabled.
-- Restyle the application icon from the Zwiegnet arch onto the player blue, through 512px and SVG.
+- Put the Zwiegnet name on the blue arch icon, through 512px and SVG.
 - Add a header search box that filters the current view, with a Library scope for the whole collection.
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.1.1-1
+- Keep Now Playing on the visualizer when a windowed GStreamer video sink cannot be created.
+- Draw any video frames with appsink so GNOME and KDE Wayland do not need an X11 window handle.
+- Require qt6-qtwayland, force the Fusion style, and install a desktop entry with the Zwiegnet blue icon.
+- Recover from a corrupt library database or settings file instead of crashing on the next launch.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.1.0-1
 - Look up missing album covers from MusicBrainz and the Cover Art Archive.
 - Brand the player with the Zwiegnet logo and a cohesive blue chrome.

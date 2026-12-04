@@ -7,6 +7,7 @@
 #include "Scanner.h"
 #include "SyncExecute.h"
 
+#include <QByteArray>
 #include <QFutureWatcher>
 #include <QMainWindow>
 #include <QPixmap>
@@ -24,7 +25,9 @@ class QListWidget;
 class QMenu;
 class QProgressBar;
 class QPushButton;
+class QShowEvent;
 class QStackedWidget;
+class QSystemTrayIcon;
 class QTabWidget;
 class QTableWidget;
 class QTimer;
@@ -46,9 +49,11 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
     QPixmap documentationShot(const QString &view);
+    void playLocalFile(const QString &path);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private:
     enum class ViewMode { All, Artist, Album, Genre, Playlist, Device, Pictures, Videos };
@@ -83,6 +88,7 @@ private:
     void updateSpaceLabel();
     VolumeInfo currentVolume() const;
     void setStatus(const QString &text);
+    void setupTray();
     QString artworkFile(const QByteArray &bytes) const;
     void onNavChanged();
     void showNowPlaying();
@@ -177,6 +183,7 @@ private:
     QFileSystemWatcher *watcher_ = nullptr;
     QTimer *deviceTimer_ = nullptr;
     QTimer *rescanTimer_ = nullptr;
+    QSystemTrayIcon *tray_ = nullptr;
     QAction *shuffleAction_ = nullptr;
     QAction *repeatOffAction_ = nullptr;
     QAction *repeatAllAction_ = nullptr;
@@ -188,6 +195,7 @@ private:
     QMenu *playToMenu_ = nullptr;
     bool nowPlayingActive_ = false;
     QString nowPlayingTitle_;
+    QByteArray pendingGeometry_;
     QStringList albumKeysBeforeScan_;
 
     ViewMode mode_ = ViewMode::All;

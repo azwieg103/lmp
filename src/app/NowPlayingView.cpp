@@ -143,14 +143,11 @@ void NowPlayingView::advance()
 void NowPlayingView::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    if (videoMode_) {
+    if (videoMode_ && !videoFrame_.isNull()) {
         painter.fillRect(rect(), QColor(QStringLiteral("#061833")));
-        if (!videoFrame_.isNull()) {
-            const QRect area = rect().adjusted(0, 0, 0, -56);
-            const QPixmap frame = QPixmap::fromImage(videoFrame_);
-            const QPixmap scaled = frame.scaled(area.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            painter.drawPixmap(area.center() - QPoint(scaled.width() / 2, scaled.height() / 2), scaled);
-        }
+        const QRect area = rect().adjusted(24, 16, -24, -72);
+        const QPixmap frame = QPixmap::fromImage(videoFrame_).scaled(area.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        painter.drawPixmap(area.center() - QPoint(frame.width() / 2, frame.height() / 2), frame);
         paintCaption(painter);
         return;
     }

@@ -14,7 +14,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql Concurrent Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql Concurrent DBus Test)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
 pkg_check_modules(GST_VIDEO REQUIRED IMPORTED_TARGET gstreamer-video-1.0 gstreamer-app-1.0)
@@ -42,6 +42,7 @@ set(LMP_CORE_SOURCES
     src/core/Settings.cpp
     src/core/CdRip.cpp
     src/core/MediaLibrary.cpp
+    src/core/Session.cpp
 )
 
 add_library(lmp-core STATIC ${LMP_CORE_SOURCES})
@@ -63,7 +64,7 @@ set(LMP_APP_SOURCES
 )
 
 add_executable(lmp ${LMP_APP_SOURCES})
-target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent PkgConfig::GST PkgConfig::GST_VIDEO)
+target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::DBus PkgConfig::GST PkgConfig::GST_VIDEO)
 target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}")
 
 add_executable(lmp-tests tests/test_main.cpp)
@@ -80,6 +81,7 @@ install(FILES data/firewalld/lmp.xml DESTINATION lib/firewalld/services)
 install(FILES data/lmp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES data/icons/hicolor/scalable/apps/lmp.svg
         DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+install(FILES data/lmp.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
 foreach(LMP_ICON_SIZE 16 22 24 32 48 64 128 256 512)
     install(FILES data/icons/hicolor/${LMP_ICON_SIZE}x${LMP_ICON_SIZE}/apps/lmp.png
             DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${LMP_ICON_SIZE}x${LMP_ICON_SIZE}/apps)
