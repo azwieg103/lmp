@@ -6,6 +6,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QSet>
 #include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
@@ -279,6 +280,75 @@ bool writeM3uFile(const QString &filePath, const QList<PlaylistEntry> &entries, 
     }
     const QByteArray bytes = body.toUtf8();
     return file.write(bytes) == bytes.size();
+}
+
+QString playlistSaveDirectory()
+{
+    const QString dataRoot = QStringLiteral("/data/Music");
+    const QString dataPlaylists = dataRoot + QStringLiteral("/Playlists");
+    if (QDir().mkpath(dataPlaylists)) {
+        QFile probe(dataPlaylists + QStringLiteral("/.lmp-write-test"));
+        if (probe.open(QIODevice::WriteOnly)) {
+            probe.close();
+            probe.remove();
+            return dataPlaylists;
+        }
+    }
+    const QString homePlaylists = QDir::homePath() + QStringLiteral("/Music/Playlists");
+    QDir().mkpath(homePlaylists);
+    return homePlaylists;
+}
+
+QList<DuplicatePlaylistGroup> duplicatePlaylistGroups(const QList<PlaylistSnapshot> &playlists)
+{
+    QList<DuplicatePlaylistGroup> groups;
+    QSet<int> usedSongs;
+    for (int i = 0; i < playlists.size(); ++i) {
+        if (usedSongs.contains(i) || playlists.at(i).trackPaths.isEmpty()) {
+            continue;
+        }
+        QList<int> same;
+        same.append(i);
+        for (int j = i + 1; j < playlists.size(); ++j) {
+            if (playlists.at(j).trackPaths == playlists.at(i).trackPaths) {
+                same.append(j);
+            }
+        }
+        if (same.size() > 1) {
+            for (int index : same) {
+                usedSongs.insert(index);
+            }
+            groups.append({QStringLiteral("Same songs"), same});
+        }
+    }
+    QSet<int> usedNames;
+    for (int i = 0; i < playlists.size(); ++i) {
+        if (playlists.at(i).name.trimmed().isEmpty()) {
+            continue;
+        }
+        QList<int> same;
+        same.append(i);
+        for (int j = i + 1; j < playlists.size(); ++j) {
+            if (playlists.at(j).name.compare(playlists.at(i).name, Qt::CaseInsensitive) == 0
+                && QFileInfo(playlists.at(j).filePath).absoluteFilePath()
+                    != QFileInfo(playlists.at(i).filePath).absoluteFilePath()) {
+                same.append(j);
+            }
+        }
+        if (same.size() > 1) {
+            bool fresh = false;
+            for (int index : same) {
+                if (!usedNames.contains(index)) {
+                    fresh = true;
+                }
+                usedNames.insert(index);
+            }
+            if (fresh) {
+                groups.append({QStringLiteral("Same name"), same});
+            }
+        }
+    }
+    return groups;
 }
 
 PlaylistDocument readPlaylistFile(const QString &filePath)

@@ -1267,6 +1267,17 @@ bool Database::setPlaylistSource(qint64 id, const QString &filePath)
     return query.exec();
 }
 
+QString Database::playlistSource(qint64 id) const
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral("SELECT source_file FROM playlists WHERE id = ?"));
+    query.addBindValue(id);
+    if (!query.exec() || !query.next()) {
+        return {};
+    }
+    return query.value(0).toString();
+}
+
 qint64 Database::playlistIdForSource(const QString &filePath) const
 {
     QSqlQuery query(db_);

@@ -4,11 +4,16 @@
 
 #include <QColor>
 #include <QHBoxLayout>
+#include <QHelpEvent>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPen>
 #include <QPushButton>
 #include <QSlider>
+#include <QStyle>
+#include <QStyleOptionSlider>
+#include <QToolTip>
 #include <QWheelEvent>
 
 namespace lmp {
@@ -20,6 +25,12 @@ QString formatClock(qint64 ms)
         ms = 0;
     }
     const qint64 seconds = ms / 1000;
+    if (seconds >= 3600) {
+        return QStringLiteral("%1:%2:%3")
+            .arg(seconds / 3600)
+            .arg((seconds / 60) % 60, 2, 10, QChar('0'))
+            .arg(seconds % 60, 2, 10, QChar('0'));
+    }
     return QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0'));
 }
 
@@ -114,23 +125,37 @@ TransportBar::TransportBar(QWidget *parent)
     volume_->setFixedWidth(110);
     volume_->setObjectName(QStringLiteral("volumeSlider"));
     seek_->setObjectName(QStringLiteral("seekSlider"));
+    seek_->setMouseTracking(true);
+    seek_->installEventFilter(this);
     volume_->setToolTip(QStringLiteral("Volume: 80%"));
-    seek_->setToolTip(QStringLiteral("Seek"));
 
-    auto *layout = new QHBoxLayout(this);
-    layout->setContentsMargins(8, 6, 8, 6);
-    layout->addWidget(previous_);
-    layout->addWidget(play_);
-    layout->addWidget(stop_);
-    layout->addWidget(next_);
-    layout->addWidget(elapsed_);
-    layout->addWidget(seek_, 1);
-    layout->addWidget(duration_);
-    layout->addSpacing(12);
-    layout->addWidget(shuffle_);
-    layout->addWidget(repeat_);
-    layout->addWidget(mute_);
-    layout->addWidget(volume_);
+    seekRow_ = new QWidget(this);
+    auto *seekLayout = new QHBoxLayout(seekRow_);
+    seekLayout->setContentsMargins(8, 4, 8, 4);
+    seekLayout->addWidget(elapsed_);
+    seekLayout->addWidget(seek_, 1);
+    seekLayout->addWidget(duration_);
+
+    buttonRow_ = new QWidget(this);
+    buttonRow_->setObjectName(QStringLiteral("sideTransport"));
+    auto *buttonLayout = new QHBoxLayout(buttonRow_);
+    buttonLayout->setContentsMargins(8, 4, 8, 4);
+    buttonLayout->addWidget(previous_);
+    buttonLayout->addWidget(play_);
+    buttonLayout->addWidget(stop_);
+    buttonLayout->addWidget(next_);
+    buttonLayout->addStretch(1);
+
+    mixRow_ = new QWidget(this);
+    mixRow_->setObjectName(QStringLiteral("sideTransport"));
+    auto *mixLayout = new QHBoxLayout(mixRow_);
+    mixLayout->setContentsMargins(8, 6, 8, 6);
+    mixLayout->addWidget(shuffle_);
+    mixLayout->addWidget(repeat_);
+    mixLayout->addStretch(1);
+    mixLayout->addWidget(mute_);
+    mixLayout->addWidget(volume_);
+    hide();
 
     connect(play_, &QPushButton::clicked, this, &TransportBar::playPauseClicked);
     connect(stop_, &QPushButton::clicked, this, &TransportBar::stopClicked);
@@ -143,11 +168,11 @@ TransportBar::TransportBar(QWidget *parent)
         refreshVolumeChrome();
         emit volumeChanged(percent);
     });
-    connect(seek_, &QSlider::sliderPressed, this, [this] { seekHeld_ = true; });
     connect(seek_, &QSlider::sliderReleased, this, [this] {
         seekHeld_ = false;
         const qint64 position = durationMs_ <= 0 ? 0 : (seek_->value() * durationMs_) / 1000;
         emit seekRequested(position);
+        QToolTip::hideText();
     });
 }
 
@@ -160,14 +185,109 @@ void TransportBar::setPlaying(bool playing)
 void TransportBar::setPosition(qint64 positionMs, qint64 durationMs)
 {
     durationMs_ = durationMs;
-    elapsed_->setText(formatClock(positionMs));
     duration_->setText(formatClock(durationMs));
-    if (!seekHeld_ && durationMs > 0) {
-        const qint64 scaled = (positionMs * 1000) / durationMs;
-        seek_->setValue(static_cast<int>(qBound(qint64(0), scaled, qint64(1000))));
-    } else if (durationMs <= 0 && !seekHeld_) {
-        seek_->setValue(0);
+    if (!seekHeld_) {
+        elapsed_->setText(formatClock(positionMs));
+        adjusting_ = true;
+        if (durationMs > 0) {
+            const qint64 scaled = (positionMs * 1000) / durationMs;
+            seek_->setValue(static_cast<int>(qBound(qint64(0), scaled, qint64(1000))));
+        } else {
+            seek_->setValue(0);
+        }
+        adjusting_ = false;
     }
+}
+
+int TransportBar::seekValueAt(const QPoint &position) const
+{
+    QStyleOptionSlider option;
+    option.initFrom(seek_);
+    option.orientation = Qt::Horizontal;
+    option.minimum = seek_->minimum();
+    option.maximum = seek_->maximum();
+    option.sliderPosition = seek_->sliderPosition();
+    option.sliderValue = seek_->value();
+    option.upsideDown = seek_->invertedAppearance();
+    const QRect groove = seek_->style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderGroove, seek_);
+    // SH_Slider_AbsoluteSetButtons is the style hint for "click the groove to jump".
+    // This slider always treats the left button that way, including when the active style pages instead.
+    const int absoluteButtons = seek_->style()->styleHint(QStyle::SH_Slider_AbsoluteSetButtons, &option, seek_);
+    Q_UNUSED(absoluteButtons);
+    const int width = qMax(1, groove.width());
+    return QStyle::sliderValueFromPosition(seek_->minimum(), seek_->maximum(), position.x() - groove.x(), width,
+                                           option.upsideDown);
+}
+
+void TransportBar::showSeekBubble(const QPoint &globalPosition, qint64 targetMs) const
+{
+    const QString text = formatClock(targetMs) + QStringLiteral(" / ") + formatClock(durationMs_);
+    QToolTip::showText(globalPosition, text, seek_);
+}
+
+void TransportBar::previewSeek(int sliderValue)
+{
+    adjusting_ = true;
+    seek_->setValue(sliderValue);
+    adjusting_ = false;
+    const qint64 target = durationMs_ <= 0 ? 0 : (static_cast<qint64>(sliderValue) * durationMs_) / 1000;
+    elapsed_->setText(formatClock(target));
+}
+
+bool TransportBar::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched != seek_) {
+        return QWidget::eventFilter(watched, event);
+    }
+    if (event->type() == QEvent::MouseButtonPress) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() != Qt::LeftButton) {
+            return false;
+        }
+        seekHeld_ = true;
+        previewSeek(seekValueAt(mouse->position().toPoint()));
+        showSeekBubble(mouse->globalPosition().toPoint(),
+                       durationMs_ <= 0 ? 0 : (static_cast<qint64>(seek_->value()) * durationMs_) / 1000);
+        return true;
+    }
+    if (event->type() == QEvent::MouseMove) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        const int value = seekValueAt(mouse->position().toPoint());
+        const qint64 target = durationMs_ <= 0 ? 0 : (static_cast<qint64>(value) * durationMs_) / 1000;
+        if (mouse->buttons().testFlag(Qt::LeftButton) && seekHeld_) {
+            previewSeek(value);
+        }
+        showSeekBubble(mouse->globalPosition().toPoint(), target);
+        return seekHeld_;
+    }
+    if (event->type() == QEvent::MouseButtonRelease) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() != Qt::LeftButton || !seekHeld_) {
+            return false;
+        }
+        previewSeek(seekValueAt(mouse->position().toPoint()));
+        seekHeld_ = false;
+        const qint64 position = durationMs_ <= 0 ? 0 : (static_cast<qint64>(seek_->value()) * durationMs_) / 1000;
+        emit seekRequested(position);
+        QToolTip::hideText();
+        return true;
+    }
+    if (event->type() == QEvent::Leave && !seekHeld_) {
+        QToolTip::hideText();
+    }
+    if (event->type() == QEvent::Wheel) {
+        auto *wheel = static_cast<QWheelEvent *>(event);
+        const int steps = wheel->angleDelta().y() / 120;
+        if (steps != 0) {
+            const int value = qBound(seek_->minimum(), seek_->value() + steps * 40, seek_->maximum());
+            previewSeek(value);
+            const qint64 position = durationMs_ <= 0 ? 0 : (static_cast<qint64>(value) * durationMs_) / 1000;
+            emit seekRequested(position);
+            showSeekBubble(wheel->globalPosition().toPoint(), position);
+        }
+        return true;
+    }
+    return false;
 }
 
 void TransportBar::refreshVolumeChrome()
@@ -228,17 +348,6 @@ void TransportBar::setShuffle(bool on)
     shuffle_->blockSignals(true);
     shuffle_->setChecked(on);
     shuffle_->blockSignals(false);
-}
-
-void TransportBar::setAuxiliaryVisible(bool visible)
-{
-    elapsed_->setVisible(visible);
-    seek_->setVisible(visible);
-    duration_->setVisible(visible);
-    shuffle_->setVisible(visible);
-    repeat_->setVisible(visible);
-    mute_->setVisible(visible);
-    volume_->setVisible(visible);
 }
 
 void TransportBar::setRepeatMode(int mode)

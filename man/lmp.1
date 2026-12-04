@@ -1,4 +1,4 @@
-.TH LMP 1 "December 2026" "lmp 1.2.6" "Linux Media Player"
+.TH LMP 1 "December 2026" "lmp 1.2.7" "Linux Media Player"
 .SH NAME
 lmp \- play a music library and sync it to a USB drive
 .SH SYNOPSIS
@@ -22,11 +22,28 @@ page is what's playing: the visualization or video, the song, and a horizontal
 row of that artist's album covers. The left pane is the library (Artist, Album,
 Genre, Folders, Pictures, Videos, Playlists, and Devices) and, unless
 .B View > Library
-fills the center, the track list. The right pane is
+fills the center, the track list.
+.PP
+The playback controls live in the right
 .B Now Playing
-(the queue and track info, or, when the library fills the center, the video
-or visualization under the tab, the song, a seek bar, the queue, and Shuffle,
-Repeat, and volume at the bottom of that pane), plus Burn, Sync, and Rip.
+pane for every center view: the video or visualization at the top when the
+library fills the center, then the song, a seek bar with the elapsed and total
+time (click the groove to jump; a time bubble follows the pointer), the
+previous, play, stop, and next buttons, the queue, and Shuffle, Repeat, and
+volume at the bottom. There is no separate bar along the bottom of the window.
+Media keys keep working through the Play menu shortcuts.
+.B File > New playlist
+writes a
+.B .wpl
+under
+.B /data/Music/Playlists
+when that directory can be created, otherwise
+.BR ~/Music/Playlists .
+Deleting a playlist moves only that playlist file to the Trash.
+.B Tools > Find duplicate playlists
+and
+.B Remove duplicate entries
+do the same. Songs are never deleted.
 A first run with no monitored folders watches
 .B ~/Music
 and

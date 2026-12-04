@@ -1951,6 +1951,30 @@ private slots:
                      || rewritten.endsWith(QStringLiteral("Artist/Album/01 Song.mp3")),
                  qPrintable(rewritten));
     }
+
+    void groupsPlaylistsWithTheSameSongsOrName()
+    {
+        lmp::PlaylistSnapshot first;
+        first.id = 1;
+        first.name = QStringLiteral("Road");
+        first.filePath = QStringLiteral("/data/Music/Playlists/Road.wpl");
+        first.trackPaths = {QStringLiteral("/music/a.mp3"), QStringLiteral("/music/b.mp3")};
+        lmp::PlaylistSnapshot copy = first;
+        copy.id = 2;
+        copy.filePath = QStringLiteral("/home/Music/Playlists/Road.wpl");
+        lmp::PlaylistSnapshot other;
+        other.id = 3;
+        other.name = QStringLiteral("Road");
+        other.filePath = QStringLiteral("/tmp/Road.m3u");
+        other.trackPaths = {QStringLiteral("/music/c.mp3")};
+        const QList<lmp::DuplicatePlaylistGroup> groups = lmp::duplicatePlaylistGroups({first, copy, other});
+        QVERIFY(groups.size() >= 2);
+        QCOMPARE(groups.first().reason, QStringLiteral("Same songs"));
+        QCOMPARE(groups.first().indexes, QList<int>({0, 1}));
+        const QString directory = lmp::playlistSaveDirectory();
+        QVERIFY(directory.endsWith(QStringLiteral("Playlists")));
+        QVERIFY(QFileInfo(directory).isDir());
+    }
 };
 
 int main(int argc, char **argv)

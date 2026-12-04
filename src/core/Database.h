@@ -170,6 +170,7 @@ public:
     PlaylistRecord playlistByName(const QString &name) const;
     bool addToPlaylist(qint64 playlistId, qint64 trackId);
     bool setPlaylistSource(qint64 id, const QString &filePath);
+    QString playlistSource(qint64 id) const;
     qint64 playlistIdForSource(const QString &filePath) const;
     struct PlaylistGap {
         qint64 id = 0;

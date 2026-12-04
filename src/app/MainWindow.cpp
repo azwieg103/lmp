@@ -38,6 +38,7 @@
 #include <QDateTime>
 #include <QSet>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -786,24 +787,8 @@ void MainWindow::buildUi()
     nowArtist_->setStyleSheet(QStringLiteral("color: #EAF2FF;"));
     nowAlbum_->setStyleSheet(QStringLiteral("color: #C5D4EE;"));
     nowDetails_->setStyleSheet(QStringLiteral("color: #C5D4EE;"));
-    sideElapsed_ = new QLabel(QStringLiteral("0:00"), playPage);
-    sideDuration_ = new QLabel(QStringLiteral("0:00"), playPage);
-    sideSeek_ = new QSlider(Qt::Horizontal, playPage);
-    sideSeek_->setObjectName(QStringLiteral("seekSlider"));
-    sideSeek_->setRange(0, 1000);
-    auto *seekRow = new QHBoxLayout;
-    seekRow->setContentsMargins(8, 4, 8, 4);
-    seekRow->addWidget(sideElapsed_);
-    seekRow->addWidget(sideSeek_, 1);
-    seekRow->addWidget(sideDuration_);
+    transport_ = new TransportBar(playPage);
     fullNowPlaying_ = new QPushButton(QStringLiteral("Full Now Playing"), playPage);
-    nowTitle_->hide();
-    nowArtist_->hide();
-    nowAlbum_->hide();
-    nowDetails_->hide();
-    sideElapsed_->hide();
-    sideDuration_->hide();
-    sideSeek_->hide();
     fullNowPlaying_->hide();
     miniSlot_->hide();
     playLayout->addWidget(miniSlot_);
@@ -815,16 +800,9 @@ void MainWindow::buildUi()
     meta->addWidget(nowAlbum_);
     meta->addWidget(nowDetails_);
     playLayout->addLayout(meta);
-    playLayout->addLayout(seekRow);
+    playLayout->addWidget(transport_->seekRow());
+    playLayout->addWidget(transport_->buttonRow());
     playLayout->addWidget(nowPlayingCover_, 0, Qt::AlignHCenter);
-    connect(sideSeek_, &QSlider::sliderPressed, this, [this] { sideSeekHeld_ = true; });
-    connect(sideSeek_, &QSlider::sliderReleased, this, [this] {
-        sideSeekHeld_ = false;
-        if (sideDurationMs_ <= 0) {
-            return;
-        }
-        seekTo((sideSeek_->value() * sideDurationMs_) / 1000);
-    });
     connect(fullNowPlaying_, &QPushButton::clicked, this, &MainWindow::showNowPlaying);
     playList_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     playLayout->addWidget(playList_, 1);
@@ -892,29 +870,7 @@ void MainWindow::buildUi()
     playButtons->addWidget(clearPlay);
     playButtons->addStretch(1);
     playLayout->addLayout(playButtons);
-    sideControls_ = new QWidget(playPage);
-    sideControls_->setObjectName(QStringLiteral("sideTransport"));
-    auto *sideRow = new QHBoxLayout(sideControls_);
-    sideRow->setContentsMargins(8, 6, 8, 6);
-    sideShuffle_ = new QPushButton(QStringLiteral("Shuffle"), sideControls_);
-    sideRepeat_ = new QPushButton(QStringLiteral("Repeat"), sideControls_);
-    sideMute_ = new QPushButton(QStringLiteral("Mute"), sideControls_);
-    sideVolume_ = new QSlider(Qt::Horizontal, sideControls_);
-    sideShuffle_->setCheckable(true);
-    sideVolume_->setObjectName(QStringLiteral("volumeSlider"));
-    sideVolume_->setRange(0, 100);
-    sideVolume_->setValue(80);
-    sideMute_->setFixedSize(36, 32);
-    sideRow->addWidget(sideShuffle_);
-    sideRow->addWidget(sideRepeat_);
-    sideRow->addStretch(1);
-    sideRow->addWidget(sideMute_);
-    sideRow->addWidget(sideVolume_);
-    sideControls_->hide();
-    playLayout->addWidget(sideControls_);
-    connect(sideShuffle_, &QPushButton::toggled, this, &MainWindow::toggleShuffle);
-    connect(sideRepeat_, &QPushButton::clicked, this, &MainWindow::cycleRepeat);
-    connect(sideVolume_, &QSlider::valueChanged, this, &MainWindow::setVolume);
+    playLayout->addWidget(transport_->mixRow());
 
     auto *burnLayout = new QVBoxLayout(burnPage);
     burnLayout->setContentsMargins(6, 6, 6, 6);
@@ -1078,14 +1034,12 @@ void MainWindow::buildUi()
     nav_->viewport()->setAcceptDrops(true);
     nav_->viewport()->installEventFilter(this);
 
-    transport_ = new TransportBar(this);
     auto *central = new QWidget(this);
     auto *layout = new QVBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->addWidget(headerBar);
     layout->addWidget(mainSplitter_, 1);
-    layout->addWidget(transport_);
     setCentralWidget(central);
 
     watcher_ = new QFileSystemWatcher(this);
@@ -1138,11 +1092,7 @@ void MainWindow::buildUi()
     connect(transport_, &TransportBar::muteToggled, this, [this] {
         player_->setMuted(!player_->isMuted());
         transport_->setMuted(player_->isMuted());
-        if (sideMute_) {
-            sideMute_->setText(player_->isMuted() ? QStringLiteral("Unmute") : QStringLiteral("Mute"));
-        }
     });
-    connect(sideMute_, &QPushButton::clicked, transport_, &TransportBar::muteToggled);
     connect(transport_, &TransportBar::shuffleToggled, this, &MainWindow::toggleShuffle);
     connect(transport_, &TransportBar::repeatClicked, this, &MainWindow::cycleRepeat);
     connect(clearPlay, &QPushButton::clicked, this, [this] {
@@ -1235,7 +1185,12 @@ void MainWindow::buildUi()
             });
         } else if (role == QLatin1String("playlist")) {
             const qint64 playlistId = item->data(0, Qt::UserRole + 1).toLongLong();
+            menu.addAction(QStringLiteral("Rename..."), this, [this, playlistId] { renamePlaylistById(playlistId); });
+            menu.addAction(QStringLiteral("Remove duplicate entries"), this, [this, playlistId] { removeDuplicateEntries(playlistId); });
             menu.addAction(QStringLiteral("Fix paths..."), this, [this, playlistId] { fixPlaylists(playlistId); });
+            menu.addAction(QStringLiteral("Delete playlist"), this, [this, playlistId] { deletePlaylistById(playlistId); });
+        } else if (role == QLatin1String("playlists")) {
+            menu.addAction(QStringLiteral("New playlist..."), this, &MainWindow::createPlaylist);
         } else {
             return;
         }
@@ -1255,12 +1210,14 @@ void MainWindow::buildUi()
             addTracksToSync(selectedTrackIds(), tracks_->property("playlistName").toString());
         });
         menu.addAction(QStringLiteral("Add to Burn list"), this, [this] { addTracksToBurn(selectedTrackIds()); });
-        QMenu *playlists = menu.addMenu(QStringLiteral("Add to playlist"));
+        QMenu *playlists = menu.addMenu(QStringLiteral("Add to"));
+        playlists->addAction(QStringLiteral("New playlist..."), this, &MainWindow::newPlaylistFromSelection);
         for (const PlaylistRecord &playlist : db_.playlists()) {
             playlists->addAction(playlist.name, this, [this, id = playlist.id] {
                 for (qint64 trackId : selectedTrackIds()) {
                     db_.addToPlaylist(id, trackId);
                 }
+                savePlaylistFile(id);
                 if (mode_ == ViewMode::Playlist && playlistId_ == id) {
                     reloadTracks();
                 }
@@ -1320,7 +1277,7 @@ void MainWindow::buildMenus()
     file->addAction(QStringLiteral("Add &folder to library..."), this, &MainWindow::addFolder);
     file->addAction(QStringLiteral("Add &files..."), this, &MainWindow::addFiles);
     file->addSeparator();
-    file->addAction(QStringLiteral("&Create playlist..."), this, &MainWindow::createPlaylist);
+    file->addAction(QStringLiteral("&New playlist..."), this, &MainWindow::createPlaylist);
     file->addAction(QStringLiteral("&Import playlist..."), this, &MainWindow::importPlaylist);
     file->addAction(QStringLiteral("&Export playlist..."), this, &MainWindow::exportPlaylist);
     file->addSeparator();
@@ -1349,6 +1306,11 @@ void MainWindow::buildMenus()
     play->addAction(QStringLiteral("&Stop"), QKeySequence(Qt::Key_MediaStop), this, &MainWindow::stop);
     play->addAction(QStringLiteral("&Next"), QKeySequence(Qt::Key_MediaNext), this, &MainWindow::next);
     play->addAction(QStringLiteral("P&revious"), QKeySequence(Qt::Key_MediaPrevious), this, &MainWindow::previous);
+    for (QAction *action : play->actions()) {
+        if (!action->shortcut().isEmpty()) {
+            action->setShortcutContext(Qt::ApplicationShortcut);
+        }
+    }
     play->addSeparator();
     shuffleAction_ = play->addAction(QStringLiteral("&Shuffle"));
     shuffleAction_->setCheckable(true);
@@ -1387,6 +1349,7 @@ void MainWindow::buildMenus()
     tools->addAction(QStringLiteral("&Review album info..."), this, &MainWindow::reviewAlbumInfo);
     tools->addAction(QStringLiteral("&Rescan library"), this, &MainWindow::rescan);
     tools->addAction(QStringLiteral("&Fix playlists..."), this, [this] { fixPlaylists(0); });
+    tools->addAction(QStringLiteral("Find &duplicate playlists..."), this, &MainWindow::findDuplicatePlaylists);
     tools->addSeparator();
     tools->addAction(QStringLiteral("Sync entire &library"), this, &MainWindow::syncEntireLibrary);
     tools->addAction(QStringLiteral("Set up &sync..."), this, &MainWindow::setupSync);
@@ -1529,6 +1492,7 @@ void MainWindow::openLibrary()
         return;
     }
     ensureDefaultFolders();
+    ensurePlaylistFolder();
 }
 
 QString MainWindow::artworkFile(const QByteArray &bytes) const
@@ -1593,8 +1557,21 @@ void MainWindow::rebuildLibraryTree()
     pictures->setData(0, Qt::UserRole, QStringLiteral("pictures"));
     auto *videos = new QTreeWidgetItem(library, {QStringLiteral("Videos")});
     videos->setData(0, Qt::UserRole, QStringLiteral("videos"));
-    auto *playlists = new QTreeWidgetItem(library, {QStringLiteral("Playlists")});
+    auto *playlists = new QTreeWidgetItem(library, {QString()});
     playlists->setData(0, Qt::UserRole, QStringLiteral("playlists"));
+    auto *playlistHeader = new QWidget(nav_);
+    auto *playlistHeaderLayout = new QHBoxLayout(playlistHeader);
+    playlistHeaderLayout->setContentsMargins(2, 0, 2, 0);
+    auto *playlistLabel = new QLabel(QStringLiteral("Playlists"), playlistHeader);
+    auto *newPlaylistButton = new QToolButton(playlistHeader);
+    newPlaylistButton->setText(QStringLiteral("+"));
+    newPlaylistButton->setToolTip(QStringLiteral("New playlist"));
+    newPlaylistButton->setAutoRaise(true);
+    playlistHeaderLayout->addWidget(playlistLabel);
+    playlistHeaderLayout->addStretch(1);
+    playlistHeaderLayout->addWidget(newPlaylistButton);
+    nav_->setItemWidget(playlists, 0, playlistHeader);
+    connect(newPlaylistButton, &QToolButton::clicked, this, &MainWindow::createPlaylist);
     for (const PlaylistRecord &playlist : db_.playlists()) {
         auto *item = new QTreeWidgetItem(playlists, {playlist.name});
         item->setData(0, Qt::UserRole, QStringLiteral("playlist"));
@@ -1922,6 +1899,8 @@ void MainWindow::reloadTracks()
     emptyLabel_->setText(QStringLiteral("No music in the library. Use File → Add folder to library."));
     tracks_->setRowCount(0);
     const bool playlistMode = mode_ == ViewMode::Playlist;
+    tracks_->setDragDropMode(playlistMode ? QAbstractItemView::DragDrop : QAbstractItemView::DragOnly);
+    tracks_->viewport()->setAcceptDrops(playlistMode);
     playlistUp_->setVisible(playlistMode);
     playlistDown_->setVisible(playlistMode);
     playlistRemove_->setVisible(playlistMode);
@@ -2290,6 +2269,28 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     if (viewport && (event->type() == QEvent::Wheel || event->type() == QEvent::MouseButtonPress)) {
         noteUserScrolled();
     }
+    if (tracks_ && watched == tracks_->viewport() && mode_ == ViewMode::Playlist
+        && (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::Drop)) {
+        auto *drop = static_cast<QDropEvent *>(event);
+        if (!drop->mimeData()->hasFormat(QLatin1String(kTrackMime))) {
+            return QMainWindow::eventFilter(watched, event);
+        }
+        drop->acceptProposedAction();
+        if (event->type() == QEvent::Drop) {
+            int target = tracks_->indexAt(drop->position().toPoint()).row();
+            if (target < 0) {
+                target = qMax(0, tracks_->rowCount() - 1);
+            }
+            const int from = tracks_->currentRow();
+            if (from >= 0 && from != target) {
+                db_.movePlaylistItem(playlistId_, from, target);
+                savePlaylistFile(playlistId_);
+                reloadTracks();
+                tracks_->selectRow(target);
+            }
+        }
+        return true;
+    }
     if (nav_ && watched == nav_->viewport()
         && (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::Drop)) {
         auto *drop = static_cast<QDropEvent *>(event);
@@ -2304,6 +2305,24 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
                 playlist = true;
                 paths.append(path);
             }
+        }
+        if (drop->mimeData()->hasFormat(QLatin1String(kTrackMime))) {
+            QTreeWidgetItem *item = nav_->itemAt(drop->position().toPoint());
+            if (!item || item->data(0, Qt::UserRole).toString() != QLatin1String("playlist")) {
+                return QMainWindow::eventFilter(watched, event);
+            }
+            drop->acceptProposedAction();
+            if (event->type() == QEvent::Drop) {
+                const qint64 playlistId = item->data(0, Qt::UserRole + 1).toLongLong();
+                for (qint64 trackId : idsFromMime(drop->mimeData())) {
+                    db_.addToPlaylist(playlistId, trackId);
+                }
+                savePlaylistFile(playlistId);
+                if (mode_ == ViewMode::Playlist && playlistId_ == playlistId) {
+                    reloadTracks();
+                }
+            }
+            return true;
         }
         if (!playlist) {
             return QMainWindow::eventFilter(watched, event);
@@ -2621,21 +2640,6 @@ void MainWindow::showNowPlaying()
     if (miniSlot_) {
         miniSlot_->hide();
     }
-    if (nowTitle_) {
-        nowTitle_->hide();
-        nowArtist_->hide();
-        nowAlbum_->hide();
-        nowDetails_->hide();
-        sideElapsed_->hide();
-        sideSeek_->hide();
-        sideDuration_->hide();
-    }
-    if (sideControls_) {
-        sideControls_->hide();
-    }
-    if (transport_) {
-        transport_->setAuxiliaryVisible(true);
-    }
     if (nowPlayingCover_) {
         nowPlayingCover_->show();
     }
@@ -2676,21 +2680,6 @@ void MainWindow::showLibrary()
     if (miniSlot_) {
         miniSlot_->show();
     }
-    if (nowTitle_) {
-        nowTitle_->show();
-        nowArtist_->show();
-        nowAlbum_->show();
-        nowDetails_->show();
-        sideElapsed_->show();
-        sideSeek_->show();
-        sideDuration_->show();
-    }
-    if (sideControls_) {
-        sideControls_->show();
-    }
-    if (transport_) {
-        transport_->setAuxiliaryVisible(false);
-    }
     if (nowPlayingCover_) {
         nowPlayingCover_->hide();
     }
@@ -2705,7 +2694,6 @@ void MainWindow::showLibrary()
         nowPlaying_->setMaximumHeight(QWIDGETSIZE_MAX);
         fitMiniPlayer();
     }
-    syncSideControls();
     header_->setText(QStringLiteral("Library"));
     updateSearchChrome();
     reloadTracks();
@@ -3172,22 +3160,7 @@ void MainWindow::playLocalFile(const QString &path)
 void MainWindow::onPosition(qint64 position, qint64 duration)
 {
     positionMs_ = position;
-    sideDurationMs_ = duration;
     transport_->setPosition(position, duration);
-    if (sideElapsed_) {
-        const auto clock = [](qint64 ms) {
-            if (ms < 0) {
-                ms = 0;
-            }
-            const qint64 seconds = ms / 1000;
-            return QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0'));
-        };
-        sideElapsed_->setText(clock(position));
-        sideDuration_->setText(clock(duration));
-        if (sideSeek_ && !sideSeekHeld_) {
-            sideSeek_->setValue(duration > 0 ? static_cast<int>(qBound(qint64(0), position * 1000 / duration, qint64(1000))) : 0);
-        }
-    }
 }
 
 void MainWindow::onState(int state)
@@ -3206,11 +3179,6 @@ void MainWindow::setVolume(int volume)
     if (transport_) {
         transport_->setVolume(volume);
     }
-    if (sideVolume_ && sideVolume_->value() != volume) {
-        sideVolume_->blockSignals(true);
-        sideVolume_->setValue(volume);
-        sideVolume_->blockSignals(false);
-    }
 }
 
 void MainWindow::toggleShuffle(bool on)
@@ -3222,11 +3190,6 @@ void MainWindow::toggleShuffle(bool on)
         shuffleAction_->setChecked(on);
         shuffleAction_->blockSignals(false);
     }
-    if (sideShuffle_ && sideShuffle_->isChecked() != on) {
-        sideShuffle_->blockSignals(true);
-        sideShuffle_->setChecked(on);
-        sideShuffle_->blockSignals(false);
-    }
 }
 
 void MainWindow::cycleRepeat()
@@ -3236,11 +3199,6 @@ void MainWindow::cycleRepeat()
     QAction *action = repeatMode_ == 1 ? repeatAllAction_ : repeatMode_ == 2 ? repeatOneAction_ : repeatOffAction_;
     if (action) {
         action->setChecked(true);
-    }
-    if (sideRepeat_) {
-        sideRepeat_->setText(repeatMode_ == 1 ? QStringLiteral("Repeat all")
-                             : repeatMode_ == 2 ? QStringLiteral("Repeat 1")
-                                                : QStringLiteral("Repeat"));
     }
 }
 
@@ -3286,10 +3244,241 @@ void MainWindow::addFiles()
     rebuildLibraryTree();
 }
 
+void MainWindow::ensurePlaylistFolder()
+{
+    if (!db_.isOpen()) {
+        return;
+    }
+    const QString directory = playlistSaveDirectory();
+    QDir().mkpath(directory);
+    for (const Database::Folder &folder : db_.folders()) {
+        const QString root = QDir::cleanPath(folder.path);
+        if (directory == root || directory.startsWith(root + QLatin1Char('/'))) {
+            return;
+        }
+    }
+    db_.addFolder(directory);
+}
+
+void MainWindow::savePlaylistFile(qint64 playlistId)
+{
+    if (playlistId <= 0) {
+        return;
+    }
+    QString name;
+    for (const PlaylistRecord &playlist : db_.playlists()) {
+        if (playlist.id == playlistId) {
+            name = playlist.name;
+            break;
+        }
+    }
+    if (name.isEmpty()) {
+        return;
+    }
+    QString path = db_.playlistSource(playlistId);
+    if (path.isEmpty()) {
+        QString stem = name;
+        for (QChar &character : stem) {
+            if (QStringLiteral("\\/:*?\"<>|").contains(character)) {
+                character = QLatin1Char('_');
+            }
+        }
+        const QString directory = playlistSaveDirectory();
+        QDir().mkpath(directory);
+        path = directory + QLatin1Char('/') + stem + QStringLiteral(".wpl");
+        int suffix = 2;
+        while (QFileInfo::exists(path) && db_.playlistIdForSource(path) != playlistId) {
+            path = directory + QLatin1Char('/') + stem + QStringLiteral(" (%1).wpl").arg(suffix++);
+        }
+        db_.setPlaylistSource(playlistId, path);
+    }
+    QList<QPair<int, QString>> ordered;
+    for (const PlaylistItemRecord &item : db_.playlistItems(playlistId)) {
+        ordered.append({item.position, item.track.path});
+    }
+    for (const Database::PlaylistGap &gap : db_.playlistGaps(playlistId)) {
+        ordered.append({gap.position, gap.sourcePath});
+    }
+    std::sort(ordered.begin(), ordered.end(), [](const QPair<int, QString> &a, const QPair<int, QString> &b) {
+        return a.first < b.first;
+    });
+    QStringList sources;
+    QList<PlaylistEntry> entries;
+    for (const auto &row : ordered) {
+        sources.append(row.second);
+        PlaylistEntry entry;
+        entry.path = row.second;
+        entries.append(entry);
+    }
+    QString error;
+    const bool ok = path.endsWith(QLatin1String(".m3u"), Qt::CaseInsensitive)
+            || path.endsWith(QLatin1String(".m3u8"), Qt::CaseInsensitive)
+        ? writeM3uFile(path, entries, &error)
+        : writeWplFile(path, name, sources, &error);
+    if (!ok) {
+        setStatus(QStringLiteral("Could not save the playlist file"));
+    }
+}
+
+void MainWindow::newPlaylistFromSelection()
+{
+    createPlaylist();
+}
+
+void MainWindow::renamePlaylistById(qint64 playlistId)
+{
+    QString current;
+    for (const PlaylistRecord &playlist : db_.playlists()) {
+        if (playlist.id == playlistId) {
+            current = playlist.name;
+            break;
+        }
+    }
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, QStringLiteral("Rename playlist"), QStringLiteral("Name"),
+                                               QLineEdit::Normal, current, &ok).trimmed();
+    if (!ok || name.isEmpty() || name == current) {
+        return;
+    }
+    QString error;
+    if (!db_.renamePlaylist(playlistId, name, &error)) {
+        QMessageBox::warning(this, QStringLiteral("Playlist"), error.isEmpty() ? QStringLiteral("That name is already used.") : error);
+        return;
+    }
+    const QString oldPath = db_.playlistSource(playlistId);
+    if (!oldPath.isEmpty()) {
+        const QString updated = QFileInfo(oldPath).absolutePath() + QLatin1Char('/') + name + QStringLiteral(".")
+            + QFileInfo(oldPath).suffix();
+        if (updated != oldPath && QFile::rename(oldPath, updated)) {
+            db_.setPlaylistSource(playlistId, updated);
+        }
+    }
+    savePlaylistFile(playlistId);
+    rebuildLibraryTree();
+}
+
+void MainWindow::deletePlaylistById(qint64 playlistId)
+{
+    QString name;
+    for (const PlaylistRecord &playlist : db_.playlists()) {
+        if (playlist.id == playlistId) {
+            name = playlist.name;
+            break;
+        }
+    }
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("Delete playlist"),
+        QStringLiteral("Move “%1” to the Trash? The songs in it stay on disk.").arg(name));
+    if (answer != QMessageBox::Yes) {
+        return;
+    }
+    const QString path = db_.playlistSource(playlistId);
+    if (!path.isEmpty() && QFileInfo::exists(path)) {
+        if (!QFile::moveToTrash(path)) {
+            QMessageBox::warning(this, QStringLiteral("Delete playlist"),
+                                 QStringLiteral("The playlist file could not be moved to the Trash. Nothing was removed."));
+            return;
+        }
+    }
+    db_.deletePlaylist(playlistId);
+    if (playlistId_ == playlistId) {
+        playlistId_ = 0;
+        mode_ = ViewMode::All;
+    }
+    rebuildLibraryTree();
+    setStatus(QStringLiteral("Playlist moved to the Trash. Music files were not deleted."));
+}
+
+void MainWindow::removeDuplicateEntries(qint64 playlistId)
+{
+    QSet<qint64> seenTracks;
+    QList<qint64> drop;
+    for (const PlaylistItemRecord &item : db_.playlistItems(playlistId)) {
+        if (seenTracks.contains(item.track.id)) {
+            drop.append(item.itemId);
+        } else {
+            seenTracks.insert(item.track.id);
+        }
+    }
+    for (qint64 id : drop) {
+        db_.removePlaylistItem(id);
+    }
+    savePlaylistFile(playlistId);
+    if (mode_ == ViewMode::Playlist && playlistId_ == playlistId) {
+        reloadTracks();
+    }
+    setStatus(drop.isEmpty() ? QStringLiteral("No repeated tracks") : QStringLiteral("Removed %1 repeated tracks").arg(drop.size()));
+}
+
+void MainWindow::findDuplicatePlaylists()
+{
+    QList<PlaylistSnapshot> snapshots;
+    for (const PlaylistRecord &playlist : db_.playlists()) {
+        PlaylistSnapshot snapshot;
+        snapshot.id = playlist.id;
+        snapshot.name = playlist.name;
+        snapshot.filePath = db_.playlistSource(playlist.id);
+        for (const PlaylistItemRecord &item : db_.playlistItems(playlist.id)) {
+            snapshot.trackPaths.append(item.track.path);
+        }
+        snapshots.append(snapshot);
+    }
+    const QList<DuplicatePlaylistGroup> groups = duplicatePlaylistGroups(snapshots);
+    if (groups.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("Duplicate playlists"), QStringLiteral("No duplicate playlists were found."));
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Duplicate playlists"));
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(QStringLiteral("Choose playlists to move to the Trash. Songs are not deleted."), &dialog));
+    auto *list = new QListWidget(&dialog);
+    QList<qint64> ids;
+    for (const DuplicatePlaylistGroup &group : groups) {
+        auto *header = new QListWidgetItem(group.reason, list);
+        header->setFlags(Qt::NoItemFlags);
+        for (int index : group.indexes) {
+            const PlaylistSnapshot &snapshot = snapshots.at(index);
+            auto *item = new QListWidgetItem(snapshot.name + QStringLiteral("  ") + snapshot.filePath, list);
+            item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+            item->setCheckState(Qt::Unchecked);
+            ids.append(snapshot.id);
+        }
+    }
+    layout->addWidget(list, 1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    int removed = 0;
+    int row = 0;
+    for (int i = 0; i < list->count(); ++i) {
+        QListWidgetItem *item = list->item(i);
+        if (!(item->flags() & Qt::ItemIsUserCheckable) || item->checkState() != Qt::Checked) {
+            if (item->flags() & Qt::ItemIsUserCheckable) {
+                ++row;
+            }
+            continue;
+        }
+        const qint64 id = ids.at(row++);
+        const QString path = db_.playlistSource(id);
+        if (!path.isEmpty() && QFileInfo::exists(path) && !QFile::moveToTrash(path)) {
+            continue;
+        }
+        db_.deletePlaylist(id);
+        ++removed;
+    }
+    rebuildLibraryTree();
+    setStatus(QStringLiteral("Moved %1 playlist(s) to the Trash. Music files were not deleted.").arg(removed));
+}
+
 void MainWindow::createPlaylist()
 {
     bool ok = false;
-    const QString name = QInputDialog::getText(this, QStringLiteral("Create playlist"), QStringLiteral("Name"),
+    const QString name = QInputDialog::getText(this, QStringLiteral("New playlist"), QStringLiteral("Name"),
                                                QLineEdit::Normal, QString(), &ok).trimmed();
     if (!ok || name.isEmpty()) {
         return;
@@ -3303,6 +3492,7 @@ void MainWindow::createPlaylist()
     for (qint64 trackId : selectedTrackIds()) {
         db_.addToPlaylist(id, trackId);
     }
+    savePlaylistFile(id);
     rebuildLibraryTree();
 }
 
@@ -3957,8 +4147,11 @@ void MainWindow::removeSelectedPlaylistItems()
         }
     }
     for (qint64 id : itemIds) {
-        db_.removePlaylistItem(id);
+        if (id > 0) {
+            db_.removePlaylistItem(id);
+        }
     }
+    savePlaylistFile(playlistId_);
     reloadTracks();
 }
 
@@ -4711,6 +4904,7 @@ void MainWindow::movePlaylistBy(int delta)
         return;
     }
     db_.movePlaylistItem(playlistId_, row, target);
+    savePlaylistFile(playlistId_);
     reloadTracks();
     tracks_->selectRow(target);
 }

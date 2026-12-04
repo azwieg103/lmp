@@ -94,6 +94,9 @@ fi
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.7-1
+- Move playback into the right Now Playing pane, with click-to-seek and a time bubble.
+- Save new playlists as .wpl and move deleted playlists to the Trash without touching songs.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.6-1
 - Anchor the right Now Playing video at the top and move shuffle, repeat, and volume to that pane.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.5-1
