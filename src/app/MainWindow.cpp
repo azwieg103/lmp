@@ -1825,6 +1825,11 @@ void MainWindow::refreshDevices()
     }
     probedVolumes_ = probeVolumes();
     QList<VolumeInfo> volumes = probedVolumes_ + manualVolumes_;
+    QSet<QString> connectedKeys;
+    for (const VolumeInfo &volume : volumes) {
+        connectedKeys.insert(volume.volumeKey);
+    }
+    autoSynced_.intersect(connectedKeys);
     while (deviceRoot_->childCount() > 0) {
         delete deviceRoot_->takeChild(0);
     }
@@ -1840,7 +1845,12 @@ void MainWindow::refreshDevices()
         if (qEnvironmentVariable("LMP_NO_RESCAN") != QLatin1String("1")
             && !autoSynced_.contains(volume.volumeKey) && !syncing_) {
             const DeviceRecord device = db_.device(volume.volumeKey);
-            if (device.autoSync) {
+            if (device.autoSync && !volume.volumeKey.startsWith(QStringLiteral("dev:"))) {
+                const ManifestLoad relationship = readManifest(volume.mountPoint);
+                if (!relationship.error.isEmpty() || device.partnershipId.isEmpty()
+                    || relationship.manifest.partnershipId != device.partnershipId) {
+                    continue;
+                }
                 const QList<TrackMeta> tracks = savedSyncTracks(volume.volumeKey);
                 if (!tracks.isEmpty()) {
                     autoSynced_.insert(volume.volumeKey);
@@ -4248,7 +4258,7 @@ void MainWindow::setupSync()
     device.displayName = setup.displayName.isEmpty() ? volume.label : setup.displayName;
     device.reservedPercent = setup.reservedPercent;
     device.shuffleWhatSyncs = setup.shuffleWhatSyncs;
-    device.autoSync = setup.autoSync;
+    device.autoSync = true;
     device.syncEntireLibrary = setup.syncEntireLibrary;
     storeVehicleProfile(device, setup.vehicle);
     device.mountHint = volume.mountPoint;
@@ -4260,6 +4270,11 @@ void MainWindow::setupSync()
     db_.setDevicePlaylists(volume.volumeKey, ordered);
     updateSpaceLabel();
     loadPlaylistsIntoSyncList();
+    const auto tracks = savedSyncTracks(volume.volumeKey);
+    if (!tracks.isEmpty()) {
+        autoSynced_.insert(volume.volumeKey);
+        startSync(tracks);
+    }
 }
 
 void MainWindow::syncToFolder()
