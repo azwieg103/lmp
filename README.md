@@ -6,6 +6,8 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 ![Linux Media Player library](docs/lmp-library.png)
 
+The window uses the Zwiegnet arch mark from [zwiegnet.com](https://zwiegnet.com) (`img/zwiegnet.svg` and `img/zwiegnet.png` in the `azwieg103/zwiegnet` repository). The site's own colors are green `#11E365` on near-black `#0d1117`, not a blue. The player chrome stays a Windows Media Player blue (`#0e3a78` through `#1e6fd4`) across the menu bar, header, navigation pane, lists, and playback bar, with the logo's green as the header rule and the progress bar. The same SVG is the application icon.
+
 ## Toolkit
 
 LMP uses **Qt 6 Widgets**, **GStreamer 1**, **TagLib**, and **SQLite**.
@@ -126,7 +128,7 @@ The binary RPM is named:
 lmp-<version>-ZWIEGNET.<N>.el10.x86_64.rpm
 ```
 
-For this version that is `lmp-1.0.0-ZWIEGNET.1.el10.x86_64.rpm` on a local build. The script also copies the source RPM and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes the RPMs as a GitHub release. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
+For this version that is `lmp-1.1.0-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`. The script also copies the source RPM and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes the RPMs as a GitHub release. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
 
 The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon.
 

@@ -30,6 +30,7 @@
 #include <QFileSystemWatcher>
 #include <QHeaderView>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QImage>
 #include <QInputDialog>
 #include <QKeySequence>
@@ -38,6 +39,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPixmap>
 #include <QPointer>
 #include <QProcess>
 #include <QMimeData>
@@ -65,34 +67,66 @@ namespace {
 
 const char *kTrackMime = "application/x-lmp-track-ids";
 
+QPixmap zwiegnetMark(int height)
+{
+    const QImage source(QStringLiteral(":/brand/zwiegnet.png"));
+    if (source.isNull()) {
+        return {};
+    }
+    int top = source.height();
+    int bottom = 0;
+    int left = source.width();
+    int right = 0;
+    for (int y = 0; y < source.height(); ++y) {
+        for (int x = 0; x < source.width(); x += 2) {
+            const QColor color = source.pixelColor(x, y);
+            if (color.red() < 245 || color.green() < 245 || color.blue() < 245) {
+                top = qMin(top, y);
+                bottom = qMax(bottom, y);
+                left = qMin(left, x);
+                right = qMax(right, x);
+            }
+        }
+    }
+    QPixmap mark = QPixmap::fromImage(source);
+    if (bottom > top && right > left) {
+        mark = mark.copy(qMax(0, left - 4), qMax(0, top - 4),
+                         qMin(source.width() - left, right - left + 12),
+                         qMin(source.height() - top, bottom - top + 12));
+    }
+    return mark.scaledToHeight(height, Qt::SmoothTransformation);
+}
+
 QString theme()
 {
     return QStringLiteral(
-        "QMainWindow { background: #1c1c1c; }"
+        "QMainWindow { background: #0c2d5e; }"
         "QMenuBar { background: #0e3a78; color: white; }"
-        "QMenuBar::item { padding: 5px 12px; background: transparent; }"
+        "QMenuBar::item { padding: 5px 12px; background: transparent; color: white; }"
         "QMenuBar::item:selected { background: #1a56b0; }"
         "QMenu { background: #f7f7f7; color: #111111; }"
         "QMenu::item:selected { background: #1e4f9c; color: white; }"
-        "#header { background: #123f86; color: white; padding: 8px 12px; font-size: 16px; }"
-        "#transport { background: #141414; border-top: 1px solid #333333; }"
-        "QTreeWidget, QTableWidget { background: #202020; color: #f0f0f0; alternate-background-color: #262626;"
-        " gridline-color: #333333; selection-background-color: #1e4f9c; selection-color: white; }"
-        "QHeaderView::section { background: #2a2a2a; color: #dddddd; padding: 4px; border: none; }"
-        "QLineEdit, QComboBox { background: #111111; color: white; border: 1px solid #444444; padding: 4px; }"
-        "QTabWidget::pane { background: #1c1c1c; border: 1px solid #333333; }"
-        "QTabBar::tab { background: #2a2a2a; color: #cccccc; padding: 7px 16px; }"
-        "QTabBar::tab:selected { background: #1e4f9c; color: white; }"
-        "QMainWindow QLabel { color: #e6e6e6; }"
-        "QPushButton { background: #333333; color: white; border: 1px solid #555555; padding: 4px 10px; }"
-        "QPushButton:hover, QPushButton:checked { background: #1e4f9c; }"
-        "QProgressBar { background: #111111; border: 1px solid #444444; color: white; text-align: center; }"
-        "QProgressBar::chunk { background: #2f7d32; }"
-        "QStatusBar { background: #111111; color: #dddddd; }"
-        "QSplitter::handle { background: #333333; }"
-        "QDialog, QMessageBox { background: #f4f4f4; }"
-        "QDialog QLabel, QDialog QCheckBox, QMessageBox QLabel { color: #111111; }"
-        "QDialog QListWidget, QDialog QLineEdit { background: white; color: #111111; }");
+        "#header { background: #0e3a78; border-bottom: 3px solid #11E365; }"
+        "#brand { color: #11E365; font-weight: 700; font-size: 15px; }"
+        "#viewTitle { color: white; font-size: 16px; }"
+        "#transport { background: #0a2754; border-top: 1px solid #11E365; }"
+        "QTreeWidget, QTableWidget { background: #12386e; color: #f4f7fb; alternate-background-color: #16407a;"
+        " gridline-color: #1d4d8c; selection-background-color: #1e6fd4; selection-color: white; }"
+        "QHeaderView::section { background: #0e3a78; color: #e8eef8; padding: 4px; border: none; }"
+        "QLineEdit, QComboBox { background: #0a2754; color: white; border: 1px solid #1e6fd4; padding: 4px; }"
+        "QTabWidget::pane { background: #12386e; border: 1px solid #1d4d8c; }"
+        "QTabBar::tab { background: #0e3a78; color: #d6e4f5; padding: 7px 16px; }"
+        "QTabBar::tab:selected { background: #1e6fd4; color: white; }"
+        "QMainWindow QLabel { color: #e8eef8; }"
+        "QPushButton { background: #0e3a78; color: white; border: 1px solid #1e6fd4; padding: 4px 10px; }"
+        "QPushButton:hover, QPushButton:checked { background: #1e6fd4; }"
+        "QProgressBar { background: #0a2754; border: 1px solid #1e6fd4; color: white; text-align: center; }"
+        "QProgressBar::chunk { background: #11E365; }"
+        "QStatusBar { background: #0a2754; color: #e8eef8; }"
+        "QSplitter::handle { background: #0a2754; }"
+        "QDialog, QMessageBox { background: #f4f7fb; }"
+        "QDialog QLabel, QDialog QCheckBox, QMessageBox QLabel { color: #10233f; }"
+        "QDialog QListWidget, QDialog QLineEdit { background: white; color: #10233f; }");
 }
 
 QString formatClock(qint64 ms)
@@ -391,14 +425,29 @@ void MainWindow::buildUi()
 {
     qApp->setStyle(QStringLiteral("Fusion"));
     qApp->setStyleSheet(theme());
-    header_ = new QLabel(QStringLiteral("Library"), this);
-    header_->setObjectName(QStringLiteral("header"));
+    auto *headerBar = new QWidget(this);
+    headerBar->setObjectName(QStringLiteral("header"));
+    auto *headerLayout = new QHBoxLayout(headerBar);
+    headerLayout->setContentsMargins(10, 6, 12, 6);
+    auto *logo = new QLabel(headerBar);
+    logo->setPixmap(zwiegnetMark(42));
+    logo->setStyleSheet(QStringLiteral("background: white; padding: 2px;"));
+    auto *brand = new QLabel(QStringLiteral("ZWIEGNET"), headerBar);
+    brand->setObjectName(QStringLiteral("brand"));
+    header_ = new QLabel(QStringLiteral("Library"), headerBar);
+    header_->setObjectName(QStringLiteral("viewTitle"));
+    headerLayout->addWidget(logo);
+    headerLayout->addWidget(brand);
+    headerLayout->addSpacing(18);
+    headerLayout->addWidget(header_);
+    headerLayout->addStretch(1);
+    setWindowIcon(QIcon(zwiegnetMark(64)));
     search_ = new QLineEdit(this);
     search_->setPlaceholderText(QStringLiteral("Search library"));
     search_->setClearButtonEnabled(true);
     emptyLabel_ = new QLabel(QStringLiteral("No music in the library. Use File → Add folder to library."), this);
     emptyLabel_->setWordWrap(true);
-    emptyLabel_->setStyleSheet(QStringLiteral("color: #cccccc; padding: 8px;"));
+    emptyLabel_->setStyleSheet(QStringLiteral("color: #d6e4f5; padding: 8px;"));
     tracks_ = new TrackTable(this);
     tracks_->setColumnCount(7);
     tracks_->setHorizontalHeaderLabels({QStringLiteral("#"), QStringLiteral("Title"), QStringLiteral("Artist"),
@@ -506,7 +555,7 @@ void MainWindow::buildUi()
     auto *layout = new QVBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addWidget(header_);
+    layout->addWidget(headerBar);
     layout->addWidget(splitter, 1);
     layout->addWidget(transport_);
     setCentralWidget(central);
@@ -1791,10 +1840,14 @@ void MainWindow::showInFolder()
 
 void MainWindow::about()
 {
-    QMessageBox::about(this, QStringLiteral("About Linux Media Player"),
-                       QStringLiteral("Linux Media Player %1\n\nA Windows Media Player style music player and USB sync "
-                                      "tool for AlmaLinux / Enterprise Linux 10.\n\nQt 6, GStreamer, TagLib, and SQLite.")
-                           .arg(QStringLiteral(LMP_VERSION)));
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("About Linux Media Player"));
+    box.setIconPixmap(zwiegnetMark(96));
+    box.setText(QStringLiteral("Linux Media Player %1\n\nA Windows Media Player style music player from Zwiegnet "
+                               "for AlmaLinux / Enterprise Linux 10.\n\nQt 6, GStreamer, TagLib, and SQLite.\n\n"
+                               "https://zwiegnet.com")
+                    .arg(QStringLiteral(LMP_VERSION)));
+    box.exec();
 }
 
 void MainWindow::help()
