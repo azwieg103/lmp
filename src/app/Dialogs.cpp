@@ -2,14 +2,20 @@
 
 #include "Dialogs.h"
 
+#include "Vehicle.h"
+
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFileDialog>
+#include <QFormLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QSlider>
+#include <QSpinBox>
 #include <QVBoxLayout>
 
 namespace lmp {
@@ -30,7 +36,7 @@ QString formatBytes(qint64 bytes)
 
 } // namespace
 
-OptionsDialog::OptionsDialog(const QStringList &folders, bool rescanOnStartup, QWidget *parent)
+OptionsDialog::OptionsDialog(const QStringList &folders, bool rescanOnStartup, bool onlineArt, QWidget *parent)
     : QDialog(parent)
 {
     setWindowTitle(QStringLiteral("Options"));
@@ -47,9 +53,14 @@ OptionsDialog::OptionsDialog(const QStringList &folders, bool rescanOnStartup, Q
     folderButtons->addWidget(remove);
     folderButtons->addStretch(1);
     layout->addLayout(folderButtons);
-    rescan_ = new QCheckBox(QStringLiteral("Rescan library folders when LMP starts"), this);
+    rescan_ = new QCheckBox(QStringLiteral("Rescan monitored folders when LMP starts"), this);
     rescan_->setChecked(rescanOnStartup);
     layout->addWidget(rescan_);
+    onlineArt_ = new QCheckBox(
+        QStringLiteral("Update album info and artwork for new or incomplete albums (MusicBrainz and Cover Art Archive)"),
+        this);
+    onlineArt_->setChecked(onlineArt);
+    layout->addWidget(onlineArt_);
     auto *closeRow = new QHBoxLayout;
     closeRow->addStretch(1);
     auto *ok = new QPushButton(QStringLiteral("OK"), this);
@@ -84,13 +95,18 @@ bool OptionsDialog::rescanOnStartup() const
     return rescan_->isChecked();
 }
 
+bool OptionsDialog::onlineArt() const
+{
+    return onlineArt_->isChecked();
+}
+
 DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<PlaylistRecord> &playlists,
                                      const QList<qint64> &selectedIds, qint64 capacityBytes, QWidget *parent)
     : QDialog(parent)
     , capacityBytes_(capacityBytes)
 {
     setWindowTitle(QStringLiteral("Set Up Sync"));
-    resize(640, 460);
+    resize(640, 720);
     auto *layout = new QVBoxLayout(this);
     auto *nameRow = new QHBoxLayout;
     nameRow->addWidget(new QLabel(QStringLiteral("Device name"), this));
@@ -113,6 +129,80 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     autoSync_->setChecked(device.autoSync);
     layout->addWidget(shuffle_);
     layout->addWidget(autoSync_);
+
+    auto *vehicleBox = new QGroupBox(QStringLiteral("Vehicle / car stereo compatibility"), this);
+    auto *vehicleLayout = new QVBoxLayout(vehicleBox);
+    vehicle_ = new QCheckBox(QStringLiteral("Keep this device inside common head-unit index limits"), this);
+    vehicle_->setChecked(device.vehicleEnabled);
+    vehicleLayout->addWidget(vehicle_);
+    preset_ = new QComboBox(this);
+    preset_->addItems({QStringLiteral("Typical car stereo"), QStringLiteral("Strict (older unit)"),
+                       QStringLiteral("Large library"), QStringLiteral("Custom")});
+    vehicleLayout->addWidget(preset_);
+    auto *limits = new QFormLayout;
+    auto makeLimit = [this](int value) {
+        auto *spin = new QSpinBox(this);
+        spin->setRange(0, 100000);
+        spin->setSpecialValueText(QStringLiteral("No limit"));
+        spin->setValue(qMax(0, value));
+        return spin;
+    };
+    maxFiles_ = makeLimit(device.vehicleMaxFiles);
+    maxFolders_ = makeLimit(device.vehicleMaxFolders);
+    maxTracks_ = makeLimit(device.vehicleMaxTracks);
+    maxDepth_ = makeLimit(device.vehicleMaxDepth);
+    maxDepth_->setRange(0, 32);
+    maxName_ = makeLimit(device.vehicleMaxName);
+    maxName_->setRange(8, 255);
+    maxName_->setSpecialValueText(QString());
+    limits->addRow(QStringLiteral("Max files per folder"), maxFiles_);
+    limits->addRow(QStringLiteral("Max folders"), maxFolders_);
+    limits->addRow(QStringLiteral("Max tracks"), maxTracks_);
+    limits->addRow(QStringLiteral("Max folder depth"), maxDepth_);
+    limits->addRow(QStringLiteral("Max name length"), maxName_);
+    vehicleLayout->addLayout(limits);
+    skipPlaylists_ = new QCheckBox(QStringLiteral("Skip playlists on the device"), this);
+    skipArtwork_ = new QCheckBox(QStringLiteral("Skip album art and other sidecar files"), this);
+    hideRelationship_ = new QCheckBox(QStringLiteral("Hide the relationship file"), this);
+    sortOrder_ = new QCheckBox(QStringLiteral("Write files in playback order"), this);
+    skipPlaylists_->setChecked(device.vehicleSkipPlaylists);
+    skipArtwork_->setChecked(device.vehicleSkipArtwork);
+    hideRelationship_->setChecked(device.vehicleHideRelationship);
+    sortOrder_->setChecked(device.vehicleSort);
+    vehicleLayout->addWidget(skipPlaylists_);
+    vehicleLayout->addWidget(skipArtwork_);
+    vehicleLayout->addWidget(hideRelationship_);
+    vehicleLayout->addWidget(sortOrder_);
+    layout->addWidget(vehicleBox);
+
+    const VehicleProfile stored = vehicleProfileFromDevice(device);
+    int presetIndex = 3;
+    const VehicleProfile presets[] = {typicalVehicleProfile(), strictVehicleProfile(), largeVehicleProfile()};
+    for (int i = 0; i < 3; ++i) {
+        const VehicleProfile &candidate = presets[i];
+        if (stored.maxFilesPerFolder == candidate.maxFilesPerFolder && stored.maxFolders == candidate.maxFolders
+            && stored.maxTracks == candidate.maxTracks && stored.maxDepth == candidate.maxDepth
+            && stored.maxNameLength == candidate.maxNameLength) {
+            presetIndex = i;
+            break;
+        }
+    }
+    preset_->setCurrentIndex(presetIndex);
+    connect(preset_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) { applyPreset(index); });
+    const auto spins = {maxFiles_, maxFolders_, maxTracks_, maxDepth_, maxName_};
+    for (QSpinBox *spin : spins) {
+        connect(spin, qOverload<int>(&QSpinBox::valueChanged), this, [this] { markCustom(); });
+    }
+    auto refreshVehicle = [vehicleBox, this](bool on) {
+        const auto children = vehicleBox->findChildren<QWidget *>();
+        for (QWidget *child : children) {
+            if (child != vehicle_) {
+                child->setEnabled(on);
+            }
+        }
+    };
+    connect(vehicle_, &QCheckBox::toggled, this, refreshVehicle);
+    refreshVehicle(vehicle_->isChecked());
 
     layout->addWidget(new QLabel(QStringLiteral("Playlists to sync, highest priority first"), this));
     auto *lists = new QHBoxLayout;
@@ -198,6 +288,34 @@ void DeviceSetupDialog::moveSelected(bool up)
     chosen_->setCurrentRow(target);
 }
 
+void DeviceSetupDialog::applyPreset(int index)
+{
+    if (index < 0 || index > 2) {
+        return;
+    }
+    const VehiclePreset ids[] = {VehiclePreset::Typical, VehiclePreset::Strict, VehiclePreset::Large};
+    const VehicleProfile profile = vehicleProfileForPreset(ids[index]);
+    fillingPreset_ = true;
+    maxFiles_->setValue(profile.maxFilesPerFolder);
+    maxFolders_->setValue(profile.maxFolders);
+    maxTracks_->setValue(profile.maxTracks);
+    maxDepth_->setValue(profile.maxDepth);
+    maxName_->setValue(profile.maxNameLength);
+    skipPlaylists_->setChecked(profile.skipPlaylists);
+    skipArtwork_->setChecked(profile.skipArtwork);
+    hideRelationship_->setChecked(profile.hideRelationship);
+    sortOrder_->setChecked(profile.sortForPlayback);
+    fillingPreset_ = false;
+}
+
+void DeviceSetupDialog::markCustom()
+{
+    if (fillingPreset_) {
+        return;
+    }
+    preset_->setCurrentIndex(3);
+}
+
 void DeviceSetupDialog::updateReserveLabel()
 {
     const int percent = reserve_->value();
@@ -219,6 +337,16 @@ DeviceSetupResult DeviceSetupDialog::result() const
     for (int i = 0; i < chosen_->count(); ++i) {
         setup.playlistIds.append(chosen_->item(i)->data(Qt::UserRole).toLongLong());
     }
+    setup.vehicle.enabled = vehicle_->isChecked();
+    setup.vehicle.maxFilesPerFolder = maxFiles_->value();
+    setup.vehicle.maxFolders = maxFolders_->value();
+    setup.vehicle.maxTracks = maxTracks_->value();
+    setup.vehicle.maxDepth = maxDepth_->value();
+    setup.vehicle.maxNameLength = maxName_->value();
+    setup.vehicle.skipPlaylists = skipPlaylists_->isChecked();
+    setup.vehicle.skipArtwork = skipArtwork_->isChecked();
+    setup.vehicle.hideRelationship = hideRelationship_->isChecked();
+    setup.vehicle.sortForPlayback = sortOrder_->isChecked();
     return setup;
 }
 

@@ -20,6 +20,7 @@ class QLabel;
 class QLineEdit;
 class QProgressBar;
 class QPushButton;
+class QStackedWidget;
 class QTableWidget;
 class QTimer;
 class QTreeWidget;
@@ -27,6 +28,8 @@ class QTreeWidgetItem;
 
 namespace lmp {
 
+class CoverArtService;
+class NowPlayingView;
 class PlaybackEngine;
 class TransportBar;
 
@@ -59,13 +62,19 @@ private:
     void addTracksToSync(const QList<qint64> &ids, const QString &playlistName);
     void loadPlaylistsIntoSyncList();
     QList<qint64> selectedTrackIds() const;
-    void startSync(const QList<TrackMeta> &tracks);
+    void startSync(const QList<TrackMeta> &tracks, bool allowEmpty = false);
+    QList<TrackMeta> savedSyncTracks(const QString &volumeKey) const;
+    void rememberDevice(const VolumeInfo &volume);
+    void syncEntireLibrary();
+    void syncFolder(qint64 folderId, bool enabled);
     void applySyncResult();
     void updateSpaceLabel();
     VolumeInfo currentVolume() const;
     void setStatus(const QString &text);
     QString artworkFile(const QByteArray &bytes) const;
     void onNavChanged();
+    void showNowPlaying();
+    void showLibrary();
     void onSearchChanged(const QString &text);
     void playPause();
     void stop();
@@ -96,10 +105,17 @@ private:
     void movePlaylistItemUp();
     void movePlaylistItemDown();
     void removeSelectedPlaylistItems();
-    void deleteFromDisk();
+    void removeFromLibrary();
     void showInFolder();
     void about();
     void help();
+    void updateMissingArt();
+    void updateAlbumArt(const QString &albumArtist, const QString &album, bool writeBesideFiles);
+    void findAlbumInfo(const QString &albumArtist, const QString &album);
+    void refreshCover();
+    QString coverForAlbum(const QString &album) const;
+    QList<Database::AlbumGroup> groupsNamed(const QString &album) const;
+    bool onlineArtEnabled() const;
 
     Database db_;
     PlaybackEngine *player_ = nullptr;
@@ -109,6 +125,11 @@ private:
     QLineEdit *search_ = nullptr;
     QLabel *header_ = nullptr;
     QLabel *emptyLabel_ = nullptr;
+    QLabel *libraryCover_ = nullptr;
+    QLabel *nowPlayingCover_ = nullptr;
+    NowPlayingView *nowPlaying_ = nullptr;
+    QStackedWidget *centerStack_ = nullptr;
+    CoverArtService *covers_ = nullptr;
     QTableWidget *tracks_ = nullptr;
     QTableWidget *playList_ = nullptr;
     QTableWidget *burnList_ = nullptr;
@@ -126,6 +147,12 @@ private:
     QAction *repeatOffAction_ = nullptr;
     QAction *repeatAllAction_ = nullptr;
     QAction *repeatOneAction_ = nullptr;
+    QAction *vizAlbumAction_ = nullptr;
+    QAction *vizBarsAction_ = nullptr;
+    QAction *vizAlchemyAction_ = nullptr;
+    bool nowPlayingActive_ = false;
+    QString nowPlayingTitle_;
+    QStringList albumKeysBeforeScan_;
 
     ViewMode mode_ = ViewMode::All;
     QString filter_;

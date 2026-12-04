@@ -48,6 +48,17 @@ struct DeviceRecord {
     bool autoSync = false;
     QString partnershipId;
     QString mountHint;
+    bool vehicleEnabled = false;
+    int vehicleMaxFiles = 255;
+    int vehicleMaxFolders = 512;
+    int vehicleMaxTracks = 2500;
+    int vehicleMaxDepth = 8;
+    int vehicleMaxName = 64;
+    bool vehicleSkipPlaylists = true;
+    bool vehicleSkipArtwork = true;
+    bool vehicleHideRelationship = true;
+    bool vehicleSort = true;
+    bool syncEntireLibrary = false;
 };
 
 struct DevicePlaylistRecord {
@@ -81,10 +92,24 @@ public:
     QList<TrackRecord> tracksForArtist(const QString &name) const;
     QList<TrackRecord> tracksForAlbum(const QString &album) const;
     QList<TrackRecord> tracksForGenre(const QString &genre) const;
+    QList<TrackRecord> tracksForFolder(qint64 folderId) const;
     QList<TrackRecord> searchTracks(const QString &text) const;
     QStringList distinctArtists() const;
     QStringList distinctAlbums() const;
     QStringList distinctGenres() const;
+    struct AlbumGroup {
+        QString albumArtist;
+        QString album;
+        int trackCount = 0;
+        int missingArt = 0;
+        int missingYear = 0;
+    };
+    QList<AlbumGroup> albumGroups() const;
+    QList<AlbumGroup> albumsMissingArt() const;
+    bool setAlbumArtwork(const QString &albumArtist, const QString &album, const QString &artworkPath);
+    bool setAlbumArtworkIfMissing(const QString &albumArtist, const QString &album, const QString &artworkPath);
+    bool setAlbumYearIfMissing(const QString &albumArtist, const QString &album, int year);
+    QString albumArtworkPath(const QString &albumArtist, const QString &album) const;
     bool syncFolder(qint64 folderId, const QList<TrackRecord> &tracks);
     int pruneMissingLooseTracks();
 
@@ -103,6 +128,8 @@ public:
     bool hasDevice(const QString &volumeKey) const;
     QList<DevicePlaylistRecord> devicePlaylists(const QString &volumeKey) const;
     bool setDevicePlaylists(const QString &volumeKey, const QList<QPair<qint64, int>> &ordered);
+    QList<qint64> deviceSyncFolders(const QString &volumeKey) const;
+    bool setDeviceSyncFolders(const QString &volumeKey, const QList<qint64> &folderIds);
 
 private:
     TrackRecord trackFromQuery(class QSqlQuery &query) const;

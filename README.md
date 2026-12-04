@@ -6,6 +6,8 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 ![Linux Media Player library](docs/lmp-library.png)
 
+The window uses the Zwiegnet arch mark from [zwiegnet.com](https://zwiegnet.com) (`img/zwiegnet.svg` and `img/zwiegnet.png` in the `azwieg103/zwiegnet` repository). The site's own colors are green `#11E365` on near-black `#0d1117`, not a blue. The player chrome stays a Windows Media Player blue (`#0e3a78` through `#1e6fd4`) across the menu bar, header, navigation pane, lists, and playback bar, with the logo's green as the header rule and the progress bar. The same SVG is the application icon.
+
 ## Toolkit
 
 LMP uses **Qt 6 Widgets**, **GStreamer 1**, **TagLib**, and **SQLite**.
@@ -27,10 +29,13 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 
 - Library folders are scanned for MP3, FLAC, Ogg Vorbis, Opus, M4A/AAC, MP4 audio, WMA, and WAV.
 - Tags stored: title, artist, album artist, album, genre, year, track number, disc number, duration, and embedded artwork.
+- Missing covers can be filled from MusicBrainz and the Cover Art Archive. See below.
 - The library is a SQLite database at `$XDG_DATA_HOME/lmp/library.db` (normally `~/.local/share/lmp/library.db`).
 - Playback controls: play/pause, stop, previous, next, seek, volume, mute, shuffle, and repeat (off, all, one).
+- Now Playing fills the library pane when playback starts. **View → Visualizations** chooses Album art, Bars and Waves, or Alchemy. Bars and Waves is the default. See below.
 - Playlists: create, rename, reorder, delete, and add from the library. Import and export `.wpl`, `.m3u`, and `.m3u8` (UTF-8, UTF-8 with BOM, and UTF-16, which is what some Windows Media Player exports use).
-- USB mass-storage sync, described below.
+- USB mass-storage sync, described below. A monitored folder, or the whole library, can be part of a device's sync set and is included again when new files appear.
+- Removing a song from the library or a playlist only changes the database. LMP does not delete files on this computer.
 - A Burn tab that holds a list. Disc burning itself is not implemented; the list can be exported as M3U.
 
 ## Sync behavior
@@ -59,13 +64,13 @@ This is the Windows Media Player 11/12 mass-storage sync model, as documented by
 | Reserve space | A percentage of capacity, the same quantity as `IWMPSyncDevice2` `PercentSpaceReserved`. The slider is on **Set Up Sync** |
 | Priority when the set does not fit | Lower priority number is synced first (the top of the list). Items that do not fit are skipped and later, smaller items can still be copied. Their status is **Will not fit** |
 | Shuffle what syncs | When the selection does not fit, membership is a random subset that fills the budget. When it does fit, everything is synced |
-| Progress | The Sync list shows **Synchronized to device**, **Removed from device**, **Will not fit**, or an error. The progress bar follows bytes copied. The status bar reports copied, unchanged, removed, skipped, and error counts |
+| Progress | The Sync list shows **Synchronized to device**, **Removed from device**, **Will not fit**, **Exceeds vehicle limit**, or an error. The progress bar follows bytes copied. The status bar reports copied, unchanged, removed, skipped, and error counts, and any car-stereo warning |
 | PC is the master | Deleting a synced file on the device causes the next sync to copy it again, as long as it is still in the sync set |
 | Original bytes | USB storage accepts the source format, so WMP does not transcode. LMP copies the original file |
 
 A manual **Start Sync** treats the Sync list as the whole desired set, in list order. One-off rows are labeled **Files you added**. An automatic sync uses only the playlists saved for that device, in the priority set in **Set Up Sync**. A track that appears in more than one of those playlists is stored once and is listed in each playlist file that included it and that fit.
 
-The relationship file on the device is `WMPInfo.xml`. It records the partnership id, each managed relative path, the source size, and the source modification time. The same partnership id is stored in the library database, keyed by the filesystem UUID.
+The relationship file on the device is `WMPInfo.xml`, or `.LMPSync.xml` when that device's vehicle profile is on. It records the partnership id, each managed relative path, the source size, and the source modification time. The same partnership id is stored in the library database, keyed by the filesystem UUID.
 
 ### Deliberate differences
 
@@ -76,14 +81,77 @@ The relationship file on the device is `WMPInfo.xml`. It records the partnership
 5. **No transcoding.** Device profiles in Windows Media Player can transcode to a bitrate and codec the device accepts. A USB flash drive accepts the original file, which is the case LMP implements. There is no converter.
 6. **UTF-8 names through the Linux mount.** udisks mounts vfat with UTF-8. Windows Media Player writes names through the Windows FAT driver. On a modern stick those names round-trip; a stick mounted with a legacy code page will not.
 7. **Hyphens stay.** They are legal in file names. A report of Windows Media Player "removing a hyphen" was the album tag differing from a folder name the user had typed. Characters that are illegal in a Windows file name become `_`.
-8. **Path length.** Each component is limited to 127 characters, and the relative path is kept within 240 characters by shortening the file name. That stays inside the traditional 260-character path a FAT device still has to survive on older Windows and car stereos. Windows Media Player itself will use a longer name when the filesystem allows it.
+8. **Path length.** Each component is limited to 127 characters, and the relative path is kept within 240 characters by shortening the file name. That stays inside the traditional 260-character path a FAT device still has to survive on older Windows and car stereos. Windows Media Player itself will use a longer name when the filesystem allows it. The vehicle profile below can shorten names further.
+9. **Vehicle profile.** Windows Media Player has no car-stereo layout. A stick it filled often will not index in a head unit. LMP's vehicle profile is an extra mode on top of the same relationship rules, not a different sync engine.
+
+## Vehicle / car stereo compatibility
+
+Many head units fail a Windows Media Player stick with "max index", "too many files", or a silent empty library. The limits that show up in owner manuals and in the units that actually fail are:
+
+| Limit | What fails in the car | What LMP uses |
+| --- | --- | --- |
+| Files in one folder | 255 is the usual ceiling (Pioneer and a lot of older Ford and Japanese units). A long filename takes more than one FAT directory slot, so the real file count is lower than 255. | **255** per folder. A larger album is split into `Album`, `Album (2)`, and so on. |
+| Folders on the volume | 255 and 999 are both common. | **512** on the Typical preset, **255** on Strict, **999** on Large. |
+| Tracks on the volume | 255 (very old), **999** (older Honda, Toyota, and cheap units), **2500** (some GM), **9999** (many Kenwood, Alpine, and JVC). | **2500** Typical, **999** Strict, **9999** Large. |
+| Folder depth | Often 8. The WMP layout `Music/Artist/Album/file` is only 4 and usually fits. | **8** Typical. Strict uses **3**, which flattens the artist and album into one folder. |
+| File name length | The filesystem allows 255. Many radios only display or accept 32 or 64. | **64** Typical, **32** Strict. |
+| Filesystem | FAT32 is the one older units read. exFAT and NTFS are a frequent reason a stick that works on the PC is invisible in the car. | LMP does not reformat the drive. Use FAT32 for the car. |
+| Non-audio files | Playlists, `Folder.jpg`, `AlbumArtSmall.jpg`, `WMPInfo.xml`, and `desktop.ini` all count toward the index, and some units try to "play" them. | The vehicle profile skips playlists and artwork. The relationship file is `.LMPSync.xml`, and on a FAT filesystem LMP also sets the hidden attribute. |
+| Playback order | The radio walks the FAT directory in the order entries were created, not alphabetical order. | Audio files are copied in artist / album / track order, then each folder is rewritten in that order so a FAT directory matches playback. |
+
+Turn it on per device in **Set Up Sync → Vehicle / car stereo compatibility**. The checkbox is off until you enable it, so a phone or a drive you only use on the PC keeps the normal Windows Media Player layout. The three presets fill the limits above; Custom accepts any of them, and **No limit** (0) lifts a single cap. When the selection still does not fit, the extra tracks are not copied. Their sync status is **Exceeds vehicle limit**, and the status bar plus a warning say how many were left off and which cap they hit. That is deliberate: writing the overflow produces a stick the car cannot index.
+
+Right-click a folder under **Library → Folders**, or choose **Tools → Sync entire library**, to put that music in the device's sync set. The same Windows Media Player layout is used, and an enabled vehicle profile still applies its caps. The choice is stored with the device, so a later sync — including the one after a library scan while that device is selected — copies files added to the folder and removes device copies that are no longer in the set. **Stop syncing this folder** or **Stop syncing entire library** takes the music back out of the set. None of these actions delete the files on the computer. **Remove from library** only drops the database row.
+
+With the profile off, the relationship file remains `WMPInfo.xml`. With it on, LMP reads either name and writes `.LMPSync.xml`.
+
+## Now Playing
+
+Windows Media Player's Now Playing view is the graphics window: visualizations such as Bars and Waves and Alchemy, or album art when the visualization is turned off. LMP does the same thing in the center of the window.
+
+Starting playback switches to Now Playing. **View → Library**, or a click in the navigation pane, returns to the track list without stopping the music. **View → Now Playing** opens the graphics window again.
+
+| View → Visualizations | What you see |
+| --- | --- |
+| Album art | The cover for the current track, centered. This is visualization off. |
+| Bars and Waves | Vertical bars and a moving wave. This is the default, in the same role as Windows Media Player's Bars and Waves. |
+| Alchemy | Soft blobs that rise with the music, in the role of Alchemy. |
+
+The picture is driven by GStreamer's `spectrum` element from `gstreamer1-plugins-good`, which the package already requires. Each band arrives in decibels and is drawn in the player blue (`#0e3a78`, `#1e6fd4`) with the Zwiegnet green (`#11E365`) on the bar caps and the louder Alchemy blobs. goom and libvisual are not used: goom paints its own palette, and libvisual is not a standard Enterprise Linux 10 package. If `spectrum` is missing, playback continues and Now Playing stays on album art or a quiet field.
+
+The choice is saved as `visualization` in `lmp.conf` (`0` album art, `1` Bars and Waves, `2` Alchemy).
+
+## Album artwork
+
+Windows Media Player's **Find album info** and **Update album info** asked Microsoft's online database for the release and its cover. LMP uses two open services instead:
+
+- [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API) to find a release from the album artist and album title.
+- The [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) `front-500` image for that release.
+
+Requests send `LinuxMediaPlayer/<version> ( https://github.com/azwieg103/lmp )` and are paced to one per second, which is MusicBrainz's published limit. The client prefers a release that has a front cover, then an Album (rather than a single), then the higher search score. If the first image is missing it tries up to three matches.
+
+On startup, LMP rescans every monitored folder in the background and then looks up album info for albums that are new or still missing a cover or a year. The window stays usable. The status bar shows the folder being scanned and, afterward, "Updating album info… 2 of 5". Both steps are on by default. **Tools → Options** can turn off **Rescan monitored folders when LMP starts** and **Update album info and artwork for new or incomplete albums** separately. With the second box off, startup does not contact the network, and **Find album info** and **Update album art** stay off too.
+
+Right-click an album (or a track) and choose **Find album info** to pick the release, or **Update album art** to accept the best match. **Tools → Update missing album art** queues every album that has no cover. Scanning only reads files. It does not delete them or change their tags. Automatic album info is written to the library and the artwork cache. A year is filled in only when the track had none. Existing artwork is left in place.
+
+Downloaded images are stored in `$XDG_CACHE_HOME/lmp/coverart/<release-id>.jpg` and the library rows point at that file. The cover is shown beside the track list and at the top of the Play tab.
+
+Writing the files:
+
+| When | What is written |
+| --- | --- |
+| Startup scan, or **Update missing album art** | Cache and the library only. A missing year can be filled from the MusicBrainz release date. Your music files are not changed. |
+| **Find album info** or **Update album art** on one album | Cache, the library, and `Folder.jpg` plus `AlbumArtSmall.jpg` in each directory that holds that album's files. Windows Media Player wrote those two names when it applied album info. `AlbumArtSmall.jpg` is a 200-pixel JPEG; WMP's copy was a small thumbnail of the same picture. |
+| USB sync | `Folder.jpg` and `AlbumArtSmall.jpg` in the on-device album folder, from whatever art the library has (embedded or downloaded). That is the same pair the sync already wrote. |
+
+LMP does not rewrite artist, title, or year tags from MusicBrainz. Windows Media Player's "album info" could replace those fields from its own database. LMP only applies the cover.
 
 ## What is not implemented
 
 - Optical disc burning. The Burn tab keeps and exports a list; **Start Burn** says burning is not available.
 - MTP / Windows Portable Devices phones and players.
 - Transcoding.
-- CD ripping, auto playlists, the video and picture libraries, visualizations, skins, and the online media guide.
+- CD ripping, auto playlists, the video and picture libraries, skins, and the online media guide. Windows Media Player's goom-style plugins are not embedded; Now Playing is drawn by LMP from spectrum data.
 - Playback of a format whose GStreamer decoder is not installed. The error from GStreamer is shown in the status bar.
 
 ## Build from source
@@ -117,7 +185,7 @@ sudo dnf install gcc-c++ make cmake pkgconf-pkg-config rpm-build \
 # taglib-devel is in CRB:
 sudo dnf config-manager --set-enabled crb
 bash scripts/build-rpm.sh
-sudo dnf install dist/lmp-*.x86_64.rpm
+sudo dnf install dist/lmp-[0-9]*.x86_64.rpm
 ```
 
 The binary RPM is named:
@@ -126,7 +194,7 @@ The binary RPM is named:
 lmp-<version>-ZWIEGNET.<N>.el10.x86_64.rpm
 ```
 
-For this version that is `lmp-1.0.0-ZWIEGNET.1.el10.x86_64.rpm` on a local build. The script also copies the source RPM and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes the RPMs as a GitHub release. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
+For this version that is `lmp-1.1.0-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of 1.1.0 become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
 
 The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon.
 
@@ -145,6 +213,10 @@ The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop e
 - a foreign partnership id that is refused until it is adopted
 - a tag change that moves the file to a new album folder and deletes the old one
 - SQLite playlists and device settings, WAV tag reading, and `lsblk` / mount parsing
+- spectrum levels mapped from decibels onto the Now Playing bars
+- removing a library track, playlist row, or watched folder leaves the source file in place
+- a folder sync that copies new files on the next sync and still obeys the vehicle track cap
+- a scan that leaves source bytes and timestamps alone, and album info that fills only a missing year and a missing cover
 
 ## Usage notes
 

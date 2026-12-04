@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "Database.h"
+#include "SyncTypes.h"
+
+namespace lmp {
+
+enum class VehiclePreset { Strict, Typical, Large };
+
+VehicleProfile strictVehicleProfile();
+VehicleProfile typicalVehicleProfile();
+VehicleProfile largeVehicleProfile();
+VehicleProfile vehicleProfileForPreset(VehiclePreset preset);
+
+VehicleProfile vehicleProfileFromDevice(const DeviceRecord &device);
+void storeVehicleProfile(DeviceRecord &device, const VehicleProfile &profile);
+
+// Rewrite a finished sync plan so the device stays inside the profile. Tracks
+// that still do not fit are marked Exceeds vehicle limit and are not copied.
+SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile);
+
+// Move the named files out of the directory and back in the requested order.
+// On FAT that order is the order a head unit walks. createdOrder receives the
+// names as they were placed, which is the requested list when every file exists.
+bool orderDirectoryForPlayback(const QString &directory, const QStringList &fileNames, QString *error,
+                               QStringList *createdOrder = nullptr);
+
+} // namespace lmp

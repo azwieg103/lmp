@@ -5,12 +5,15 @@
 #include "Manifest.h"
 #include "Naming.h"
 #include "Playlists.h"
+#include "Vehicle.h"
 
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+
+#include <algorithm>
 
 namespace lmp {
 namespace {
@@ -374,6 +377,43 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         }
     }
 
+    if (plan.orderDirectories && !stop) {
+        QList<ManifestTrack> ordered = saved.values();
+        std::sort(ordered.begin(), ordered.end(), [](const ManifestTrack &a, const ManifestTrack &b) {
+            const QStringList left = a.relativePath.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+            const QStringList right = b.relativePath.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+            const int count = qMin(left.size(), right.size());
+            for (int i = 0; i < count; ++i) {
+                const int compared = QString::compare(left.at(i), right.at(i), Qt::CaseInsensitive);
+                if (compared != 0) {
+                    return compared < 0;
+                }
+            }
+            return left.size() < right.size();
+        });
+        QHash<QString, QStringList> byDirectory;
+        QStringList directories;
+        for (const ManifestTrack &track : ordered) {
+            if (track.libraryKey.startsWith(QLatin1String("lmp:art:"))) {
+                continue;
+            }
+            const int slash = track.relativePath.lastIndexOf(QLatin1Char('/'));
+            const QString folder = slash < 0 ? QString() : track.relativePath.left(slash);
+            const QString name = slash < 0 ? track.relativePath : track.relativePath.mid(slash + 1);
+            if (!byDirectory.contains(folder)) {
+                directories.append(folder);
+            }
+            byDirectory[folder].append(name);
+        }
+        for (const QString &folder : directories) {
+            const QString full = folder.isEmpty() ? deviceRoot : deviceRoot + QLatin1Char('/') + folder;
+            QString orderError;
+            if (!orderDirectoryForPlayback(full, byDirectory.value(folder), &orderError)) {
+                report.notices.append(orderError);
+            }
+        }
+    }
+
     Manifest manifest;
     manifest.version = QStringLiteral("1.0");
     manifest.partnershipId = plan.partnershipId;
@@ -382,13 +422,27 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     for (const ManifestTrack &track : saved) {
         manifest.tracks.append(track);
     }
+    const QString relationship = plan.relationshipFile.isEmpty() ? QStringLiteral("WMPInfo.xml") : plan.relationshipFile;
     QString manifestError;
-    if (!writeManifest(deviceRoot, manifest, &manifestError)) {
+    if (!writeManifest(deviceRoot, manifest, &manifestError, relationship)) {
         report.errors++;
         if (report.fatalError.isEmpty()) {
             report.fatalError = manifestError;
         }
+    } else {
+        const QStringList names = {QStringLiteral("WMPInfo.xml"), QStringLiteral(".LMPSync.xml")};
+        for (const QString &name : names) {
+            if (name == relationship) {
+                continue;
+            }
+            QString removeError;
+            const QString full = resolvedDevicePath(deviceRoot, name, &removeError);
+            if (!full.isEmpty() && QFileInfo(full).isFile()) {
+                QFile::remove(full);
+            }
+        }
     }
+    report.notices.append(plan.notices);
     ++completed;
     emitProgress(QStringLiteral("Done"), QString());
     if (progress) {

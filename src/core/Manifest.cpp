@@ -8,20 +8,46 @@
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 
+#if defined(__linux__)
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+#if __has_include(<linux/msdos_fs.h>)
+#include <linux/msdos_fs.h>
+#define LMP_HAS_FAT_IOCTL 1
+#endif
+#endif
+
 namespace lmp {
 namespace {
 
-QString manifestPath(const QString &deviceRoot)
+QStringList manifestCandidates(const QString &deviceRoot)
 {
-    return deviceRoot + QStringLiteral("/WMPInfo.xml");
+    return {deviceRoot + QStringLiteral("/.LMPSync.xml"), deviceRoot + QStringLiteral("/WMPInfo.xml")};
 }
 
-} // namespace
+void hideOnFat(const QString &path)
+{
+#ifdef LMP_HAS_FAT_IOCTL
+    const QByteArray local = QFile::encodeName(path);
+    const int fd = ::open(local.constData(), O_RDONLY);
+    if (fd < 0) {
+        return;
+    }
+    __u32 attr = 0;
+    if (ioctl(fd, FAT_IOCTL_GET_ATTRIBUTES, &attr) == 0) {
+        attr |= ATTR_HIDDEN;
+        ioctl(fd, FAT_IOCTL_SET_ATTRIBUTES, &attr);
+    }
+    ::close(fd);
+#else
+    Q_UNUSED(path);
+#endif
+}
 
-ManifestLoad readManifest(const QString &deviceRoot)
+ManifestLoad readManifestFile(const QString &path)
 {
     ManifestLoad result;
-    const QString path = manifestPath(deviceRoot);
     QFile file(path);
     if (!file.exists()) {
         return result;
@@ -77,10 +103,24 @@ ManifestLoad readManifest(const QString &deviceRoot)
     return result;
 }
 
-bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString *error)
+} // namespace
+
+ManifestLoad readManifest(const QString &deviceRoot)
 {
+    for (const QString &path : manifestCandidates(deviceRoot)) {
+        if (!QFile::exists(path)) {
+            continue;
+        }
+        return readManifestFile(path);
+    }
+    return {};
+}
+
+bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString *error, const QString &fileName)
+{
+    const QString safeName = fileName.isEmpty() ? QStringLiteral("WMPInfo.xml") : fileName;
     QString pathError;
-    const QString path = resolvedDevicePath(deviceRoot, QStringLiteral("WMPInfo.xml"), &pathError);
+    const QString path = resolvedDevicePath(deviceRoot, safeName, &pathError);
     if (path.isEmpty()) {
         if (error) {
             *error = pathError;
@@ -122,9 +162,13 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
     xml.writeEndDocument();
     if (xml.hasError() || file.error() != QFile::NoError) {
         if (error) {
-            *error = QStringLiteral("Could not write WMPInfo.xml.");
+            *error = QStringLiteral("Could not write %1.").arg(safeName);
         }
         return false;
+    }
+    file.close();
+    if (safeName.startsWith(QLatin1Char('.'))) {
+        hideOnFat(path);
     }
     return true;
 }

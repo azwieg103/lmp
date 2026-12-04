@@ -56,6 +56,24 @@ struct ManifestLoad {
     QString error;
 };
 
+// Limits that car head units actually index. Zero on a numeric field means no cap.
+// The Typical preset matches the units that fail a plain WMP stick: 255 files in a
+// folder, a few hundred folders, a couple of thousand tracks, eight levels, and
+// short names. FAT32 is the filesystem those units read; the profile does not
+// reformat the drive.
+struct VehicleProfile {
+    bool enabled = false;
+    int maxFilesPerFolder = 255;
+    int maxFolders = 512;
+    int maxTracks = 2500;
+    int maxDepth = 8;
+    int maxNameLength = 64;
+    bool skipPlaylists = true;
+    bool skipArtwork = true;
+    bool hideRelationship = true;
+    bool sortForPlayback = true;
+};
+
 struct SyncOptions {
     qint64 capacityBytes = 0;
     qint64 unmanagedBytes = 0;
@@ -66,6 +84,7 @@ struct SyncOptions {
     QString deviceName;
     bool takeOver = false;
     QStringList blockedRelativePaths;
+    VehicleProfile vehicle;
 };
 
 enum class SyncStatus {
@@ -73,6 +92,7 @@ enum class SyncStatus {
     Unchanged,
     Removed,
     SkippedNoSpace,
+    ExceedsVehicleLimit,
     Error
 };
 
@@ -133,6 +153,9 @@ struct SyncPlan {
     qint64 bytesToCopy = 0;
     qint64 budgetBytes = 0;
     Manifest baseline;
+    QString relationshipFile;
+    QStringList notices;
+    bool orderDirectories = false;
 };
 
 struct SyncProgress {
@@ -155,6 +178,7 @@ struct SyncReport {
     bool cancelled = false;
     QString fatalError;
     QString partnershipId;
+    QStringList notices;
 };
 
 } // namespace lmp

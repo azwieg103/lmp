@@ -14,7 +14,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Sql Concurrent Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql Concurrent Test)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
 pkg_check_modules(TAGLIB REQUIRED IMPORTED_TARGET taglib)
@@ -27,11 +27,14 @@ set(LMP_CORE_SOURCES
     src/core/Manifest.cpp
     src/core/SyncPlan.cpp
     src/core/SyncExecute.cpp
+    src/core/Vehicle.cpp
     src/core/Paths.cpp
     src/core/DeviceProbe.cpp
     src/core/TagReader.cpp
     src/core/Scanner.cpp
     src/core/Database.cpp
+    src/core/CoverArt.cpp
+    src/core/Visualizer.cpp
 )
 
 add_library(lmp-core STATIC ${LMP_CORE_SOURCES})
@@ -44,11 +47,14 @@ set(LMP_APP_SOURCES
     src/app/PlaybackEngine.cpp
     src/app/TransportBar.cpp
     src/app/Dialogs.cpp
+    src/app/CoverArtService.cpp
+    src/app/NowPlayingView.cpp
     src/app/MainWindow.cpp
+    data/lmp.qrc
 )
 
 add_executable(lmp ${LMP_APP_SOURCES})
-target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Concurrent PkgConfig::GST)
+target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent PkgConfig::GST)
 target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}")
 
 add_executable(lmp-tests tests/test_main.cpp)
@@ -62,4 +68,9 @@ set_tests_properties(lmp-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen
 install(TARGETS lmp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES man/lmp.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 install(FILES data/lmp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES data/lmp.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+install(FILES data/icons/hicolor/scalable/apps/lmp.svg
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+foreach(LMP_ICON_SIZE 16 22 24 32 48 64 128 256)
+    install(FILES data/icons/hicolor/${LMP_ICON_SIZE}x${LMP_ICON_SIZE}/apps/lmp.png
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${LMP_ICON_SIZE}x${LMP_ICON_SIZE}/apps)
+endforeach()
