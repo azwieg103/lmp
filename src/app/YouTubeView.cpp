@@ -95,6 +95,16 @@ private:
 YouTubeView::YouTubeView(QWidget *parent)
     : QWidget(parent)
 {
+    // The widget is only a placeholder until a YouTube entry plays. Creating
+    // QWebEngineView here would start Chromium on every launch.
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+}
+
+void YouTubeView::ensureEngine()
+{
+    if (view_) {
+        return;
+    }
     auto *server = new HtmlServer(this);
     server->listen(QHostAddress::LocalHost, 0);
     server_ = server;
@@ -106,7 +116,6 @@ YouTubeView::YouTubeView(QWidget *parent)
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     view_ = new QWebEngineView(this);
     view_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     view_->setMinimumSize(320, 180);
@@ -160,6 +169,7 @@ void YouTubeView::showFallback(bool on)
 
 void YouTubeView::playVideo(const QString &videoId)
 {
+    ensureEngine();
     videoId_ = videoId.trimmed();
     active_ = !videoId_.isEmpty();
     playing_ = false;

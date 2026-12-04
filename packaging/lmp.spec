@@ -60,7 +60,13 @@ cmake -S . -B build -G "Unix Makefiles" \
 cmake --build build -j"$(nproc)"
 
 %check
-cd build && QT_QPA_PLATFORM=offscreen ctest --output-on-failure
+# rpmbuild runs this as root. The launches below must be allowed to start
+# Chromium if a test plays a YouTube entry. The installed player does not
+# set these variables.
+cd build && QT_QPA_PLATFORM=offscreen \
+    QTWEBENGINE_DISABLE_SANDBOX=1 \
+    QTWEBENGINE_CHROMIUM_FLAGS=--no-sandbox \
+    ctest --output-on-failure
 
 %install
 DESTDIR=%{buildroot} cmake --install build
@@ -105,6 +111,7 @@ update-desktop-database %{_datadir}/applications || :
 - Copy YouTube playlists into the library, read-only. Local playlists are left alone.
 - Play those videos in the window with the official YouTube player, and show the thumbnail beside the title and channel.
 - Drop Google Photos and any saved sign-in that could change YouTube or open Photos.
+- Start the YouTube player when a video plays, so opening the window does not start it.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.3.1-1
 - Sign in with Google from the browser. The package can carry a desktop OAuth client injected at build time.
 - Show the playing video in the center and in the Now Playing pane from the same frames.
