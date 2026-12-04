@@ -18,6 +18,9 @@ public:
     ~PlaybackEngine() override;
 
     void playFile(const QString &path);
+    // Draws video frames into Now Playing. No X11 window handle is used,
+    // so this stays safe on a KDE Wayland session.
+    void playVideo(const QString &path);
     void pause();
     void resume();
     void toggle();
@@ -25,6 +28,10 @@ public:
     void seek(qint64 positionMs);
     void setVolume(int percent);
     void setMuted(bool muted);
+    void setGapless(bool enabled);
+    void setFadeInMs(int ms);
+    void setVolumeLeveling(bool enabled);
+    void setOutputDevice(const QString &gstreamerSink);
 
     bool isPlaying() const;
     bool isPaused() const;

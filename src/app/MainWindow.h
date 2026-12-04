@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Database.h"
+#include "Settings.h"
 #include "DeviceProbe.h"
 #include "Scanner.h"
 #include "SyncExecute.h"
@@ -9,6 +10,7 @@
 #include <QByteArray>
 #include <QFutureWatcher>
 #include <QMainWindow>
+#include <QPixmap>
 #include <QList>
 #include <QSet>
 
@@ -19,11 +21,14 @@ class QComboBox;
 class QFileSystemWatcher;
 class QLabel;
 class QLineEdit;
+class QListWidget;
+class QMenu;
 class QProgressBar;
 class QPushButton;
 class QShowEvent;
 class QStackedWidget;
 class QSystemTrayIcon;
+class QTabWidget;
 class QTableWidget;
 class QTimer;
 class QTreeWidget;
@@ -32,8 +37,10 @@ class QTreeWidgetItem;
 namespace lmp {
 
 class CoverArtService;
+class MetadataService;
 class NowPlayingView;
 class PlaybackEngine;
+class StreamServer;
 class TransportBar;
 
 class MainWindow : public QMainWindow {
@@ -41,6 +48,7 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
+    QPixmap documentationShot(const QString &view);
     void playLocalFile(const QString &path);
 
 protected:
@@ -48,7 +56,7 @@ protected:
     void showEvent(QShowEvent *event) override;
 
 private:
-    enum class ViewMode { All, Artist, Album, Genre, Playlist, Device };
+    enum class ViewMode { All, Artist, Album, Genre, Playlist, Device, Pictures, Videos };
 
     void buildUi();
     void buildMenus();
@@ -58,6 +66,10 @@ private:
     void rebuildLibraryTree();
     void refreshDevices();
     void reloadTracks();
+    void refreshMediaFiles();
+    void showMediaLibrary(bool pictures);
+    void showPictureViewer(int index);
+    void playVideoPath(const QString &path);
     void playRow(int row);
     void playCurrent();
     void rebuildOrder(int startRow);
@@ -82,6 +94,9 @@ private:
     void showNowPlaying();
     void showLibrary();
     void onSearchChanged(const QString &text);
+    void updateSearchChrome();
+    void filterSideLists();
+    bool librarySearchActive() const;
     void playPause();
     void stop();
     void next();
@@ -115,7 +130,16 @@ private:
     void showInFolder();
     void about();
     void help();
+    void applyStreamSettings();
+    void toggleStreaming(bool on);
+    void configureStreamName();
+    void configureStreamAccess();
+    void refreshPlayTo();
+    void lookupCd();
+    void startRip();
     void updateMissingArt();
+    void updateAllAlbumInfo();
+    void reviewAlbumInfo();
     void updateAlbumArt(const QString &albumArtist, const QString &album, bool writeBesideFiles);
     void findAlbumInfo(const QString &albumArtist, const QString &album);
     void refreshCover();
@@ -124,11 +148,14 @@ private:
     bool onlineArtEnabled() const;
 
     Database db_;
+    Settings preferences_;
     PlaybackEngine *player_ = nullptr;
     TransportBar *transport_ = nullptr;
     QTreeWidget *nav_ = nullptr;
     QTreeWidgetItem *deviceRoot_ = nullptr;
     QLineEdit *search_ = nullptr;
+    QComboBox *searchScope_ = nullptr;
+    QTabWidget *sideTabs_ = nullptr;
     QLabel *header_ = nullptr;
     QLabel *emptyLabel_ = nullptr;
     QLabel *libraryCover_ = nullptr;
@@ -136,11 +163,18 @@ private:
     NowPlayingView *nowPlaying_ = nullptr;
     QStackedWidget *centerStack_ = nullptr;
     CoverArtService *covers_ = nullptr;
+    MetadataService *metadata_ = nullptr;
+    StreamServer *stream_ = nullptr;
     QTableWidget *tracks_ = nullptr;
+    QListWidget *mediaGrid_ = nullptr;
+    QStringList pictureFiles_;
+    QStringList videoFiles_;
     QTableWidget *playList_ = nullptr;
     QTableWidget *burnList_ = nullptr;
     QTableWidget *syncList_ = nullptr;
     QComboBox *deviceCombo_ = nullptr;
+    QComboBox *ripDevice_ = nullptr;
+    QTableWidget *ripTable_ = nullptr;
     QLabel *spaceLabel_ = nullptr;
     QProgressBar *syncProgress_ = nullptr;
     QPushButton *playlistUp_ = nullptr;
@@ -157,6 +191,8 @@ private:
     QAction *vizAlbumAction_ = nullptr;
     QAction *vizBarsAction_ = nullptr;
     QAction *vizAlchemyAction_ = nullptr;
+    QAction *streamToggle_ = nullptr;
+    QMenu *playToMenu_ = nullptr;
     bool nowPlayingActive_ = false;
     QString nowPlayingTitle_;
     QByteArray pendingGeometry_;

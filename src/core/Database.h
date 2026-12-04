@@ -19,6 +19,7 @@ struct TrackRecord {
     QString albumArtist;
     QString album;
     QString genre;
+    QString composer;
     int year = 0;
     int trackNumber = 0;
     int discNumber = 0;
@@ -85,6 +86,40 @@ public:
     QList<Folder> folders() const;
 
     qint64 upsertTrack(const TrackRecord &track);
+    bool updateTrackMedia(const TrackRecord &track);
+
+    struct SavedTrackInfo {
+        bool found = false;
+        qint64 trackId = 0;
+        QString title;
+        QString artist;
+        QString albumArtist;
+        QString album;
+        QString genre;
+        int year = 0;
+        int trackNumber = 0;
+        int discNumber = 0;
+    };
+    struct ReviewRow {
+        qint64 id = 0;
+        qint64 trackId = 0;
+        int confidence = 0;
+        QString status;
+        QString title;
+        QString artist;
+        QString albumArtist;
+        QString album;
+        QString genre;
+        int year = 0;
+        int trackNumber = 0;
+        int discNumber = 0;
+    };
+    bool rememberOriginal(const TrackRecord &track);
+    SavedTrackInfo trackOriginal(qint64 trackId) const;
+    bool forgetOriginal(qint64 trackId);
+    bool replaceMetadataReview(const ReviewRow &row);
+    QList<ReviewRow> metadataReviews(const QString &status) const;
+    bool dismissMetadataReviews(qint64 trackId);
     bool removeTrack(qint64 id);
     TrackRecord track(qint64 id) const;
     TrackRecord trackByPath(const QString &path) const;

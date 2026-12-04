@@ -6,9 +6,15 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 ![Linux Media Player library](docs/lmp-library.png)
 
-The application icon is the Zwiegnet arch mark, in white and `#11E365`, on the same glossy blue tile as the player (`#0e3a78` through `#1e6fd4`), with the Zwiegnet name on the tile. The header, window icon, and About box use that icon. The widget style is Fusion plus that stylesheet, so GNOME and KDE Plasma look the same. Qt does not follow Breeze or Adwaita for the player chrome.
+The application icon is the Zwiegnet arch from [zwiegnet.com](https://zwiegnet.com). The path geometry is the one in `azwieg103/zwiegnet` `img/zwiegnet.svg`, which matches `img/zwiegnet-bimi.svg`. The dark arches are drawn `#F4F7FB` on the glossy player blue (`#0e3a78` through `#1e6fd4`), the green stays `#11E365`, and the tile carries the Zwiegnet name. The header, window icon, and About box use that icon. The widget style is Fusion plus that stylesheet, so GNOME and KDE Plasma look the same. `Icon=lmp` in the desktop file points at the hicolor PNG and SVG installed by the RPM.
 
 On a Wayland session the package requires `qt6-qtwayland`, so the window is a native Wayland client instead of an XWayland window. On X11 it uses the Xcb platform plugin that comes with Qt. Video frames, when a file has any, are copied out of a GStreamer appsink and painted in Now Playing. `xvimagesink`, `waylandsink`, `glimagesink`, and other windowed sinks are not used. Audio tries PipeWire, then PulseAudio, then ALSA. The spectrum visualizer is optional: if that element is missing, playback continues. A tray icon is shown when the desktop offers one (Plasma does; GNOME often does not). Track changes also send a FreeDesktop notification, which both GNOME and KDE display. These Wayland and X11 sessions were checked with an offscreen and Xvfb build; a full GNOME or Plasma login is still the place to confirm the live compositor.
+
+![Now Playing](docs/lmp-now-playing.png)
+
+![Sync](docs/lmp-sync.png)
+
+![Options](docs/lmp-options.png)
 
 ## Toolkit
 
@@ -29,7 +35,8 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 
 ## Features
 
-- Library folders are scanned for MP3, FLAC, Ogg Vorbis, Opus, M4A/AAC, MP4 audio, WMA, and WAV.
+- The header search box sits at the top right, next to the view title, on every view. Typing filters the current view immediately: Music, Artist, Album, Genre, a playlist, Pictures, Videos, a device, Now Playing, and the Burn, Sync, or Rip list that is open. Choose **Library** in the box beside it to search the whole music library. Ctrl+F focuses the box.
+- Pictures and Videos sit in the navigation pane. Pictures reads the XDG Pictures folder (`~/Pictures` unless you choose another). Videos reads the XDG Videos folder and, unless **Include video subfolders** is on, only the top level. Double-click a picture for a viewer and slideshow. Double-click a video to play it in Now Playing. Video frames are drawn into that view with a GStreamer appsink, which does not need an X11 window handle, so it works on a KDE Wayland session. If the frame sink cannot be created, Now Playing stays on the visualizer. Neither view deletes or rewrites those files.
 - Tags stored: title, artist, album artist, album, genre, year, track number, disc number, duration, and embedded artwork.
 - Missing covers can be filled from MusicBrainz and the Cover Art Archive. See below.
 - The library is a SQLite database at `$XDG_DATA_HOME/lmp/library.db` (normally `~/.local/share/lmp/library.db`).
@@ -38,6 +45,7 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 - Playlists: create, rename, reorder, delete, and add from the library. Import and export `.wpl`, `.m3u`, and `.m3u8` (UTF-8, UTF-8 with BOM, and UTF-16, which is what some Windows Media Player exports use).
 - USB mass-storage sync, described below. A monitored folder, or the whole library, can be part of a device's sync set and is included again when new files appear.
 - Removing a song from the library or a playlist only changes the database. LMP does not delete files on this computer.
+- While LMP is open, **Stream → Turn on media streaming** shares the library read-only with DLNA TVs. See below.
 - A Burn tab that holds a list. Disc burning itself is not implemented; the list can be exported as M3U.
 
 ## Sync behavior
@@ -123,6 +131,31 @@ The picture is driven by GStreamer's `spectrum` element from `gstreamer1-plugins
 
 The choice is saved as `visualization` in `lmp.conf` (`0` album art, `1` Bars and Waves, `2` Alchemy).
 
+## Media streaming
+
+Windows Media Player's **Stream → Turn on media streaming** and **Play To** publish the library to DLNA renderers. LMP does the same with a small server built on Qt Network, which the package already requires.
+
+gupnp and gupnp-av are a GLib stack. They are not part of the AlmaLinux 10 base or CRB set this RPM is built from, and they would add a second HTTP and SSDP implementation. Qt Network is already linked for album-art downloads, so the server stays inside that stack and only implements the read-only pieces a TV needs: SSDP discovery, a MediaServer device, ContentDirectory browse, ConnectionManager, and HTTP GET of tracks and album art. Actions that create, delete, or import media are rejected. The process never opens a library file for writing.
+
+The server runs only while LMP is open and streaming is turned on. The default name is **Zwiegnet LMP**. **Stream → Allowed devices** allows every address on the local network (private IPv4, link-local, and local IPv6) and refuses public addresses. You can add extra addresses or block some. **Stream → Play To** looks for DLNA renderers and sends the current song with AVTransport `SetAVTransportURI` and `Play`.
+
+TVs find the server by SSDP on UDP 1900 and then fetch media from TCP 50555. The RPM installs a firewalld service named `lmp`:
+
+```bash
+sudo firewall-cmd --permanent --add-service=lmp
+sudo firewall-cmd --reload
+```
+
+The service opens those two ports. Streaming stays off until you turn it on, so installing the package does not publish the library by itself.
+
+## Options and CD ripping
+
+**Tools → Options** is a tabbed window for every preference: player, library, album info, rip music, devices, streaming, appearance, privacy, performance, and an advanced raw editor with import, export, and reset. Settings are stored in `lmp.conf`. Invalid values are refused. LMP never deletes music files on this computer; that checkbox is shown and cannot be turned off.
+
+**Rip** reads an audio CD with `cdparanoia` (AppStream on AlmaLinux 10). MusicBrainz is asked for the disc when online album info is on. You can edit the track list, then rip to FLAC (`flac`), Ogg Vorbis (`oggenc` from `vorbis-tools`), WAV, or MP3 if `lame` is installed. AlmaLinux 10 base and EPEL do not ship an MP3 encoder; FLAC and Ogg are the formats the base repositories provide. The file name pattern defaults to `%albumartist%/%album%/%track% %title%`. Ripped files can be added to the library, album art can be fetched, and the disc can be ejected. Those choices are on the Rip Music tab.
+
+Browse containers are All Music, Artist, Album, Genre, and Playlists.
+
 ## Album artwork
 
 Windows Media Player's **Find album info** and **Update album info** asked Microsoft's online database for the release and its cover. LMP uses two open services instead:
@@ -132,7 +165,7 @@ Windows Media Player's **Find album info** and **Update album info** asked Micro
 
 Requests send `LinuxMediaPlayer/<version> ( https://github.com/azwieg103/lmp )` and are paced to one per second, which is MusicBrainz's published limit. The client prefers a release that has a front cover, then an Album (rather than a single), then the higher search score. If the first image is missing it tries up to three matches.
 
-On startup, LMP rescans every monitored folder in the background and then looks up album info for albums that are new or still missing a cover or a year. The window stays usable. The status bar shows the folder being scanned and, afterward, "Updating album info… 2 of 5". Both steps are on by default. **Tools → Options** can turn off **Rescan monitored folders when LMP starts** and **Update album info and artwork for new or incomplete albums** separately. With the second box off, startup does not contact the network, and **Find album info** and **Update album art** stay off too.
+On startup, LMP rescans every monitored folder in the background and then looks up album info for albums that are new or still missing a cover or a year. The same pass compares album title, album artist, artist, track and disc numbers, year, genre, and track titles with MusicBrainz. A match of 90 or higher is written to the library. A match from 55 to 89 is kept in **Tools → Review album info** until you apply or dismiss it. Weaker matches are ignored. **Tools → Update all album info** runs the same pass on demand. The window stays usable. The status bar shows the folder being scanned and, afterward, "Updating album info…". Both the rescan and the album-info lookup are on by default. **Tools → Options** can turn off **Rescan monitored folders when LMP starts** and **Update new or incomplete albums after a scan** separately. With the second box off, startup does not contact the network. **Update all album info** still runs when you choose it.
 
 Right-click an album (or a track) and choose **Find album info** to pick the release, or **Update album art** to accept the best match. **Tools → Update missing album art** queues every album that has no cover. Scanning only reads files. It does not delete them or change their tags. Automatic album info is written to the library and the artwork cache. A year is filled in only when the track had none. Existing artwork is left in place.
 
@@ -146,7 +179,7 @@ Writing the files:
 | **Find album info** or **Update album art** on one album | Cache, the library, and `Folder.jpg` plus `AlbumArtSmall.jpg` in each directory that holds that album's files. Windows Media Player wrote those two names when it applied album info. `AlbumArtSmall.jpg` is a 200-pixel JPEG; WMP's copy was a small thumbnail of the same picture. |
 | USB sync | `Folder.jpg` and `AlbumArtSmall.jpg` in the on-device album folder, from whatever art the library has (embedded or downloaded). That is the same pair the sync already wrote. |
 
-LMP does not rewrite artist, title, or year tags from MusicBrainz. Windows Media Player's "album info" could replace those fields from its own database. LMP only applies the cover.
+Corrected titles, artists, album names, numbers, year, and genre are stored in the library database. The values that were there before the first correction are kept so **Review album info** can revert a track. The music file is rewritten only when **Write corrected tags back to the music file** is checked. That box is off by default. LMP never deletes the file. If `fpcalc` from the `chromaprint` package is installed and an AcoustID client key is set (Options, or `LMP_ACOUSTID_CLIENT`), a fingerprint can raise or lower the confidence. AlmaLinux 10 does not require that package; the MusicBrainz duration match works without it.
 
 ## What is not implemented
 
@@ -196,7 +229,7 @@ The binary RPM is named:
 lmp-<version>-ZWIEGNET.<N>.el10.x86_64.rpm
 ```
 
-For this version that is `lmp-1.1.1-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of 1.1.1 become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
+For this version that is `lmp-1.2.0-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of 1.2.0 become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
 
 The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon.
 

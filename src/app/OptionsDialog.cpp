@@ -1,0 +1,499 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "OptionsDialog.h"
+
+#include "CdRip.h"
+
+#include <QCheckBox>
+#include <QFile>
+#include <QComboBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTabWidget>
+#include <QVBoxLayout>
+
+namespace lmp {
+namespace {
+
+QWidget *page(QTabWidget *tabs, const QString &title)
+{
+    auto *widget = new QWidget(tabs);
+    tabs->addTab(widget, title);
+    return widget;
+}
+
+QStringList textLines(QPlainTextEdit *edit)
+{
+    QStringList list = edit->toPlainText().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (QString &line : list) {
+        line = line.trimmed();
+    }
+    list.removeAll(QString());
+    return list;
+}
+
+} // namespace
+
+OptionsDialog::OptionsDialog(const Settings &settings, const QStringList &folders, QWidget *parent)
+    : QDialog(parent)
+    , original_(settings)
+{
+    setWindowTitle(QStringLiteral("Options"));
+    resize(720, 560);
+    auto *layout = new QVBoxLayout(this);
+    auto *tabs = new QTabWidget(this);
+    layout->addWidget(tabs, 1);
+    addPlayer(tabs);
+    addLibrary(tabs);
+    addAlbum(tabs);
+    addRip(tabs);
+    addDevices(tabs);
+    addStreaming(tabs);
+    addAppearance(tabs);
+    addPrivacy(tabs);
+    addPerformance(tabs);
+    addAdvanced(tabs);
+    folders_->addItems(folders);
+    load(settings);
+    auto *buttons = new QHBoxLayout;
+    auto *ok = new QPushButton(QStringLiteral("OK"), this);
+    auto *cancel = new QPushButton(QStringLiteral("Cancel"), this);
+    buttons->addStretch(1);
+    buttons->addWidget(ok);
+    buttons->addWidget(cancel);
+    layout->addLayout(buttons);
+    connect(ok, &QPushButton::clicked, this, [this] {
+        const Settings chosen = collect();
+        const QStringList errors = chosen.validate();
+        if (!errors.isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("Options"), errors.join(QLatin1Char('\n')));
+            return;
+        }
+        accept();
+    });
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+}
+
+void OptionsDialog::load(const Settings &settings)
+{
+    startup_->setCurrentIndex(settings.startupView);
+    visualization_->setCurrentIndex(settings.visualization);
+    volume_->setValue(settings.volume);
+    repeat_->setCurrentIndex(settings.repeatMode);
+    shuffle_->setChecked(settings.shuffle);
+    crossfade_->setChecked(settings.crossfade);
+    crossfadeMs_->setValue(settings.crossfadeMs);
+    leveling_->setChecked(settings.volumeLeveling);
+    gapless_->setChecked(settings.gapless);
+    output_->setText(settings.outputDevice);
+    rescan_->setChecked(settings.rescanOnStartup);
+    embeddedArt_->setChecked(settings.readEmbeddedArt);
+    picturesFolder_->setText(settings.picturesFolder);
+    videosFolder_->setText(settings.videosFolder);
+    videoSubfolders_->setChecked(settings.videoIncludeSubfolders);
+    online_->setChecked(settings.onlineArtLookup);
+    albumAfterScan_->setChecked(settings.updateAlbumInfoAfterScan);
+    artSize_->setValue(settings.artMaxEdge);
+    folderJpg_->setChecked(settings.writeFolderJpgOnExplicitUpdate);
+    writeTags_->setChecked(settings.writeTagsToFiles);
+    acoustid_->setText(settings.acoustidClient);
+    ripFolder_->setText(settings.ripFolder);
+    ripPattern_->setText(settings.ripPattern);
+    const int format = ripFormat_->findData(settings.ripFormat);
+    ripFormat_->setCurrentIndex(format < 0 ? 0 : format);
+    ripQuality_->setValue(settings.ripQuality);
+    ripLibrary_->setChecked(settings.ripAddToLibrary);
+    ripArt_->setChecked(settings.ripFetchArt);
+    ripEject_->setChecked(settings.ripEject);
+    reserved_->setValue(settings.defaultReservedPercent);
+    shuffleFill_->setChecked(settings.defaultShuffleFill);
+    autoSync_->setChecked(settings.defaultAutoSync);
+    vehicleDefault_->setChecked(settings.defaultVehicleProfile);
+    streamOn_->setChecked(settings.streamEnabled);
+    streamName_->setText(settings.streamName);
+    allowLocal_->setChecked(settings.streamAllowAllLocal);
+    allowed_->setPlainText(settings.streamAllowed.join(QLatin1Char('\n')));
+    denied_->setPlainText(settings.streamDenied.join(QLatin1Char('\n')));
+    port_->setValue(settings.streamPort);
+    logLevel_->setCurrentIndex(settings.logLevel);
+    cachePath_->setText(settings.cachePath);
+    raw_->setPlainText(settings.toIni());
+}
+
+Settings OptionsDialog::collect() const
+{
+    Settings settings = original_;
+    settings.startupView = startup_->currentIndex();
+    settings.visualization = visualization_->currentIndex();
+    settings.volume = volume_->value();
+    settings.repeatMode = repeat_->currentIndex();
+    settings.shuffle = shuffle_->isChecked();
+    settings.crossfade = crossfade_->isChecked();
+    settings.crossfadeMs = crossfadeMs_->value();
+    settings.volumeLeveling = leveling_->isChecked();
+    settings.gapless = gapless_->isChecked();
+    settings.outputDevice = output_->text().trimmed();
+    settings.rescanOnStartup = rescan_->isChecked();
+    settings.readEmbeddedArt = embeddedArt_->isChecked();
+    settings.picturesFolder = picturesFolder_->text().trimmed();
+    settings.videosFolder = videosFolder_->text().trimmed();
+    settings.videoIncludeSubfolders = videoSubfolders_->isChecked();
+    settings.onlineArtLookup = online_->isChecked();
+    settings.updateAlbumInfoAfterScan = albumAfterScan_->isChecked();
+    settings.privacyOnlineLookups = settings.onlineArtLookup;
+    settings.artMaxEdge = artSize_->value();
+    settings.writeFolderJpgOnExplicitUpdate = folderJpg_->isChecked();
+    settings.writeTagsToFiles = writeTags_->isChecked();
+    settings.acoustidClient = acoustid_->text().trimmed();
+    settings.ripFolder = ripFolder_->text().trimmed();
+    settings.ripPattern = ripPattern_->text().trimmed();
+    settings.ripFormat = ripFormat_->currentData().toString();
+    settings.ripQuality = ripQuality_->value();
+    settings.ripAddToLibrary = ripLibrary_->isChecked();
+    settings.ripFetchArt = ripArt_->isChecked();
+    settings.ripEject = ripEject_->isChecked();
+    settings.defaultReservedPercent = reserved_->value();
+    settings.defaultShuffleFill = shuffleFill_->isChecked();
+    settings.defaultAutoSync = autoSync_->isChecked();
+    settings.defaultVehicleProfile = vehicleDefault_->isChecked();
+    settings.streamEnabled = streamOn_->isChecked();
+    settings.streamName = streamName_->text().trimmed();
+    settings.streamAllowAllLocal = allowLocal_->isChecked();
+    settings.streamAllowed = textLines(allowed_);
+    settings.streamDenied = textLines(denied_);
+    settings.streamPort = port_->value();
+    settings.logLevel = logLevel_->currentIndex();
+    settings.cachePath = cachePath_->text().trimmed();
+    settings.theme = QStringLiteral("zwiegnet-blue");
+    return settings;
+}
+
+Settings OptionsDialog::settings() const
+{
+    return collect();
+}
+
+QStringList OptionsDialog::folders() const
+{
+    QStringList paths;
+    for (int i = 0; i < folders_->count(); ++i) {
+        paths.append(folders_->item(i)->text());
+    }
+    return paths;
+}
+
+void OptionsDialog::addPlayer(QTabWidget *tabs)
+{
+    auto *form = new QFormLayout(page(tabs, QStringLiteral("Player")));
+    startup_ = new QComboBox(this);
+    startup_->addItems({QStringLiteral("Library"), QStringLiteral("Now Playing")});
+    visualization_ = new QComboBox(this);
+    visualization_->addItems({QStringLiteral("Album art"), QStringLiteral("Bars and Waves"), QStringLiteral("Alchemy")});
+    volume_ = new QSpinBox(this);
+    volume_->setRange(0, 100);
+    repeat_ = new QComboBox(this);
+    repeat_->addItems({QStringLiteral("Off"), QStringLiteral("All"), QStringLiteral("One")});
+    shuffle_ = new QCheckBox(QStringLiteral("Shuffle"), this);
+    crossfade_ = new QCheckBox(QStringLiteral("Fade in the next track"), this);
+    crossfadeMs_ = new QSpinBox(this);
+    crossfadeMs_->setRange(0, 15000);
+    crossfadeMs_->setSuffix(QStringLiteral(" ms"));
+    leveling_ = new QCheckBox(QStringLiteral("ReplayGain volume leveling when rgvolume is installed"), this);
+    gapless_ = new QCheckBox(QStringLiteral("Gapless playback"), this);
+    output_ = new QLineEdit(this);
+    output_->setPlaceholderText(QStringLiteral("Default GStreamer sink, or e.g. pulsesink"));
+    form->addRow(QStringLiteral("Startup view"), startup_);
+    form->addRow(QStringLiteral("Now Playing"), visualization_);
+    form->addRow(QStringLiteral("Volume"), volume_);
+    form->addRow(QStringLiteral("Repeat"), repeat_);
+    form->addRow(QString(), shuffle_);
+    form->addRow(QString(), crossfade_);
+    form->addRow(QStringLiteral("Fade length"), crossfadeMs_);
+    form->addRow(QString(), leveling_);
+    form->addRow(QString(), gapless_);
+    form->addRow(QStringLiteral("Output device"), output_);
+}
+
+void OptionsDialog::addLibrary(QTabWidget *tabs)
+{
+    auto *layout = new QVBoxLayout(page(tabs, QStringLiteral("Library")));
+    layout->addWidget(new QLabel(QStringLiteral("Monitored folders"), this));
+    folders_ = new QListWidget(this);
+    layout->addWidget(folders_, 1);
+    auto *row = new QHBoxLayout;
+    auto *add = new QPushButton(QStringLiteral("Add folder..."), this);
+    auto *remove = new QPushButton(QStringLiteral("Remove"), this);
+    row->addWidget(add);
+    row->addWidget(remove);
+    row->addStretch(1);
+    layout->addLayout(row);
+    rescan_ = new QCheckBox(QStringLiteral("Rescan monitored folders when LMP starts"), this);
+    embeddedArt_ = new QCheckBox(QStringLiteral("Read embedded album art while scanning"), this);
+    neverDelete_ = new QCheckBox(QStringLiteral("Never delete or modify music files on this computer"), this);
+    neverDelete_->setChecked(true);
+    neverDelete_->setEnabled(false);
+    picturesFolder_ = new QLineEdit(this);
+    picturesFolder_->setPlaceholderText(QStringLiteral("Default: Pictures folder"));
+    videosFolder_ = new QLineEdit(this);
+    videosFolder_->setPlaceholderText(QStringLiteral("Default: Videos folder"));
+    auto *pictureBrowse = new QPushButton(QStringLiteral("Pictures..."), this);
+    auto *videoBrowse = new QPushButton(QStringLiteral("Videos..."), this);
+    auto *pictureRow = new QHBoxLayout;
+    pictureRow->addWidget(picturesFolder_, 1);
+    pictureRow->addWidget(pictureBrowse);
+    auto *videoRow = new QHBoxLayout;
+    videoRow->addWidget(videosFolder_, 1);
+    videoRow->addWidget(videoBrowse);
+    videoSubfolders_ = new QCheckBox(QStringLiteral("Include video subfolders"), this);
+    layout->addWidget(rescan_);
+    layout->addWidget(embeddedArt_);
+    layout->addWidget(neverDelete_);
+    layout->addWidget(new QLabel(QStringLiteral("Pictures folder"), this));
+    layout->addLayout(pictureRow);
+    layout->addWidget(new QLabel(QStringLiteral("Videos folder (top level only unless subfolders are included)"), this));
+    layout->addLayout(videoRow);
+    layout->addWidget(videoSubfolders_);
+    connect(pictureBrowse, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getExistingDirectory(this, QStringLiteral("Pictures folder"));
+        if (!path.isEmpty()) {
+            picturesFolder_->setText(path);
+        }
+    });
+    connect(videoBrowse, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getExistingDirectory(this, QStringLiteral("Videos folder"));
+        if (!path.isEmpty()) {
+            videosFolder_->setText(path);
+        }
+    });
+    layout->addWidget(new QLabel(QStringLiteral("Audio types: MP3, FLAC, Ogg, Opus, M4A, AAC, MP4, WMA, WAV."), this));
+    connect(add, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getExistingDirectory(this, QStringLiteral("Add folder to library"));
+        if (!path.isEmpty()) {
+            folders_->addItem(path);
+        }
+    });
+    connect(remove, &QPushButton::clicked, this, [this] { qDeleteAll(folders_->selectedItems()); });
+}
+
+void OptionsDialog::addAlbum(QTabWidget *tabs)
+{
+    auto *form = new QFormLayout(page(tabs, QStringLiteral("Album Info")));
+    online_ = new QCheckBox(QStringLiteral("Look up album info online"), this);
+    albumAfterScan_ = new QCheckBox(QStringLiteral("Update new or incomplete albums after a scan"), this);
+    artSize_ = new QSpinBox(this);
+    artSize_->setRange(100, 2000);
+    artSize_->setSuffix(QStringLiteral(" px"));
+    folderJpg_ = new QCheckBox(QStringLiteral("Explicit Update album art may write Folder.jpg beside the files"), this);
+    writeTags_ = new QCheckBox(QStringLiteral("Write corrected tags back to the music file"), this);
+    acoustid_ = new QLineEdit(this);
+    acoustid_->setPlaceholderText(QStringLiteral("Optional AcoustID client key"));
+    form->addRow(online_);
+    form->addRow(albumAfterScan_);
+    form->addRow(QStringLiteral("Cover size"), artSize_);
+    form->addRow(folderJpg_);
+    form->addRow(writeTags_);
+    form->addRow(QStringLiteral("AcoustID key"), acoustid_);
+    form->addRow(new QLabel(QStringLiteral("MusicBrainz matches album, artist, track count, and duration. "
+                                           "fpcalc (chromaprint) adds an AcoustID fingerprint when a client key is set. "
+                                           "High-confidence fixes update the library. Weaker matches wait in Review album info. "
+                                           "Tag writing is off unless you check the box above. Music files are never deleted."),
+                            this));
+}
+
+void OptionsDialog::addRip(QTabWidget *tabs)
+{
+    auto *form = new QFormLayout(page(tabs, QStringLiteral("Rip Music")));
+    ripFolder_ = new QLineEdit(this);
+    auto *browse = new QPushButton(QStringLiteral("Browse..."), this);
+    auto *folderRow = new QHBoxLayout;
+    folderRow->addWidget(ripFolder_, 1);
+    folderRow->addWidget(browse);
+    ripPattern_ = new QLineEdit(this);
+    ripFormat_ = new QComboBox(this);
+    for (const QString &format : availableRipFormats()) {
+        ripFormat_->addItem(format.toUpper(), format);
+    }
+    if (ripFormat_->findData(QStringLiteral("flac")) < 0) {
+        ripFormat_->addItem(QStringLiteral("FLAC"), QStringLiteral("flac"));
+    }
+    if (ripFormat_->findData(QStringLiteral("mp3")) < 0) {
+        ripFormat_->addItem(QStringLiteral("MP3 (needs lame)"), QStringLiteral("mp3"));
+    }
+    ripQuality_ = new QSpinBox(this);
+    ripQuality_->setRange(0, 10);
+    ripLibrary_ = new QCheckBox(QStringLiteral("Add ripped tracks to the library"), this);
+    ripArt_ = new QCheckBox(QStringLiteral("Fetch album art after ripping"), this);
+    ripEject_ = new QCheckBox(QStringLiteral("Eject the disc when the rip finishes"), this);
+    form->addRow(QStringLiteral("Folder"), folderRow);
+    form->addRow(QStringLiteral("File name"), ripPattern_);
+    form->addRow(QStringLiteral("Format"), ripFormat_);
+    form->addRow(QStringLiteral("Quality"), ripQuality_);
+    form->addRow(ripLibrary_);
+    form->addRow(ripArt_);
+    form->addRow(ripEject_);
+    form->addRow(new QLabel(QStringLiteral("Pattern tokens: %albumartist% %artist% %album% %title% %track% %year% %genre%.\n"
+                                           "cdparanoia reads the disc. FLAC and Ogg need flac and oggenc. MP3 needs lame, "
+                                           "which AlmaLinux 10 does not ship in the base repositories."),
+                            this));
+    connect(browse, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getExistingDirectory(this, QStringLiteral("Rip folder"));
+        if (!path.isEmpty()) {
+            ripFolder_->setText(path);
+        }
+    });
+}
+
+void OptionsDialog::addDevices(QTabWidget *tabs)
+{
+    auto *form = new QFormLayout(page(tabs, QStringLiteral("Devices / Sync")));
+    reserved_ = new QSpinBox(this);
+    reserved_->setRange(0, 100);
+    reserved_->setSuffix(QStringLiteral(" %"));
+    shuffleFill_ = new QCheckBox(QStringLiteral("Shuffle-fill when the selection does not fit"), this);
+    autoSync_ = new QCheckBox(QStringLiteral("Start sync automatically when a new device is set up"), this);
+    vehicleDefault_ = new QCheckBox(QStringLiteral("Start new devices in the car-stereo profile"), this);
+    form->addRow(QStringLiteral("Default reserved space"), reserved_);
+    form->addRow(shuffleFill_);
+    form->addRow(autoSync_);
+    form->addRow(vehicleDefault_);
+    form->addRow(new QLabel(QStringLiteral("Per-device name, playlists, whole-folder sync, artwork on the device, "
+                                           "and the car-stereo limits are stored on the device. Edit those in "
+                                           "Set Up Sync and with Library → Folders. Files are laid out as "
+                                           "Music/Album Artist/Album/NN Title.ext. LMP never deletes the copies "
+                                           "on this computer."),
+                            this));
+}
+
+void OptionsDialog::addStreaming(QTabWidget *tabs)
+{
+    auto *form = new QFormLayout(page(tabs, QStringLiteral("Streaming / DLNA")));
+    streamOn_ = new QCheckBox(QStringLiteral("Turn on media streaming while LMP is open"), this);
+    streamName_ = new QLineEdit(this);
+    allowLocal_ = new QCheckBox(QStringLiteral("Allow all devices on the local network"), this);
+    allowed_ = new QPlainTextEdit(this);
+    denied_ = new QPlainTextEdit(this);
+    port_ = new QSpinBox(this);
+    port_->setRange(1024, 65535);
+    form->addRow(streamOn_);
+    form->addRow(QStringLiteral("Server name"), streamName_);
+    form->addRow(allowLocal_);
+    form->addRow(QStringLiteral("Extra allowed"), allowed_);
+    form->addRow(QStringLiteral("Blocked"), denied_);
+    form->addRow(QStringLiteral("HTTP port"), port_);
+    form->addRow(new QLabel(QStringLiteral("Play To is on the Stream menu. The server is read-only."), this));
+}
+
+void OptionsDialog::addAppearance(QTabWidget *tabs)
+{
+    auto *form = new QFormLayout(page(tabs, QStringLiteral("Appearance")));
+    auto *theme = new QComboBox(this);
+    theme->addItem(QStringLiteral("Zwiegnet blue"));
+    theme->setEnabled(false);
+    form->addRow(QStringLiteral("Theme"), theme);
+    form->addRow(new QLabel(QStringLiteral("The window uses the WMP blue chrome (#0e3a78–#1e6fd4) and the "
+                                           "Zwiegnet green #11E365. Now Playing visualizations use the same colors. "
+                                           "Choose the default visualization on the Player tab."),
+                            this));
+}
+
+void OptionsDialog::addPrivacy(QTabWidget *tabs)
+{
+    auto *layout = new QVBoxLayout(page(tabs, QStringLiteral("Privacy")));
+    layout->addWidget(new QLabel(QStringLiteral("LMP does not send a usage report. Online album info and CD lookup "
+                                                "contact MusicBrainz and the Cover Art Archive only when those options "
+                                                "are on. The user agent is LinuxMediaPlayer."),
+                                 this));
+    layout->addStretch(1);
+}
+
+void OptionsDialog::addPerformance(QTabWidget *tabs)
+{
+    auto *layout = new QVBoxLayout(page(tabs, QStringLiteral("Performance")));
+    layout->addWidget(new QLabel(QStringLiteral("Library scans and album lookups run in the background and do not "
+                                                "block the window. Artwork is cached under the XDG cache directory "
+                                                "unless a cache path is set on the Advanced tab."),
+                                 this));
+    layout->addStretch(1);
+}
+
+void OptionsDialog::addAdvanced(QTabWidget *tabs)
+{
+    auto *layout = new QVBoxLayout(page(tabs, QStringLiteral("Advanced")));
+    logLevel_ = new QComboBox(this);
+    logLevel_->addItems({QStringLiteral("Error"), QStringLiteral("Info"), QStringLiteral("Debug")});
+    cachePath_ = new QLineEdit(this);
+    cachePath_->setPlaceholderText(QStringLiteral("Empty uses the XDG cache directory"));
+    auto *form = new QFormLayout;
+    form->addRow(QStringLiteral("Logging"), logLevel_);
+    form->addRow(QStringLiteral("Cache path"), cachePath_);
+    layout->addLayout(form);
+    layout->addWidget(new QLabel(QStringLiteral("Raw configuration"), this));
+    raw_ = new QPlainTextEdit(this);
+    layout->addWidget(raw_, 1);
+    auto *row = new QHBoxLayout;
+    auto *applyRaw = new QPushButton(QStringLiteral("Apply raw text"), this);
+    auto *reset = new QPushButton(QStringLiteral("Reset to defaults"), this);
+    auto *exportFile = new QPushButton(QStringLiteral("Export..."), this);
+    auto *importFile = new QPushButton(QStringLiteral("Import..."), this);
+    row->addWidget(applyRaw);
+    row->addWidget(reset);
+    row->addWidget(exportFile);
+    row->addWidget(importFile);
+    layout->addLayout(row);
+    connect(applyRaw, &QPushButton::clicked, this, [this] {
+        QStringList errors;
+        const Settings parsed = Settings::fromIni(raw_->toPlainText(), &errors);
+        if (!errors.isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("Options"), errors.join(QLatin1Char('\n')));
+            return;
+        }
+        original_ = parsed;
+        load(parsed);
+    });
+    connect(reset, &QPushButton::clicked, this, [this] {
+        const QString uuid = original_.streamUuid;
+        original_ = Settings::defaults();
+        original_.streamUuid = uuid;
+        load(original_);
+    });
+    connect(exportFile, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Export settings"), QString(),
+                                                          QStringLiteral("Settings (*.ini)"));
+        if (path.isEmpty()) {
+            return;
+        }
+        QFile file(path);
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            file.write(collect().toIni().toUtf8());
+        }
+    });
+    connect(importFile, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Import settings"), QString(),
+                                                          QStringLiteral("Settings (*.ini)"));
+        if (path.isEmpty()) {
+            return;
+        }
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            return;
+        }
+        QStringList errors;
+        const Settings parsed = Settings::fromIni(QString::fromUtf8(file.readAll()), &errors);
+        if (!errors.isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("Options"), errors.join(QLatin1Char('\n')));
+            return;
+        }
+        original_ = parsed;
+        load(parsed);
+    });
+}
+
+} // namespace lmp

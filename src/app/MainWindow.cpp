@@ -5,12 +5,18 @@
 #include "Session.h"
 
 #include "CoverArtService.h"
+#include "MetadataService.h"
+#include "CdRip.h"
 #include "NowPlayingView.h"
+#include "OptionsDialog.h"
+#include "StreamServer.h"
 #include "Dialogs.h"
 #include "Manifest.h"
+#include "MediaLibrary.h"
 #include "Paths.h"
 #include "PlaybackEngine.h"
 #include "Playlists.h"
+#include "Search.h"
 #include "SyncExecute.h"
 #include "SyncPlan.h"
 #include "TagReader.h"
@@ -25,7 +31,10 @@
 #include <QShowEvent>
 #include <QBuffer>
 #include <QCloseEvent>
+#include <QCheckBox>
 #include <QColor>
+#include <QDialog>
+#include <QHBoxLayout>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
@@ -41,10 +50,15 @@
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QInputDialog>
+#include <QPlainTextEdit>
 #include <QImage>
+#include <QImageReader>
+#include <QListView>
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
+#include <QListWidget>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
@@ -52,6 +66,7 @@
 #include <QMessageBox>
 #include <QPixmap>
 #include <QPointer>
+#include <QProcess>
 #include <QProcess>
 #include <QMimeData>
 #include <QProgressBar>
@@ -66,6 +81,7 @@
 #include <QDBusMessage>
 #include <QStatusBar>
 #include <QSystemTrayIcon>
+#include <QThread>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTimer>
@@ -118,6 +134,14 @@ QString theme()
         "QHeaderView::section { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1e6fd4, stop:1 #0e3a78);"
         " color: #e8eef8; padding: 4px; border: none; }"
         "QLineEdit, QComboBox { background: #0a2754; color: white; border: 1px solid #7eb6ff; border-radius: 4px; padding: 4px; }"
+        "#librarySearch { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #8ec2ff, stop:0.14 #3d8eef, stop:0.48 #1456a8, stop:1 #0a2754);"
+        " color: #f4f7fb; border: 1px solid #d6e8ff; border-radius: 13px; padding: 4px 12px; min-height: 20px;"
+        " selection-background-color: #11E365; selection-color: #071833; }"
+        "#librarySearch:focus { border: 1px solid #11E365; }"
+        "#searchScope { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4b97ef, stop:0.45 #1456a8, stop:1 #0a2754);"
+        " color: white; border: 1px solid #d6e8ff; border-radius: 11px; padding: 4px 8px; min-height: 20px; }"
+        "#searchScope::drop-down { border: none; width: 16px; }"
+        "#searchScope QAbstractItemView { background: #0e3a78; color: white; selection-background-color: #1e6fd4; selection-color: white; }"
         "QTabWidget::pane { background: #12386e; border: 1px solid #1d4d8c; }"
         "QTabBar::tab { background: #0e3a78; color: #d6e4f5; padding: 7px 16px; }"
         "QTabBar::tab:selected { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5aa2f2, stop:1 #1e6fd4); color: white; }"
@@ -144,6 +168,22 @@ QString formatClock(qint64 ms)
     }
     const qint64 seconds = ms / 1000;
     return QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0'));
+}
+
+void filterTableRows(QTableWidget *table, const QString &query)
+{
+    if (!table) {
+        return;
+    }
+    for (int row = 0; row < table->rowCount(); ++row) {
+        QStringList fields;
+        for (int column = 0; column < table->columnCount(); ++column) {
+            if (const QTableWidgetItem *item = table->item(row, column)) {
+                fields.append(item->text());
+            }
+        }
+        table->setRowHidden(row, !matchesQuery(fields, query));
+    }
 }
 
 QString formatBytes(qint64 bytes)
@@ -358,7 +398,15 @@ MainWindow::MainWindow(QWidget *parent)
     covers_ = new CoverArtService(&db_, this);
     connect(covers_, &CoverArtService::statusMessage, this, &MainWindow::setStatus);
     connect(covers_, &CoverArtService::artworkUpdated, this, &MainWindow::refreshCover);
+    metadata_ = new MetadataService(&db_, this);
+    connect(metadata_, &MetadataService::statusMessage, this, &MainWindow::setStatus);
+    connect(metadata_, &MetadataService::libraryChanged, this, [this] {
+        if (!closing_) {
+            rebuildLibraryTree();
+        }
+    });
     buildUi();
+    connect(player_, &PlaybackEngine::videoFrameReady, nowPlaying_, &NowPlayingView::setVideoFrame);
     buildMenus();
     loadSettings();
     openLibrary();
@@ -388,6 +436,7 @@ MainWindow::MainWindow(QWidget *parent)
                 record.albumArtist = scanned.tags.albumArtist;
                 record.album = scanned.tags.album;
                 record.genre = scanned.tags.genre;
+                record.composer = scanned.tags.composer;
                 record.year = scanned.tags.year;
                 record.trackNumber = scanned.tags.trackNumber;
                 record.discNumber = scanned.tags.discNumber;
@@ -414,9 +463,14 @@ MainWindow::MainWindow(QWidget *parent)
                 startSync(savedSyncTracks(volume.volumeKey), true);
             }
         }
-        if (covers_ && onlineArtEnabled()) {
+        if (covers_ && preferences_.onlineArtLookup && preferences_.updateAlbumInfoAfterScan) {
             covers_->setEnabled(true);
             covers_->updateAfterScan(albumKeysBeforeScan_);
+        }
+        if (metadata_ && preferences_.onlineArtLookup && preferences_.updateAlbumInfoAfterScan) {
+            metadata_->setWriteTags(preferences_.writeTagsToFiles);
+            metadata_->setAcoustidClient(preferences_.acoustidClient);
+            metadata_->updateAll();
         }
     });
     connect(&syncWatcher_, &QFutureWatcher<SyncReport>::finished, this, [this] {
@@ -426,14 +480,19 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
     rebuildLibraryTree();
-    if (qEnvironmentVariable("LMP_NO_RESCAN") != QLatin1String("1")) {
-        QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-        if (settings.value(QStringLiteral("rescanOnStartup"), true).toBool()) {
-            rescan();
-        }
+    refreshMediaFiles();
+    if (qEnvironmentVariable("LMP_NO_RESCAN") != QLatin1String("1") && preferences_.rescanOnStartup) {
+        rescan();
     }
     deviceTimer_->start(2000);
+    stream_ = new StreamServer(&db_, this);
+    connect(stream_, &StreamServer::statusMessage, this, &MainWindow::setStatus);
+    connect(stream_, &StreamServer::renderersChanged, this, &MainWindow::refreshPlayTo);
+    applyStreamSettings();
     setupTray();
+    if (preferences_.startupView == 1) {
+        showNowPlaying();
+    }
 }
 
 MainWindow::~MainWindow() = default;
@@ -450,6 +509,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
         syncWatcher_.waitForFinished();
     }
     saveSettings();
+    if (stream_) {
+        stream_->stop();
+    }
     player_->stop();
     QMainWindow::closeEvent(event);
 }
@@ -474,14 +536,34 @@ void MainWindow::buildUi()
     headerLayout->addSpacing(18);
     headerLayout->addWidget(header_);
     headerLayout->addStretch(1);
-    setWindowIcon(QIcon(zwiegnetMark(64)));
-    search_ = new QLineEdit(this);
-    search_->setPlaceholderText(QStringLiteral("Search library"));
+    searchScope_ = new QComboBox(headerBar);
+    searchScope_->setObjectName(QStringLiteral("searchScope"));
+    searchScope_->addItem(QStringLiteral("This view"));
+    searchScope_->addItem(QStringLiteral("Library"));
+    searchScope_->setFixedWidth(118);
+    searchScope_->setToolTip(QStringLiteral("Search this view, or the whole music library"));
+    search_ = new QLineEdit(headerBar);
+    search_->setObjectName(QStringLiteral("librarySearch"));
+    search_->setPlaceholderText(QStringLiteral("Search"));
     search_->setClearButtonEnabled(true);
+    search_->setFixedWidth(250);
+    search_->setToolTip(QStringLiteral("Filter the current view as you type. Choose Library to search every song."));
+    headerLayout->addWidget(searchScope_);
+    headerLayout->addSpacing(6);
+    headerLayout->addWidget(search_);
+    setWindowIcon(QIcon(zwiegnetMark(64)));
     emptyLabel_ = new QLabel(QStringLiteral("No music in the library. Use File → Add folder to library."), this);
     emptyLabel_->setWordWrap(true);
     emptyLabel_->setStyleSheet(QStringLiteral("color: #d6e4f5; padding: 8px;"));
     tracks_ = new TrackTable(this);
+    mediaGrid_ = new QListWidget(this);
+    mediaGrid_->setViewMode(QListView::IconMode);
+    mediaGrid_->setResizeMode(QListView::Adjust);
+    mediaGrid_->setMovement(QListView::Static);
+    mediaGrid_->setSpacing(8);
+    mediaGrid_->setWordWrap(true);
+    mediaGrid_->setIconSize(QSize(160, 120));
+    mediaGrid_->hide();
     tracks_->setColumnCount(7);
     tracks_->setHorizontalHeaderLabels({QStringLiteral("#"), QStringLiteral("Title"), QStringLiteral("Artist"),
                                          QStringLiteral("Album"), QStringLiteral("Genre"), QStringLiteral("Year"),
@@ -504,6 +586,8 @@ void MainWindow::buildUi()
     syncList_->setHorizontalHeaderLabels({QStringLiteral("Title"), QStringLiteral("Playlist"), QStringLiteral("Status")});
 
     auto *tabs = new QTabWidget(this);
+    tabs->setObjectName(QStringLiteral("sideTabs"));
+    sideTabs_ = tabs;
     auto *playPage = new QWidget(this);
     auto *burnPage = new QWidget(this);
     auto *syncPage = new QWidget(this);
@@ -559,7 +643,30 @@ void MainWindow::buildUi()
 
     tabs->addTab(playPage, QStringLiteral("Play"));
     tabs->addTab(burnPage, QStringLiteral("Burn"));
+    auto *ripPage = new QWidget(this);
+    auto *ripLayout = new QVBoxLayout(ripPage);
+    ripDevice_ = new QComboBox(ripPage);
+    ripTable_ = new QTableWidget(ripPage);
+    ripTable_->setColumnCount(4);
+    ripTable_->setHorizontalHeaderLabels({QStringLiteral("#"), QStringLiteral("Title"), QStringLiteral("Artist"), QStringLiteral("Album")});
+    auto *ripButtons = new QHBoxLayout;
+    auto *readCd = new QPushButton(QStringLiteral("Read CD"), ripPage);
+    auto *ripNow = new QPushButton(QStringLiteral("Rip CD"), ripPage);
+    ripButtons->addWidget(readCd);
+    ripButtons->addWidget(ripNow);
+    ripButtons->addStretch(1);
+    ripLayout->addWidget(new QLabel(QStringLiteral("Audio CD"), ripPage));
+    ripLayout->addWidget(ripDevice_);
+    ripLayout->addWidget(ripTable_, 1);
+    ripLayout->addLayout(ripButtons);
+    for (const QString &device : audioCdDevices()) {
+        ripDevice_->addItem(device);
+    }
+    if (ripDevice_->count() == 0) {
+        ripDevice_->addItem(QStringLiteral("No CD drive found"));
+    }
     tabs->addTab(syncPage, QStringLiteral("Sync"));
+    tabs->addTab(ripPage, QStringLiteral("Rip"));
     tabs->setMinimumWidth(280);
 
     playlistUp_ = new QPushButton(QStringLiteral("Move up"), this);
@@ -581,10 +688,21 @@ void MainWindow::buildUi()
     auto *libraryPage = new QWidget(this);
     auto *centerLayout = new QVBoxLayout(libraryPage);
     centerLayout->setContentsMargins(0, 0, 0, 0);
-    centerLayout->addWidget(search_);
     centerLayout->addWidget(libraryCover_, 0, Qt::AlignLeft);
     centerLayout->addWidget(emptyLabel_);
     centerLayout->addWidget(tracks_, 1);
+    centerLayout->addWidget(mediaGrid_, 1);
+    connect(mediaGrid_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
+        if (!item) {
+            return;
+        }
+        const QString path = item->data(Qt::UserRole).toString();
+        if (mode_ == ViewMode::Pictures) {
+            showPictureViewer(mediaGrid_->row(item));
+        } else if (mode_ == ViewMode::Videos) {
+            playVideoPath(path);
+        }
+    });
     centerLayout->addLayout(libraryButtons);
 
     nowPlaying_ = new NowPlayingView(this);
@@ -620,6 +738,19 @@ void MainWindow::buildUi()
         }
     });
     connect(search_, &QLineEdit::textChanged, this, &MainWindow::onSearchChanged);
+    connect(searchScope_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        onSearchChanged(search_->text());
+    });
+    connect(sideTabs_, &QTabWidget::currentChanged, this, [this](int) {
+        updateSearchChrome();
+        filterSideLists();
+    });
+    auto *find = new QShortcut(QKeySequence::Find, this);
+    connect(find, &QShortcut::activated, this, [this] {
+        search_->setFocus();
+        search_->selectAll();
+    });
+    updateSearchChrome();
     connect(nav_, &QTreeWidget::itemSelectionChanged, this, &MainWindow::onNavChanged);
     connect(tracks_, &QTableWidget::itemDoubleClicked, this, [this](QTableWidgetItem *item) {
         if (item) {
@@ -654,6 +785,8 @@ void MainWindow::buildUi()
         refillPlayList();
     });
     connect(clearBurn, &QPushButton::clicked, this, [this] { burnList_->setRowCount(0); });
+    connect(readCd, &QPushButton::clicked, this, &MainWindow::lookupCd);
+    connect(ripNow, &QPushButton::clicked, this, &MainWindow::startRip);
     connect(startBurn, &QPushButton::clicked, this, [this] {
         QMessageBox::information(this, QStringLiteral("Burn"),
                                  QStringLiteral("Optical-disc burning is not implemented. Export the burn list as an M3U "
@@ -855,9 +988,25 @@ void MainWindow::buildMenus()
     connect(repeatAllAction_, &QAction::triggered, this, [this] { repeatMode_ = 1; transport_->setRepeatMode(1); });
     connect(repeatOneAction_, &QAction::triggered, this, [this] { repeatMode_ = 2; transport_->setRepeatMode(2); });
 
+    auto *streamMenu = menuBar()->addMenu(QStringLiteral("&Stream"));
+    streamToggle_ = streamMenu->addAction(QStringLiteral("Turn on media &streaming"));
+    streamToggle_->setCheckable(true);
+    connect(streamToggle_, &QAction::toggled, this, &MainWindow::toggleStreaming);
+    streamMenu->addAction(QStringLiteral("Server &name..."), this, &MainWindow::configureStreamName);
+    streamMenu->addAction(QStringLiteral("&Allowed devices..."), this, &MainWindow::configureStreamAccess);
+    playToMenu_ = streamMenu->addMenu(QStringLiteral("&Play To"));
+    connect(playToMenu_, &QMenu::aboutToShow, this, [this] {
+        refreshPlayTo();
+        if (stream_ && stream_->isRunning()) {
+            stream_->discoverRenderers();
+        }
+    });
+
     auto *tools = menuBar()->addMenu(QStringLiteral("&Tools"));
     tools->addAction(QStringLiteral("&Options..."), this, &MainWindow::options);
     tools->addAction(QStringLiteral("Update missing album &art"), this, &MainWindow::updateMissingArt);
+    tools->addAction(QStringLiteral("Update &all album info"), this, &MainWindow::updateAllAlbumInfo);
+    tools->addAction(QStringLiteral("&Review album info..."), this, &MainWindow::reviewAlbumInfo);
     tools->addAction(QStringLiteral("&Rescan library"), this, &MainWindow::rescan);
     tools->addSeparator();
     tools->addAction(QStringLiteral("Sync entire &library"), this, &MainWindow::syncEntireLibrary);
@@ -941,25 +1090,27 @@ void MainWindow::loadSettings()
         return;
     }
     pendingGeometry_ = settings.value(QStringLiteral("geometry")).toByteArray();
-    const bool onlineArt = settings.value(QStringLiteral("onlineArtLookup"), true).toBool();
+    preferences_ = Settings::load(settings);
     if (covers_) {
-        covers_->setEnabled(onlineArt);
+        covers_->setEnabled(preferences_.onlineArtLookup);
     }
-    const int volume = settings.value(QStringLiteral("volume"), 80).toInt();
-    shuffle_ = settings.value(QStringLiteral("shuffle"), false).toBool();
-    repeatMode_ = settings.value(QStringLiteral("repeat"), 0).toInt();
-    player_->setVolume(volume);
-    transport_->setVolume(volume);
+    shuffle_ = preferences_.shuffle;
+    repeatMode_ = preferences_.repeatMode;
+    player_->setVolume(preferences_.volume);
+    player_->setGapless(preferences_.gapless);
+    player_->setFadeInMs(preferences_.crossfade ? preferences_.crossfadeMs : 0);
+    player_->setVolumeLeveling(preferences_.volumeLeveling);
+    player_->setOutputDevice(preferences_.outputDevice);
+    transport_->setVolume(preferences_.volume);
     transport_->setShuffle(shuffle_);
     transport_->setRepeatMode(repeatMode_);
     if (shuffleAction_) {
         shuffleAction_->setChecked(shuffle_);
     }
-    const int visualization = settings.value(QStringLiteral("visualization"), 1).toInt();
-    if (visualization == 0) {
+    if (preferences_.visualization == 0) {
         vizAlbumAction_->setChecked(true);
         nowPlaying_->setStyle(NowPlayingView::Style::AlbumArt);
-    } else if (visualization == 2) {
+    } else if (preferences_.visualization == 2) {
         vizAlchemyAction_->setChecked(true);
         nowPlaying_->setStyle(NowPlayingView::Style::Alchemy);
     } else {
@@ -971,18 +1122,26 @@ void MainWindow::loadSettings()
 void MainWindow::saveSettings()
 {
     ensureDirectory(configDirectory());
-    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    settings.setValue(QStringLiteral("geometry"), saveGeometry());
-    settings.setValue(QStringLiteral("volume"), player_->volume());
-    settings.setValue(QStringLiteral("shuffle"), shuffle_);
-    settings.setValue(QStringLiteral("repeat"), repeatMode_);
-    int visualization = 1;
+    preferences_.volume = player_->volume();
+    preferences_.shuffle = shuffle_;
+    preferences_.repeatMode = repeatMode_;
     if (vizAlbumAction_ && vizAlbumAction_->isChecked()) {
-        visualization = 0;
+        preferences_.visualization = 0;
     } else if (vizAlchemyAction_ && vizAlchemyAction_->isChecked()) {
-        visualization = 2;
+        preferences_.visualization = 2;
+    } else {
+        preferences_.visualization = 1;
     }
-    settings.setValue(QStringLiteral("visualization"), visualization);
+    preferences_.streamEnabled = stream_ && stream_->isRunning();
+    if (stream_) {
+        preferences_.streamName = stream_->friendlyName();
+        preferences_.streamAllowAllLocal = stream_->policy().allowAllLocal;
+        preferences_.streamAllowed = stream_->policy().allowed;
+        preferences_.streamDenied = stream_->policy().denied;
+    }
+    QSettings store(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
+    store.setValue(QStringLiteral("geometry"), saveGeometry());
+    preferences_.save(store);
 }
 
 void MainWindow::openLibrary()
@@ -1050,6 +1209,10 @@ void MainWindow::rebuildLibraryTree()
         item->setData(0, Qt::UserRole, QStringLiteral("folder"));
         item->setData(0, Qt::UserRole + 1, folder.id);
     }
+    auto *pictures = new QTreeWidgetItem(library, {QStringLiteral("Pictures")});
+    pictures->setData(0, Qt::UserRole, QStringLiteral("pictures"));
+    auto *videos = new QTreeWidgetItem(library, {QStringLiteral("Videos")});
+    videos->setData(0, Qt::UserRole, QStringLiteral("videos"));
     auto *playlists = new QTreeWidgetItem(library, {QStringLiteral("Playlists")});
     playlists->setData(0, Qt::UserRole, QStringLiteral("playlists"));
     for (const PlaylistRecord &playlist : db_.playlists()) {
@@ -1143,8 +1306,203 @@ void MainWindow::updateSpaceLabel()
                              .arg(reserved));
 }
 
+void MainWindow::refreshMediaFiles()
+{
+    const QString pictures = resolveMediaFolder(preferences_.picturesFolder, true);
+    const QString videos = resolveMediaFolder(preferences_.videosFolder, false);
+    pictureFiles_ = listMediaFiles(pictures, pictureExtensions(), true);
+    videoFiles_ = listMediaFiles(videos, videoExtensions(), preferences_.videoIncludeSubfolders);
+    if (stream_) {
+        stream_->setMediaFolders(pictures, videos, preferences_.videoIncludeSubfolders);
+    }
+}
+
+void MainWindow::showMediaLibrary(bool pictures)
+{
+    tracks_->hide();
+    if (libraryCover_) {
+        libraryCover_->hide();
+    }
+    mediaGrid_->show();
+    mediaGrid_->clear();
+    mediaGrid_->setViewMode(pictures ? QListView::IconMode : QListView::ListMode);
+    mediaGrid_->setIconSize(pictures ? QSize(160, 120) : QSize(24, 24));
+    const QStringList files = pictures ? pictureFiles_ : videoFiles_;
+    const QString query = librarySearchActive() ? QString() : search_->text().trimmed();
+    for (const QString &path : files) {
+        const QString name = QFileInfo(path).fileName();
+        if (!matchesQuery({name}, query)) {
+            continue;
+        }
+        auto *item = new QListWidgetItem(name, mediaGrid_);
+        item->setData(Qt::UserRole, path);
+        if (pictures) {
+            QImageReader reader(path);
+            reader.setAutoTransform(true);
+            const QSize source = reader.size();
+            if (source.isValid()) {
+                reader.setScaledSize(source.scaled(160, 120, Qt::KeepAspectRatio));
+            }
+            const QImage image = reader.read();
+            if (!image.isNull()) {
+                item->setIcon(QPixmap::fromImage(image));
+            }
+        }
+    }
+    header_->setText(pictures ? QStringLiteral("Pictures") : QStringLiteral("Videos"));
+    emptyLabel_->setText(pictures ? QStringLiteral("No pictures in the Pictures folder.")
+                                  : (preferences_.videoIncludeSubfolders
+                                         ? QStringLiteral("No videos in the Videos folder.")
+                                         : QStringLiteral("No videos in the top level of the Videos folder.")));
+    emptyLabel_->setVisible(mediaGrid_->count() == 0);
+}
+
+void MainWindow::showPictureViewer(int index)
+{
+    if (pictureFiles_.isEmpty() || index < 0 || index >= pictureFiles_.size()) {
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Pictures"));
+    dialog.resize(900, 640);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *image = new QLabel(&dialog);
+    image->setAlignment(Qt::AlignCenter);
+    image->setMinimumSize(640, 420);
+    layout->addWidget(image, 1);
+    auto *buttons = new QHBoxLayout;
+    auto *previous = new QPushButton(QStringLiteral("Previous"), &dialog);
+    auto *next = new QPushButton(QStringLiteral("Next"), &dialog);
+    auto *slideshow = new QPushButton(QStringLiteral("Slideshow"), &dialog);
+    slideshow->setCheckable(true);
+    auto *close = new QPushButton(QStringLiteral("Close"), &dialog);
+    buttons->addWidget(previous);
+    buttons->addWidget(next);
+    buttons->addWidget(slideshow);
+    buttons->addStretch(1);
+    buttons->addWidget(close);
+    layout->addLayout(buttons);
+    int current = index;
+    const auto paint = [&] {
+        const QString path = pictureFiles_.at(current);
+        QPixmap pixmap(path);
+        image->setPixmap(pixmap.scaled(image->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        dialog.setWindowTitle(QFileInfo(path).fileName());
+    };
+    QTimer timer(&dialog);
+    timer.setInterval(4000);
+    connect(&timer, &QTimer::timeout, &dialog, [&] {
+        current = (current + 1) % pictureFiles_.size();
+        paint();
+    });
+    connect(previous, &QPushButton::clicked, &dialog, [&] {
+        current = (current - 1 + pictureFiles_.size()) % pictureFiles_.size();
+        paint();
+    });
+    connect(next, &QPushButton::clicked, &dialog, [&] {
+        current = (current + 1) % pictureFiles_.size();
+        paint();
+    });
+    connect(slideshow, &QPushButton::toggled, &dialog, [&](bool on) { on ? timer.start() : timer.stop(); });
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    paint();
+    dialog.exec();
+}
+
+void MainWindow::playVideoPath(const QString &path)
+{
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        setStatus(QStringLiteral("That video is missing."));
+        return;
+    }
+    showNowPlaying();
+    nowPlayingTitle_ = QFileInfo(path).completeBaseName();
+    header_->setText(nowPlayingTitle_);
+    if (nowPlaying_) {
+        nowPlaying_->setTrack(nowPlayingTitle_, QString());
+        nowPlaying_->setVideoMode(true);
+    }
+    player_->playVideo(path);
+}
+
+bool MainWindow::librarySearchActive() const
+{
+    return searchScope_ && searchScope_->currentIndex() == 1 && search_ && !search_->text().trimmed().isEmpty();
+}
+
+void MainWindow::updateSearchChrome()
+{
+    if (!search_) {
+        return;
+    }
+    QString hint = QStringLiteral("Search");
+    if (searchScope_ && searchScope_->currentIndex() == 1) {
+        hint = QStringLiteral("Search library");
+    } else if (nowPlayingActive_) {
+        hint = QStringLiteral("Search Now Playing");
+    } else if (sideTabs_ && sideTabs_->currentIndex() == 1) {
+        hint = QStringLiteral("Search burn");
+    } else if (sideTabs_ && sideTabs_->currentIndex() == 2) {
+        hint = QStringLiteral("Search sync");
+    } else if (sideTabs_ && sideTabs_->currentIndex() == 3) {
+        hint = QStringLiteral("Search rip");
+    } else {
+        switch (mode_) {
+        case ViewMode::Artist:
+            hint = QStringLiteral("Search this artist");
+            break;
+        case ViewMode::Album:
+            hint = QStringLiteral("Search this album");
+            break;
+        case ViewMode::Genre:
+            hint = QStringLiteral("Search this genre");
+            break;
+        case ViewMode::Playlist:
+            hint = QStringLiteral("Search this playlist");
+            break;
+        case ViewMode::Pictures:
+            hint = QStringLiteral("Search pictures");
+            break;
+        case ViewMode::Videos:
+            hint = QStringLiteral("Search videos");
+            break;
+        case ViewMode::Device:
+            hint = QStringLiteral("Search this device");
+            break;
+        case ViewMode::All:
+            hint = QStringLiteral("Search");
+            break;
+        }
+    }
+    search_->setPlaceholderText(hint);
+}
+
+void MainWindow::filterSideLists()
+{
+    const QString query = librarySearchActive() ? QString() : (search_ ? search_->text().trimmed() : QString());
+    const int tab = sideTabs_ ? sideTabs_->currentIndex() : 0;
+    filterTableRows(playList_, (tab == 0 || nowPlayingActive_) ? query : QString());
+    filterTableRows(burnList_, tab == 1 ? query : QString());
+    filterTableRows(syncList_, tab == 2 ? query : QString());
+    filterTableRows(ripTable_, tab == 3 ? query : QString());
+}
+
 void MainWindow::reloadTracks()
 {
+    const bool librarySearch = librarySearchActive();
+    if (!librarySearch && (mode_ == ViewMode::Pictures || mode_ == ViewMode::Videos)) {
+        showMediaLibrary(mode_ == ViewMode::Pictures);
+        filterSideLists();
+        return;
+    }
+    if (mediaGrid_) {
+        mediaGrid_->hide();
+    }
+    tracks_->show();
+    if (libraryCover_) {
+        libraryCover_->show();
+    }
+    emptyLabel_->setText(QStringLiteral("No music in the library. Use File → Add folder to library."));
     tracks_->setRowCount(0);
     const bool playlistMode = mode_ == ViewMode::Playlist;
     playlistUp_->setVisible(playlistMode);
@@ -1154,9 +1512,9 @@ void MainWindow::reloadTracks()
     QList<TrackRecord> rows;
     QList<qint64> itemIds;
     const QString query = search_->text().trimmed();
-    if (!query.isEmpty()) {
+    if (librarySearch) {
         rows = db_.searchTracks(query);
-        header_->setText(QStringLiteral("Search"));
+        header_->setText(QStringLiteral("Library"));
     } else if (mode_ == ViewMode::Artist) {
         rows = db_.tracksForArtist(filter_);
         header_->setText(filter_);
@@ -1199,6 +1557,25 @@ void MainWindow::reloadTracks()
         rows = db_.allTracks();
         header_->setText(QStringLiteral("Library"));
     }
+    if (!librarySearch && !query.isEmpty()) {
+        QList<TrackRecord> matched;
+        QList<qint64> matchedIds;
+        for (int i = 0; i < rows.size(); ++i) {
+            const TrackRecord &track = rows.at(i);
+            const QString fileName = QFileInfo(track.path).fileName();
+            if (!matchesQuery({track.title, track.artist, track.albumArtist, track.album, track.genre, track.composer,
+                               fileName},
+                              query)) {
+                continue;
+            }
+            matched.append(track);
+            if (i < itemIds.size()) {
+                matchedIds.append(itemIds.at(i));
+            }
+        }
+        rows = matched;
+        itemIds = matchedIds;
+    }
     tracks_->setRowCount(rows.size());
     for (int i = 0; i < rows.size(); ++i) {
         const TrackRecord &track = rows.at(i);
@@ -1221,21 +1598,32 @@ void MainWindow::reloadTracks()
     }
     refreshCover();
     if (!syncing_) {
-        setStatus(QStringLiteral("%1 tracks in the library").arg(db_.allTracks().size()));
+        if (!query.isEmpty()) {
+            setStatus(QStringLiteral("%1 shown").arg(rows.size()));
+        } else {
+            setStatus(QStringLiteral("%1 tracks in the library").arg(db_.allTracks().size()));
+        }
     }
+    filterSideLists();
 }
 
 void MainWindow::showNowPlaying()
 {
+    if (nowPlaying_) {
+        nowPlaying_->setVideoMode(false);
+    }
     nowPlayingActive_ = true;
     centerStack_->setCurrentWidget(nowPlaying_);
     header_->setText(nowPlayingTitle_.isEmpty() ? QStringLiteral("Now Playing") : nowPlayingTitle_);
+    updateSearchChrome();
+    filterSideLists();
 }
 
 void MainWindow::showLibrary()
 {
     nowPlayingActive_ = false;
     centerStack_->setCurrentIndex(0);
+    updateSearchChrome();
     reloadTracks();
 }
 
@@ -1250,9 +1638,6 @@ void MainWindow::onNavChanged()
         return;
     }
     const QString role = item->data(0, Qt::UserRole).toString();
-    search_->blockSignals(true);
-    search_->clear();
-    search_->blockSignals(false);
     if (role == QLatin1String("artist")) {
         mode_ = ViewMode::Artist;
         filter_ = item->data(0, Qt::UserRole + 1).toString();
@@ -1265,6 +1650,10 @@ void MainWindow::onNavChanged()
     } else if (role == QLatin1String("playlist")) {
         mode_ = ViewMode::Playlist;
         playlistId_ = item->data(0, Qt::UserRole + 1).toLongLong();
+    } else if (role == QLatin1String("pictures")) {
+        mode_ = ViewMode::Pictures;
+    } else if (role == QLatin1String("videos")) {
+        mode_ = ViewMode::Videos;
     } else if (role == QLatin1String("device")) {
         mode_ = ViewMode::Device;
         const QString key = item->data(0, Qt::UserRole + 1).toString();
@@ -1275,12 +1664,18 @@ void MainWindow::onNavChanged()
     } else {
         mode_ = ViewMode::All;
     }
+    updateSearchChrome();
     reloadTracks();
 }
 
 void MainWindow::onSearchChanged(const QString &)
 {
-    reloadTracks();
+    if (librarySearchActive() && nowPlayingActive_) {
+        showLibrary();
+    } else {
+        reloadTracks();
+    }
+    updateSearchChrome();
 }
 
 QList<qint64> MainWindow::selectedTrackIds() const
@@ -1392,6 +1787,7 @@ void MainWindow::refillPlayList()
         playList_->setItem(i, 0, title);
         playList_->setItem(i, 1, new QTableWidgetItem(item.artist));
     }
+    filterSideLists();
 }
 
 void MainWindow::addTracksToQueue(const QList<qint64> &ids, bool startIfIdle)
@@ -1432,6 +1828,7 @@ void MainWindow::addTracksToBurn(const QList<qint64> &ids)
         burnList_->setItem(row, 0, title);
         burnList_->setItem(row, 1, new QTableWidgetItem(track.artist));
     }
+    filterSideLists();
 }
 
 void MainWindow::addTracksToSync(const QList<qint64> &ids, const QString &playlistName)
@@ -1450,6 +1847,7 @@ void MainWindow::addTracksToSync(const QList<qint64> &ids, const QString &playli
         syncList_->setItem(row, 1, new QTableWidgetItem(playlistName.isEmpty() ? QStringLiteral("Files you added") : playlistName));
         syncList_->setItem(row, 2, new QTableWidgetItem(QStringLiteral("Pending")));
     }
+    filterSideLists();
 }
 
 void MainWindow::loadPlaylistsIntoSyncList()
@@ -1537,6 +1935,9 @@ void MainWindow::onPlayerError(const QString &message)
 {
     qWarning("%s", qPrintable(message));
     setStatus(message);
+    if (nowPlaying_) {
+        nowPlaying_->setVideoMode(false);
+    }
     showNowPlaying();
 }
 
@@ -1770,6 +2171,10 @@ void MainWindow::exportPlaylist()
 
 void MainWindow::rescan()
 {
+    refreshMediaFiles();
+    if (mode_ == ViewMode::Pictures || mode_ == ViewMode::Videos) {
+        showMediaLibrary(mode_ == ViewMode::Pictures);
+    }
     if (scanning_ || !db_.isOpen()) {
         return;
     }
@@ -1824,20 +2229,19 @@ void MainWindow::rescan()
 void MainWindow::options()
 {
     QStringList folders;
-    QList<Database::Folder> rows = db_.folders();
-    for (const Database::Folder &folder : rows) {
+    for (const Database::Folder &folder : db_.folders()) {
         folders.append(folder.path);
     }
-    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    OptionsDialog dialog(folders, settings.value(QStringLiteral("rescanOnStartup"), true).toBool(),
-                         settings.value(QStringLiteral("onlineArtLookup"), true).toBool(), this);
+    OptionsDialog dialog(preferences_, folders, this);
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
-    settings.setValue(QStringLiteral("rescanOnStartup"), dialog.rescanOnStartup());
-    settings.setValue(QStringLiteral("onlineArtLookup"), dialog.onlineArt());
-    if (covers_) {
-        covers_->setEnabled(dialog.onlineArt());
+    preferences_ = dialog.settings();
+    saveSettings();
+    loadSettings();
+    refreshMediaFiles();
+    if (stream_) {
+        applyStreamSettings();
     }
     const QStringList chosen = dialog.folders();
     for (const Database::Folder &folder : db_.folders()) {
@@ -1848,7 +2252,9 @@ void MainWindow::options()
     for (const QString &path : chosen) {
         db_.addFolder(path);
     }
-    rescan();
+    if (preferences_.rescanOnStartup) {
+        rescan();
+    }
 }
 
 void MainWindow::setupSync()
@@ -2283,6 +2689,342 @@ void MainWindow::showInFolder()
     QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(track.path).absolutePath()));
 }
 
+void MainWindow::applyStreamSettings()
+{
+    if (!stream_ || !streamToggle_) {
+        return;
+    }
+    stream_->setFriendlyName(preferences_.streamName);
+    if (preferences_.streamUuid.isEmpty()) {
+        preferences_.streamUuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    }
+    stream_->setUuid(preferences_.streamUuid);
+    StreamPolicy policy;
+    policy.allowAllLocal = preferences_.streamAllowAllLocal;
+    policy.allowed = preferences_.streamAllowed;
+    policy.denied = preferences_.streamDenied;
+    stream_->setPolicy(policy);
+    stream_->setMediaFolders(resolveMediaFolder(preferences_.picturesFolder, true),
+                             resolveMediaFolder(preferences_.videosFolder, false),
+                             preferences_.videoIncludeSubfolders);
+    streamToggle_->blockSignals(true);
+    streamToggle_->setChecked(preferences_.streamEnabled);
+    streamToggle_->blockSignals(false);
+    if (preferences_.streamEnabled) {
+        stream_->start(static_cast<quint16>(preferences_.streamPort));
+    } else if (stream_->isRunning()) {
+        stream_->stop();
+    }
+}
+
+void MainWindow::toggleStreaming(bool on)
+{
+    if (!stream_) {
+        return;
+    }
+    preferences_.streamEnabled = on;
+    if (on) {
+        if (!stream_->start(static_cast<quint16>(preferences_.streamPort))) {
+            streamToggle_->blockSignals(true);
+            streamToggle_->setChecked(false);
+            streamToggle_->blockSignals(false);
+            preferences_.streamEnabled = false;
+        }
+    } else {
+        stream_->stop();
+        setStatus(QStringLiteral("Media streaming is off."));
+    }
+}
+
+void MainWindow::configureStreamName()
+{
+    if (!stream_) {
+        return;
+    }
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, QStringLiteral("Server name"),
+                                               QStringLiteral("Name shown to TVs on the network"),
+                                               QLineEdit::Normal, stream_->friendlyName(), &ok);
+    if (!ok) {
+        return;
+    }
+    stream_->setFriendlyName(name);
+    preferences_.streamName = stream_->friendlyName();
+    saveSettings();
+    if (stream_->isRunning()) {
+        stream_->start(static_cast<quint16>(preferences_.streamPort));
+    }
+}
+
+void MainWindow::configureStreamAccess()
+{
+    if (!stream_) {
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Allowed devices"));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *allowAll = new QCheckBox(QStringLiteral("Allow all devices on the local network"), &dialog);
+    allowAll->setChecked(stream_->policy().allowAllLocal);
+    layout->addWidget(allowAll);
+    layout->addWidget(new QLabel(QStringLiteral("Extra allowed addresses, one per line"), &dialog));
+    auto *allowed = new QPlainTextEdit(stream_->policy().allowed.join(QLatin1Char('\n')), &dialog);
+    layout->addWidget(allowed);
+    layout->addWidget(new QLabel(QStringLiteral("Blocked addresses, one per line"), &dialog));
+    auto *denied = new QPlainTextEdit(stream_->policy().denied.join(QLatin1Char('\n')), &dialog);
+    layout->addWidget(denied);
+    auto *buttons = new QHBoxLayout;
+    auto *ok = new QPushButton(QStringLiteral("OK"), &dialog);
+    auto *cancel = new QPushButton(QStringLiteral("Cancel"), &dialog);
+    buttons->addStretch(1);
+    buttons->addWidget(ok);
+    buttons->addWidget(cancel);
+    layout->addLayout(buttons);
+    connect(ok, &QPushButton::clicked, &dialog, &QDialog::accept);
+    connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    StreamPolicy policy;
+    policy.allowAllLocal = allowAll->isChecked();
+    policy.allowed = allowed->toPlainText().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    policy.denied = denied->toPlainText().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (QString &entry : policy.allowed) {
+        entry = entry.trimmed();
+    }
+    for (QString &entry : policy.denied) {
+        entry = entry.trimmed();
+    }
+    policy.allowed.removeAll(QString());
+    policy.denied.removeAll(QString());
+    stream_->setPolicy(policy);
+    preferences_.streamAllowAllLocal = policy.allowAllLocal;
+    preferences_.streamAllowed = policy.allowed;
+    preferences_.streamDenied = policy.denied;
+    saveSettings();
+}
+
+void MainWindow::lookupCd()
+{
+    if (!ripDevice_ || ripDevice_->currentText().startsWith(QLatin1String("No CD"))) {
+        setStatus(QStringLiteral("No audio CD drive was found. Install cdparanoia and insert a disc."));
+        return;
+    }
+    const QString device = ripDevice_->currentText();
+    setStatus(QStringLiteral("Reading the CD in %1...").arg(device));
+    QString error;
+    const CdToc toc = readCdToc(device, &error);
+    if (!toc.valid()) {
+        setStatus(error.isEmpty() ? QStringLiteral("Could not read the CD.") : error);
+        return;
+    }
+    QList<CdTrack> tracks = toc.tracks;
+    if (preferences_.onlineArtLookup) {
+        QString lookupError;
+        const QList<CdTrack> meta = lookupDiscOnline(toc, &lookupError);
+        for (int i = 0; i < tracks.size() && i < meta.size(); ++i) {
+            tracks[i].title = meta.at(i).title;
+            tracks[i].artist = meta.at(i).artist;
+            tracks[i].album = meta.at(i).album;
+            tracks[i].albumArtist = meta.at(i).albumArtist;
+            tracks[i].year = meta.at(i).year;
+        }
+        if (meta.isEmpty() && !lookupError.isEmpty()) {
+            setStatus(lookupError);
+        }
+    }
+    ripTable_->setRowCount(tracks.size());
+    for (int row = 0; row < tracks.size(); ++row) {
+        const CdTrack &track = tracks.at(row);
+        auto *number = new QTableWidgetItem(QString::number(track.number));
+        number->setData(Qt::UserRole, track.number);
+        number->setFlags(number->flags() & ~Qt::ItemIsEditable);
+        ripTable_->setItem(row, 0, number);
+        ripTable_->setItem(row, 1, new QTableWidgetItem(track.title.isEmpty() ? QStringLiteral("Track %1").arg(track.number) : track.title));
+        ripTable_->setItem(row, 2, new QTableWidgetItem(track.artist));
+        ripTable_->setItem(row, 3, new QTableWidgetItem(track.album));
+        ripTable_->item(row, 3)->setData(Qt::UserRole, track.albumArtist);
+        ripTable_->item(row, 3)->setData(Qt::UserRole + 1, track.year);
+    }
+    filterSideLists();
+    setStatus(QStringLiteral("CD has %1 tracks. Edit the names, then Rip CD.").arg(tracks.size()));
+}
+
+void MainWindow::startRip()
+{
+    if (!ripTable_ || ripTable_->rowCount() == 0 || !ripDevice_) {
+        setStatus(QStringLiteral("Read a CD before ripping."));
+        return;
+    }
+    QString folder = preferences_.ripFolder;
+    if (folder.isEmpty()) {
+        folder = QFileDialog::getExistingDirectory(this, QStringLiteral("Rip folder"));
+        if (folder.isEmpty()) {
+            return;
+        }
+        preferences_.ripFolder = folder;
+    }
+    QList<CdTrack> tracks;
+    for (int row = 0; row < ripTable_->rowCount(); ++row) {
+        CdTrack track;
+        track.number = ripTable_->item(row, 0)->data(Qt::UserRole).toInt();
+        track.title = ripTable_->item(row, 1)->text();
+        track.artist = ripTable_->item(row, 2)->text();
+        track.album = ripTable_->item(row, 3)->text();
+        track.albumArtist = ripTable_->item(row, 3)->data(Qt::UserRole).toString();
+        track.year = ripTable_->item(row, 3)->data(Qt::UserRole + 1).toInt();
+        if (track.albumArtist.isEmpty()) {
+            track.albumArtist = track.artist;
+        }
+        tracks.append(track);
+    }
+    const QString device = ripDevice_->currentText();
+    const Settings settings = preferences_;
+    setStatus(QStringLiteral("Ripping %1 tracks...").arg(tracks.size()));
+    auto *watcher = new QFutureWatcher<QStringList>(this);
+    connect(watcher, &QFutureWatcher<QStringList>::finished, this, [this, watcher, settings] {
+        const QStringList messages = watcher->result();
+        watcher->deleteLater();
+        int added = 0;
+        if (settings.ripAddToLibrary && !settings.ripFolder.isEmpty()) {
+            const qint64 folderId = db_.addFolder(settings.ripFolder);
+            for (const QString &message : messages) {
+                if (!message.startsWith(QLatin1Char('/'))) {
+                    continue;
+                }
+                TrackRecord record;
+                record.folderId = folderId;
+                record.path = message;
+                record.title = QFileInfo(message).completeBaseName();
+                db_.upsertTrack(record);
+                ++added;
+            }
+            if (settings.ripFetchArt && preferences_.onlineArtLookup && covers_) {
+                covers_->updateMissing();
+            }
+            rebuildLibraryTree();
+        }
+        setStatus(messages.isEmpty() ? QStringLiteral("Rip finished.") : messages.last());
+        Q_UNUSED(added);
+    });
+    watcher->setFuture(QtConcurrent::run([device, tracks, settings] {
+        QStringList messages;
+        for (const CdTrack &track : tracks) {
+            const RipResult result = ripCdTrack(device, track, settings.ripFolder, settings.ripPattern, settings.ripFormat,
+                                                settings.ripQuality);
+            messages.append(result.ok ? result.outputPath : result.message);
+        }
+        if (settings.ripEject) {
+            QProcess::startDetached(QStringLiteral("eject"), {device});
+        }
+        return messages;
+    }));
+}
+
+void MainWindow::refreshPlayTo()
+{
+    if (!playToMenu_ || !stream_) {
+        return;
+    }
+    playToMenu_->clear();
+    qint64 trackId = 0;
+    if (queuePos_ >= 0 && queuePos_ < order_.size()) {
+        trackId = queue_.at(order_.at(queuePos_)).trackId;
+    }
+    if (trackId <= 0 && !selectedTrackIds().isEmpty()) {
+        trackId = selectedTrackIds().first();
+    }
+    const QVector<DlnaRenderer> renderers = stream_->renderers();
+    if (!stream_->isRunning()) {
+        playToMenu_->addAction(QStringLiteral("Turn on media streaming first"))->setEnabled(false);
+        return;
+    }
+    if (renderers.isEmpty()) {
+        playToMenu_->addAction(QStringLiteral("Searching for TVs…"))->setEnabled(false);
+        return;
+    }
+    for (const DlnaRenderer &renderer : renderers) {
+        playToMenu_->addAction(renderer.name, this, [this, renderer, trackId] {
+            stream_->playTo(renderer, trackId);
+        });
+    }
+}
+
+QPixmap MainWindow::documentationShot(const QString &view)
+{
+    const QByteArray sampleDir = qgetenv("LMP_SAMPLE_DIR");
+    if (!sampleDir.isEmpty()) {
+        const QString root = QFileInfo(QString::fromLocal8Bit(sampleDir)).absoluteFilePath();
+        const qint64 folderId = db_.addFolder(root);
+        const ScanResult scanned = scanTree(root, nullptr, {});
+        QList<TrackRecord> records;
+        for (const ScannedTrack &item : scanned.tracks) {
+            TrackRecord record;
+            record.folderId = folderId;
+            record.path = item.path;
+            record.title = item.tags.title;
+            record.artist = item.tags.artist;
+            record.albumArtist = item.tags.albumArtist;
+            record.album = item.tags.album;
+            record.genre = item.tags.genre;
+            record.year = item.tags.year;
+            record.trackNumber = item.tags.trackNumber;
+            record.discNumber = item.tags.discNumber;
+            record.durationMs = item.tags.durationMs;
+            record.bitrate = item.tags.bitrate;
+            record.sizeBytes = item.sizeBytes;
+            record.mtimeSecs = item.mtimeSecs;
+            records.append(record);
+        }
+        if (folderId > 0) {
+            db_.syncFolder(folderId, records);
+        }
+        rebuildLibraryTree();
+    }
+    if (view == QLatin1String("now-playing")) {
+        showNowPlaying();
+        if (nowPlaying_) {
+            nowPlaying_->setStyle(NowPlayingView::Style::BarsAndWaves);
+            nowPlaying_->setTrack(QStringLiteral("So What"), QStringLiteral("Miles Davis"));
+            QVector<float> bands;
+            for (int i = 0; i < 64; ++i) {
+                bands.append(-12.f - static_cast<float>(i % 9) * 5.f);
+            }
+            nowPlaying_->setMagnitudes(bands);
+        }
+        header_->setText(QStringLiteral("Miles Davis — So What"));
+        for (int i = 0; i < 6; ++i) {
+            QApplication::processEvents();
+            QThread::msleep(40);
+        }
+        return grab();
+    }
+    if (view == QLatin1String("sync")) {
+        if (auto *tabs = findChild<QTabWidget *>(QStringLiteral("sideTabs"))) {
+            tabs->setCurrentIndex(2);
+        }
+        header_->setText(QStringLiteral("Sync"));
+        showLibrary();
+        QApplication::processEvents();
+        return grab();
+    }
+    if (view == QLatin1String("options")) {
+        QStringList folders;
+        for (const Database::Folder &folder : db_.folders()) {
+            folders.append(folder.path);
+        }
+        OptionsDialog dialog(preferences_, folders, this);
+        dialog.show();
+        QApplication::processEvents();
+        const QPixmap shot = dialog.grab();
+        dialog.close();
+        return shot;
+    }
+    showLibrary();
+    QApplication::processEvents();
+    return grab();
+}
+
 void MainWindow::about()
 {
     QMessageBox box(this);
@@ -2365,8 +3107,7 @@ void MainWindow::setupTray()
 
 bool MainWindow::onlineArtEnabled() const
 {
-    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    return settings.value(QStringLiteral("onlineArtLookup"), true).toBool();
+    return preferences_.onlineArtLookup;
 }
 
 QList<Database::AlbumGroup> MainWindow::groupsNamed(const QString &album) const
@@ -2441,6 +3182,119 @@ void MainWindow::findAlbumInfo(const QString &albumArtist, const QString &album)
     }
     covers_->setEnabled(onlineArtEnabled());
     covers_->findAlbumInfo(albumArtist, album, this);
+}
+
+void MainWindow::updateAllAlbumInfo()
+{
+    if (!metadata_) {
+        return;
+    }
+    metadata_->setWriteTags(preferences_.writeTagsToFiles);
+    metadata_->setAcoustidClient(preferences_.acoustidClient);
+    metadata_->updateAll();
+}
+
+void MainWindow::reviewAlbumInfo()
+{
+    const QList<Database::ReviewRow> pending = db_.metadataReviews(QStringLiteral("pending"));
+    const QList<Database::ReviewRow> applied = db_.metadataReviews(QStringLiteral("applied"));
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Review album info"));
+    dialog.resize(720, 460);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(QStringLiteral("High-confidence fixes are already in the library. "
+                                                "Apply or dismiss the weaker matches. Revert restores the original library values."),
+                                 &dialog));
+    auto *list = new QListWidget(&dialog);
+    const auto fill = [&](const QList<Database::ReviewRow> &rows) {
+        for (const Database::ReviewRow &row : rows) {
+            const TrackRecord current = db_.track(row.trackId);
+            const QString line = QStringLiteral("%1%  %2  ·  %3 → %4")
+                                     .arg(row.confidence)
+                                     .arg(row.status, current.title.isEmpty() ? current.path : current.title, row.title);
+            auto *item = new QListWidgetItem(line, list);
+            item->setData(Qt::UserRole, row.trackId);
+            item->setData(Qt::UserRole + 1, row.status);
+            item->setData(Qt::UserRole + 2, row.confidence);
+            item->setData(Qt::UserRole + 3, row.title);
+            item->setData(Qt::UserRole + 4, row.artist);
+            item->setData(Qt::UserRole + 5, row.albumArtist);
+            item->setData(Qt::UserRole + 6, row.album);
+            item->setData(Qt::UserRole + 7, row.genre);
+            item->setData(Qt::UserRole + 8, row.year);
+            item->setData(Qt::UserRole + 9, row.trackNumber);
+            item->setData(Qt::UserRole + 10, row.discNumber);
+        }
+    };
+    fill(pending);
+    fill(applied);
+    if (list->count() == 0) {
+        list->addItem(QStringLiteral("Nothing is waiting for review."));
+    }
+    layout->addWidget(list, 1);
+    auto *buttons = new QHBoxLayout;
+    auto *apply = new QPushButton(QStringLiteral("Apply"), &dialog);
+    auto *dismiss = new QPushButton(QStringLiteral("Dismiss"), &dialog);
+    auto *revert = new QPushButton(QStringLiteral("Revert"), &dialog);
+    auto *close = new QPushButton(QStringLiteral("Close"), &dialog);
+    buttons->addWidget(apply);
+    buttons->addWidget(dismiss);
+    buttons->addWidget(revert);
+    buttons->addStretch(1);
+    buttons->addWidget(close);
+    layout->addLayout(buttons);
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    connect(apply, &QPushButton::clicked, this, [this, list] {
+        QListWidgetItem *item = list->currentItem();
+        if (!item || item->data(Qt::UserRole).toLongLong() <= 0) {
+            return;
+        }
+        if (item->data(Qt::UserRole + 1).toString() != QLatin1String("pending")) {
+            return;
+        }
+        InfoProposal proposal;
+        proposal.trackId = item->data(Qt::UserRole).toLongLong();
+        proposal.confidence = item->data(Qt::UserRole + 2).toInt();
+        proposal.fields.title = item->data(Qt::UserRole + 3).toString();
+        proposal.fields.artist = item->data(Qt::UserRole + 4).toString();
+        proposal.fields.albumArtist = item->data(Qt::UserRole + 5).toString();
+        proposal.fields.album = item->data(Qt::UserRole + 6).toString();
+        proposal.fields.genre = item->data(Qt::UserRole + 7).toString();
+        proposal.fields.year = item->data(Qt::UserRole + 8).toInt();
+        proposal.fields.trackNumber = item->data(Qt::UserRole + 9).toInt();
+        proposal.fields.discNumber = item->data(Qt::UserRole + 10).toInt();
+        QString error;
+        if (!applyInfoProposal(&db_, proposal, preferences_.writeTagsToFiles, &error)) {
+            setStatus(error.isEmpty() ? QStringLiteral("Could not apply album info.") : error);
+            return;
+        }
+        item->setData(Qt::UserRole + 1, QStringLiteral("applied"));
+        setStatus(QStringLiteral("Applied album info for %1.").arg(proposal.fields.title));
+    });
+    connect(dismiss, &QPushButton::clicked, this, [this, list] {
+        QListWidgetItem *item = list->currentItem();
+        if (!item || item->data(Qt::UserRole).toLongLong() <= 0) {
+            return;
+        }
+        db_.dismissMetadataReviews(item->data(Qt::UserRole).toLongLong());
+        delete item;
+    });
+    connect(revert, &QPushButton::clicked, this, [this, list] {
+        QListWidgetItem *item = list->currentItem();
+        if (!item || item->data(Qt::UserRole).toLongLong() <= 0) {
+            return;
+        }
+        QString error;
+        if (!revertTrackInfo(&db_, item->data(Qt::UserRole).toLongLong(), preferences_.writeTagsToFiles, &error)) {
+            setStatus(error.isEmpty() ? QStringLiteral("Nothing to revert.") : error);
+            return;
+        }
+        delete item;
+        rebuildLibraryTree();
+        setStatus(QStringLiteral("Restored the original library tags."));
+    });
+    dialog.exec();
+    rebuildLibraryTree();
 }
 
 void MainWindow::movePlaylistBy(int delta)

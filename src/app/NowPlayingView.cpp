@@ -9,6 +9,7 @@
 #include <QPainterPath>
 #include <QPaintEvent>
 #include <QRandomGenerator>
+#include <QResizeEvent>
 #include <QShowEvent>
 #include <QTimer>
 
@@ -36,6 +37,24 @@ NowPlayingView::NowPlayingView(QWidget *parent)
     connect(timer_, &QTimer::timeout, this, &NowPlayingView::advance);
 }
 
+void NowPlayingView::setVideoMode(bool on)
+{
+    videoMode_ = on;
+    if (!on) {
+        videoFrame_ = QImage();
+    }
+    update();
+}
+
+void NowPlayingView::setVideoFrame(const QImage &frame)
+{
+    if (!videoMode_ || frame.isNull()) {
+        return;
+    }
+    videoFrame_ = frame;
+    update();
+}
+
 void NowPlayingView::setStyle(Style style)
 {
     style_ = style;
@@ -60,12 +79,6 @@ void NowPlayingView::setTrack(const QString &title, const QString &artist)
 void NowPlayingView::setAlbumArt(const QPixmap &art)
 {
     art_ = art;
-    update();
-}
-
-void NowPlayingView::setVideoFrame(const QImage &frame)
-{
-    videoFrame_ = frame;
     update();
 }
 
@@ -130,7 +143,7 @@ void NowPlayingView::advance()
 void NowPlayingView::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    if (!videoFrame_.isNull()) {
+    if (videoMode_ && !videoFrame_.isNull()) {
         painter.fillRect(rect(), QColor(QStringLiteral("#061833")));
         const QRect area = rect().adjusted(24, 16, -24, -72);
         const QPixmap frame = QPixmap::fromImage(videoFrame_).scaled(area.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);

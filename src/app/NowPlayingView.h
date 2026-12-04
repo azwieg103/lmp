@@ -6,6 +6,7 @@
 #include <QString>
 #include <QVector>
 #include <QWidget>
+#include <QtGlobal>
 
 class QTimer;
 
@@ -26,6 +27,7 @@ public:
     void setTrack(const QString &title, const QString &artist);
     void setAlbumArt(const QPixmap &art);
     void setMagnitudes(const QVector<float> &magnitudeDb);
+    void setVideoMode(bool on);
     void setVideoFrame(const QImage &frame);
 
 protected:
@@ -60,6 +62,7 @@ private:
     float phase_ = 0;
     QTimer *timer_ = nullptr;
     QImage videoFrame_;
+    bool videoMode_ = false;
 };
 
 } // namespace lmp

@@ -63,6 +63,78 @@ QUrl musicBrainzReleaseSearchUrl(const QString &albumArtist, const QString &albu
     return url;
 }
 
+QUrl musicBrainzRecordingSearchUrl(const QString &title, const QString &artist)
+{
+    QString query;
+    if (!title.isEmpty()) {
+        query = QStringLiteral("recording:") + luceneQuote(title);
+    }
+    if (!artist.isEmpty()) {
+        if (!query.isEmpty()) {
+            query += QStringLiteral(" AND ");
+        }
+        query += QStringLiteral("artist:") + luceneQuote(artist);
+    }
+    QUrl url(QStringLiteral("https://musicbrainz.org/ws/2/recording/"));
+    QUrlQuery items;
+    items.addQueryItem(QStringLiteral("query"), query);
+    items.addQueryItem(QStringLiteral("fmt"), QStringLiteral("json"));
+    items.addQueryItem(QStringLiteral("limit"), QStringLiteral("8"));
+    url.setQuery(items);
+    return url;
+}
+
+QList<RecordingMatch> parseMusicBrainzRecordings(const QByteArray &json, QString *error)
+{
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(json, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        if (error) {
+            *error = parseError.errorString();
+        }
+        return {};
+    }
+    QList<RecordingMatch> matches;
+    const QJsonArray recordings = document.object().value(QStringLiteral("recordings")).toArray();
+    for (const QJsonValue &value : recordings) {
+        const QJsonObject object = value.toObject();
+        RecordingMatch match;
+        match.title = object.value(QStringLiteral("title")).toString();
+        const QJsonArray credits = object.value(QStringLiteral("artist-credit")).toArray();
+        if (!credits.isEmpty()) {
+            match.artist = credits.at(0).toObject().value(QStringLiteral("name")).toString();
+        }
+        const QJsonArray releases = object.value(QStringLiteral("releases")).toArray();
+        if (!releases.isEmpty()) {
+            const QJsonObject release = releases.at(0).toObject();
+            match.album = release.value(QStringLiteral("title")).toString();
+            match.releaseMbid = release.value(QStringLiteral("id")).toString();
+            match.year = release.value(QStringLiteral("date")).toString().left(4).toInt();
+            const QJsonArray albumCredits = release.value(QStringLiteral("artist-credit")).toArray();
+            if (!albumCredits.isEmpty()) {
+                match.albumArtist = albumCredits.at(0).toObject().value(QStringLiteral("name")).toString();
+            }
+            const QJsonObject art = release.value(QStringLiteral("cover-art-archive")).toObject();
+            match.hasFront = art.value(QStringLiteral("front")).toBool();
+            const QJsonArray media = release.value(QStringLiteral("media")).toArray();
+            if (!media.isEmpty()) {
+                match.discNumber = media.at(0).toObject().value(QStringLiteral("position")).toInt();
+                const QJsonArray tracks = media.at(0).toObject().value(QStringLiteral("tracks")).toArray();
+                if (!tracks.isEmpty()) {
+                    match.trackNumber = tracks.at(0).toObject().value(QStringLiteral("position")).toInt();
+                }
+            }
+        }
+        if (match.albumArtist.isEmpty()) {
+            match.albumArtist = match.artist;
+        }
+        if (!match.title.isEmpty()) {
+            matches.append(match);
+        }
+    }
+    return matches;
+}
+
 QUrl coverArtFrontUrl(const QString &mbid)
 {
     return QUrl(QStringLiteral("https://coverartarchive.org/release/%1/front-500").arg(mbid));
@@ -155,6 +227,12 @@ void RequestPacer::acquire()
         }
     }
     lastMs_ = clock_ ? clock_() : QDateTime::currentMSecsSinceEpoch();
+}
+
+void acquireMusicBrainzPace()
+{
+    static RequestPacer pacer;
+    pacer.acquire();
 }
 
 CoverArtClient::CoverArtClient(HttpGet get)

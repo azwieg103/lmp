@@ -27,6 +27,10 @@ int main(int argc, char *argv[])
                                   QStringLiteral("Save a picture of the window and exit."),
                                   QStringLiteral("file"));
     parser.addOption(screenshot);
+    QCommandLineOption view(QStringLiteral("view"),
+                            QStringLiteral("View to capture with --screenshot: library, now-playing, sync, or options."),
+                            QStringLiteral("name"));
+    parser.addOption(view);
     QCommandLineOption play(QStringLiteral("play"),
                             QStringLiteral("Play one file, show Now Playing, and exit."),
                             QStringLiteral("file"));
@@ -41,8 +45,9 @@ int main(int argc, char *argv[])
     }
     if (parser.isSet(screenshot)) {
         const QString shotPath = parser.value(screenshot);
-        QTimer::singleShot(150, &window, [&window, &application, shotPath] {
-            window.grab().save(shotPath);
+        const QString shotView = parser.value(view);
+        QTimer::singleShot(200, &window, [&window, &application, shotPath, shotView] {
+            window.documentationShot(shotView).save(shotPath);
             application.quit();
         });
     }

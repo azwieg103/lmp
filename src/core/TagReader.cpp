@@ -141,6 +141,7 @@ Tags readTags(const QString &path)
     }
     tags.album = property(map, "ALBUM");
     tags.genre = property(map, "GENRE");
+    tags.composer = property(map, "COMPOSER");
     tags.year = leadingInt(property(map, "DATE"));
     if (tags.year == 0) {
         tags.year = leadingInt(property(map, "YEAR"));
@@ -173,6 +174,44 @@ Tags readTags(const QString &path)
     }
     readPictures(path, &tags);
     return tags;
+}
+
+bool writeTags(const QString &path, const Tags &tags, QString *error)
+{
+    const QByteArray encoded = QFile::encodeName(path);
+    TagLib::FileRef file(encoded.constData(), true, TagLib::AudioProperties::Fast);
+    if (file.isNull() || !file.file()) {
+        if (error) {
+            *error = QStringLiteral("This file cannot store tags.");
+        }
+        return false;
+    }
+    TagLib::PropertyMap map = file.file()->properties();
+    const auto put = [&map](const char *key, const QString &value) {
+        const TagLib::String text(value.toUtf8().constData(), TagLib::String::UTF8);
+        if (value.isEmpty()) {
+            map.erase(key);
+        } else {
+            map.replace(key, text);
+        }
+    };
+    put("TITLE", tags.title);
+    put("ARTIST", tags.artist);
+    put("ALBUMARTIST", tags.albumArtist);
+    put("ALBUM", tags.album);
+    put("GENRE", tags.genre);
+    put("COMPOSER", tags.composer);
+    put("DATE", tags.year > 0 ? QString::number(tags.year) : QString());
+    put("TRACKNUMBER", tags.trackNumber > 0 ? QString::number(tags.trackNumber) : QString());
+    put("DISCNUMBER", tags.discNumber > 0 ? QString::number(tags.discNumber) : QString());
+    file.file()->setProperties(map);
+    if (!file.save()) {
+        if (error) {
+            *error = QStringLiteral("The tags could not be saved.");
+        }
+        return false;
+    }
+    return QFileInfo::exists(path);
 }
 
 } // namespace lmp

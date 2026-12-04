@@ -131,7 +131,7 @@ bool Database::openFresh(const QString &filePath, QString *error)
         " title TEXT, artist TEXT, album_artist TEXT, album TEXT, genre TEXT,"
         " year INTEGER, track_number INTEGER, disc_number INTEGER,"
         " duration_ms INTEGER, size_bytes INTEGER, mtime INTEGER, bitrate INTEGER,"
-        " artwork_path TEXT, missing INTEGER NOT NULL DEFAULT 0)",
+        " artwork_path TEXT, composer TEXT, missing INTEGER NOT NULL DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS playlists ("
         " id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL)",
         "CREATE TABLE IF NOT EXISTS playlist_items ("
@@ -169,7 +169,18 @@ bool Database::openFresh(const QString &filePath, QString *error)
         " PRIMARY KEY (volume_key, playlist_id))",
         "CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist)",
         "CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album)",
-        "CREATE INDEX IF NOT EXISTS idx_tracks_genre ON tracks(genre)"
+        "CREATE INDEX IF NOT EXISTS idx_tracks_genre ON tracks(genre)",
+        "CREATE TABLE IF NOT EXISTS track_originals ("
+        " track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,"
+        " title TEXT, artist TEXT, album_artist TEXT, album TEXT, genre TEXT,"
+        " year INTEGER, track_number INTEGER, disc_number INTEGER)",
+        "CREATE TABLE IF NOT EXISTS metadata_reviews ("
+        " id INTEGER PRIMARY KEY,"
+        " track_id INTEGER NOT NULL,"
+        " confidence INTEGER NOT NULL,"
+        " status TEXT NOT NULL,"
+        " title TEXT, artist TEXT, album_artist TEXT, album TEXT, genre TEXT,"
+        " year INTEGER, track_number INTEGER, disc_number INTEGER)"
     };
     for (const char *sql : statements) {
         if (!query.exec(QString::fromUtf8(sql))) {
@@ -202,6 +213,23 @@ bool Database::openFresh(const QString &filePath, QString *error)
         {QStringLiteral("vehicle_sort"), QStringLiteral("INTEGER NOT NULL DEFAULT 1")},
         {QStringLiteral("sync_entire_library"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
     };
+    QSet<QString> trackColumns;
+    if (!query.exec(QStringLiteral("PRAGMA table_info(tracks)"))) {
+        if (error) {
+            *error = query.lastError().text();
+        }
+        return false;
+    }
+    while (query.next()) {
+        trackColumns.insert(query.value(1).toString());
+    }
+    if (!trackColumns.contains(QStringLiteral("composer"))
+        && !query.exec(QStringLiteral("ALTER TABLE tracks ADD COLUMN composer TEXT"))) {
+        if (error) {
+            *error = query.lastError().text();
+        }
+        return false;
+    }
     for (const auto &column : added) {
         if (deviceColumns.contains(column.first)) {
             continue;
@@ -285,14 +313,14 @@ qint64 Database::upsertTrack(const TrackRecord &track)
     QSqlQuery query(db_);
     query.prepare(QStringLiteral(
         "INSERT INTO tracks(folder_id, path, title, artist, album_artist, album, genre, year,"
-        " track_number, disc_number, duration_ms, size_bytes, mtime, bitrate, artwork_path, missing)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)"
+        " track_number, disc_number, duration_ms, size_bytes, mtime, bitrate, artwork_path, composer, missing)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)"
         " ON CONFLICT(path) DO UPDATE SET"
         " folder_id = excluded.folder_id, title = excluded.title, artist = excluded.artist,"
         " album_artist = excluded.album_artist, album = excluded.album, genre = excluded.genre,"
         " year = excluded.year, track_number = excluded.track_number, disc_number = excluded.disc_number,"
         " duration_ms = excluded.duration_ms, size_bytes = excluded.size_bytes, mtime = excluded.mtime,"
-        " bitrate = excluded.bitrate, artwork_path = excluded.artwork_path, missing = 0"));
+        " bitrate = excluded.bitrate, artwork_path = excluded.artwork_path, composer = excluded.composer, missing = 0"));
     query.addBindValue(track.folderId > 0 ? QVariant(track.folderId) : QVariant());
     query.addBindValue(track.path);
     query.addBindValue(track.title);
@@ -308,10 +336,144 @@ qint64 Database::upsertTrack(const TrackRecord &track)
     query.addBindValue(track.mtimeSecs);
     query.addBindValue(track.bitrate);
     query.addBindValue(track.artworkPath);
+    query.addBindValue(track.composer);
     if (!query.exec()) {
         return -1;
     }
     return trackByPath(track.path).id;
+}
+
+bool Database::rememberOriginal(const TrackRecord &track)
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral(
+        "INSERT INTO track_originals(track_id, title, artist, album_artist, album, genre, year, track_number, disc_number)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(track_id) DO NOTHING"));
+    query.addBindValue(track.id);
+    query.addBindValue(track.title);
+    query.addBindValue(track.artist);
+    query.addBindValue(track.albumArtist);
+    query.addBindValue(track.album);
+    query.addBindValue(track.genre);
+    query.addBindValue(track.year);
+    query.addBindValue(track.trackNumber);
+    query.addBindValue(track.discNumber);
+    return query.exec();
+}
+
+Database::SavedTrackInfo Database::trackOriginal(qint64 trackId) const
+{
+    SavedTrackInfo info;
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral(
+        "SELECT title, artist, album_artist, album, genre, year, track_number, disc_number"
+        " FROM track_originals WHERE track_id = ?"));
+    query.addBindValue(trackId);
+    if (!query.exec() || !query.next()) {
+        return info;
+    }
+    info.found = true;
+    info.trackId = trackId;
+    info.title = query.value(0).toString();
+    info.artist = query.value(1).toString();
+    info.albumArtist = query.value(2).toString();
+    info.album = query.value(3).toString();
+    info.genre = query.value(4).toString();
+    info.year = query.value(5).toInt();
+    info.trackNumber = query.value(6).toInt();
+    info.discNumber = query.value(7).toInt();
+    return info;
+}
+
+bool Database::forgetOriginal(qint64 trackId)
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral("DELETE FROM track_originals WHERE track_id = ?"));
+    query.addBindValue(trackId);
+    return query.exec();
+}
+
+bool Database::replaceMetadataReview(const ReviewRow &row)
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral("DELETE FROM metadata_reviews WHERE track_id = ? AND status IN ('pending', 'applied')"));
+    query.addBindValue(row.trackId);
+    if (!query.exec()) {
+        return false;
+    }
+    query.prepare(QStringLiteral(
+        "INSERT INTO metadata_reviews(track_id, confidence, status, title, artist, album_artist, album, genre,"
+        " year, track_number, disc_number) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+    query.addBindValue(row.trackId);
+    query.addBindValue(row.confidence);
+    query.addBindValue(row.status);
+    query.addBindValue(row.title);
+    query.addBindValue(row.artist);
+    query.addBindValue(row.albumArtist);
+    query.addBindValue(row.album);
+    query.addBindValue(row.genre);
+    query.addBindValue(row.year);
+    query.addBindValue(row.trackNumber);
+    query.addBindValue(row.discNumber);
+    return query.exec();
+}
+
+QList<Database::ReviewRow> Database::metadataReviews(const QString &status) const
+{
+    QList<ReviewRow> rows;
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral(
+        "SELECT id, track_id, confidence, status, title, artist, album_artist, album, genre, year, track_number, disc_number"
+        " FROM metadata_reviews WHERE status = ? ORDER BY confidence DESC, id"));
+    query.addBindValue(status);
+    if (!query.exec()) {
+        return rows;
+    }
+    while (query.next()) {
+        ReviewRow row;
+        row.id = query.value(0).toLongLong();
+        row.trackId = query.value(1).toLongLong();
+        row.confidence = query.value(2).toInt();
+        row.status = query.value(3).toString();
+        row.title = query.value(4).toString();
+        row.artist = query.value(5).toString();
+        row.albumArtist = query.value(6).toString();
+        row.album = query.value(7).toString();
+        row.genre = query.value(8).toString();
+        row.year = query.value(9).toInt();
+        row.trackNumber = query.value(10).toInt();
+        row.discNumber = query.value(11).toInt();
+        rows.append(row);
+    }
+    return rows;
+}
+
+bool Database::dismissMetadataReviews(qint64 trackId)
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral("UPDATE metadata_reviews SET status = 'dismissed' WHERE track_id = ?"));
+    query.addBindValue(trackId);
+    return query.exec();
+}
+
+bool Database::updateTrackMedia(const TrackRecord &track)
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral(
+        "UPDATE tracks SET title = ?, artist = ?, album_artist = ?, album = ?, genre = ?, composer = ?,"
+        " year = ?, track_number = ?, disc_number = ?, artwork_path = ? WHERE id = ?"));
+    query.addBindValue(track.title);
+    query.addBindValue(track.artist);
+    query.addBindValue(track.albumArtist);
+    query.addBindValue(track.album);
+    query.addBindValue(track.genre);
+    query.addBindValue(track.composer);
+    query.addBindValue(track.year);
+    query.addBindValue(track.trackNumber);
+    query.addBindValue(track.discNumber);
+    query.addBindValue(track.artworkPath);
+    query.addBindValue(track.id);
+    return query.exec();
 }
 
 bool Database::removeTrack(qint64 id)
@@ -341,6 +503,7 @@ TrackRecord Database::trackFromQuery(QSqlQuery &query) const
     track.mtimeSecs = query.value(13).toLongLong();
     track.bitrate = query.value(14).toInt();
     track.artworkPath = query.value(15).toString();
+    track.composer = query.value(16).toString();
     return track;
 }
 
@@ -350,7 +513,7 @@ QList<TrackRecord> Database::tracksWhere(const QString &clause, const QVariantLi
     QSqlQuery query(db_);
     query.prepare(QStringLiteral(
                       "SELECT id, folder_id, path, title, artist, album_artist, album, genre, year,"
-                      " track_number, disc_number, duration_ms, size_bytes, mtime, bitrate, artwork_path"
+                      " track_number, disc_number, duration_ms, size_bytes, mtime, bitrate, artwork_path, composer"
                       " FROM tracks WHERE missing = 0 AND ")
                   + clause);
     for (const QVariant &arg : args) {
@@ -751,7 +914,7 @@ QList<PlaylistItemRecord> Database::playlistItems(qint64 playlistId) const
     QSqlQuery query(db_);
     query.prepare(QStringLiteral(
         "SELECT i.id, i.position, t.id, t.folder_id, t.path, t.title, t.artist, t.album_artist, t.album, t.genre,"
-        " t.year, t.track_number, t.disc_number, t.duration_ms, t.size_bytes, t.mtime, t.bitrate, t.artwork_path"
+        " t.year, t.track_number, t.disc_number, t.duration_ms, t.size_bytes, t.mtime, t.bitrate, t.artwork_path, t.composer"
         " FROM playlist_items i JOIN tracks t ON t.id = i.track_id"
         " WHERE i.playlist_id = ? ORDER BY i.position"));
     query.addBindValue(playlistId);
@@ -779,6 +942,7 @@ QList<PlaylistItemRecord> Database::playlistItems(qint64 playlistId) const
         track.mtimeSecs = query.value(15).toLongLong();
         track.bitrate = query.value(16).toInt();
         track.artworkPath = query.value(17).toString();
+        track.composer = query.value(18).toString();
         item.track = track;
         rows.append(item);
     }

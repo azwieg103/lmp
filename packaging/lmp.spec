@@ -25,6 +25,9 @@ Requires:       gstreamer1-plugins-good
 Recommends:     gstreamer1-plugins-ugly-free
 Recommends:     gstreamer1-plugins-bad-free
 Recommends:     udisks2
+Recommends:     cdparanoia
+Recommends:     flac
+Recommends:     vorbis-tools
 
 %description
 Linux Media Player is a Windows Media Player style desktop application for
@@ -87,9 +90,17 @@ fi
 %{_datadir}/icons/hicolor/128x128/apps/lmp.png
 %{_datadir}/icons/hicolor/256x256/apps/lmp.png
 %{_datadir}/icons/hicolor/512x512/apps/lmp.png
+%{_prefix}/lib/firewalld/services/lmp.xml
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.0-1
+- Share the library read-only with DLNA TVs while LMP is open, including Play To.
+- Add a tabbed Options window and CD ripping with MusicBrainz disc lookup.
+- Update wrong or missing album and track info from MusicBrainz, with a review list and undo.
+- Add Pictures and Videos libraries. Videos stay at the top of the folder unless subfolders are enabled.
+- Put the Zwiegnet name on the blue arch icon, through 512px and SVG.
+- Add a header search box that filters the current view, with a Library scope for the whole collection.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.1.1-1
 - Keep Now Playing on the visualizer when a windowed GStreamer video sink cannot be created.
 - Draw any video frames with appsink so GNOME and KDE Wayland do not need an X11 window handle.

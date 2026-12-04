@@ -175,7 +175,13 @@ struct PlaybackEngine::Impl {
     bool muted = false;
     int state = 0;
     bool broken = false;
+    bool gapless = true;
+    int fadeInMs = 0;
+    bool volumeLeveling = false;
+    int fadeStep = 0;
     QString path;
+    QString outputDevice;
+    QTimer *fadeTimer = nullptr;
 };
 
 PlaybackEngine::PlaybackEngine(QObject *parent)
@@ -223,13 +229,79 @@ void PlaybackEngine::ensurePipeline()
         return;
     }
     acceptVideo_.store(configureSinks(impl_->playbin, this));
-    if (GstElement *spectrum = gst_element_factory_make("spectrum", "lmp-spectrum")) {
+    GstElement *spectrum = gst_element_factory_make("spectrum", "lmp-spectrum");
+    GstElement *level = impl_->volumeLeveling ? gst_element_factory_make("rgvolume", "lmp-level") : nullptr;
+    if (!spectrum) {
+        qWarning("The spectrum element is not installed. Playback continues without visualizer levels.");
+        if (level) {
+            gst_object_unref(level);
+        }
+    } else {
         g_object_set(spectrum, "bands", 64, "threshold", -80, "interval", static_cast<guint64>(80 * GST_MSECOND),
                      "post-messages", TRUE, "message-magnitude", TRUE, nullptr);
-        g_object_set(impl_->playbin, "audio-filter", spectrum, nullptr);
-        gst_object_unref(spectrum);
-    } else {
-        qWarning("The spectrum element is not installed. Playback continues without visualizer levels.");
+        bool usedLevel = false;
+        if (level) {
+            GstElement *bin = gst_bin_new("lmp-audio");
+            GstPad *sinkPad = nullptr;
+            GstPad *srcPad = nullptr;
+            if (bin) {
+                gst_bin_add_many(GST_BIN(bin), level, spectrum, nullptr);
+                sinkPad = gst_element_get_static_pad(level, "sink");
+                srcPad = gst_element_get_static_pad(spectrum, "src");
+            }
+            if (bin && sinkPad && srcPad && gst_element_link(level, spectrum)) {
+                gst_element_add_pad(bin, gst_ghost_pad_new("sink", sinkPad));
+                gst_element_add_pad(bin, gst_ghost_pad_new("src", srcPad));
+                g_object_set(impl_->playbin, "audio-filter", bin, nullptr);
+                usedLevel = true;
+            } else {
+                qWarning("Volume leveling could not be linked. Playback continues with the visualizer only.");
+                if (bin) {
+                    gst_object_unref(bin);
+                    level = nullptr;
+                    spectrum = nullptr;
+                }
+            }
+            if (sinkPad) {
+                gst_object_unref(sinkPad);
+            }
+            if (srcPad) {
+                gst_object_unref(srcPad);
+            }
+            if (usedLevel) {
+                gst_object_unref(bin);
+            }
+        }
+        if (spectrum && !usedLevel) {
+            g_object_set(impl_->playbin, "audio-filter", spectrum, nullptr);
+            gst_object_unref(spectrum);
+        }
+        if (level && !usedLevel) {
+            gst_object_unref(level);
+        }
+    }
+    if (g_object_class_find_property(G_OBJECT_GET_CLASS(impl_->playbin), "gapless")) {
+        g_object_set(impl_->playbin, "gapless", impl_->gapless, nullptr);
+    }
+    const QString device = impl_->outputDevice.trimmed();
+    const QString deviceName = device.toLower();
+    const bool unsafeSink = deviceName.contains(QLatin1String("autoaudio")) || videoSinkNeedsNativeWindow(deviceName);
+    if (!device.isEmpty() && !unsafeSink) {
+        GError *error = nullptr;
+        GstElement *custom = gst_parse_launch(device.toUtf8().constData(), &error);
+        if (custom && !error) {
+            g_object_set(impl_->playbin, "audio-sink", custom, nullptr);
+            gst_object_unref(custom);
+        } else {
+            if (custom) {
+                gst_object_unref(custom);
+            }
+            if (error) {
+                qWarning("%s", error->message);
+                g_error_free(error);
+            }
+            qWarning("The configured audio sink was not used. Keeping the Wayland-safe sink.");
+        }
     }
     applyVolume();
     auto *busTimer = new QTimer(this);
@@ -283,6 +355,50 @@ void PlaybackEngine::playFile(const QString &path)
         return;
     }
     setState(1);
+    if (impl_->fadeTimer) {
+        impl_->fadeTimer->stop();
+    }
+    if (impl_->fadeInMs > 0 && !impl_->muted) {
+        const int target = impl_->volume;
+        impl_->fadeStep = 0;
+        const int steps = qMax(1, impl_->fadeInMs / 50);
+        g_object_set(impl_->playbin, "volume", 0.0, nullptr);
+        if (!impl_->fadeTimer) {
+            impl_->fadeTimer = new QTimer(this);
+        }
+        impl_->fadeTimer->disconnect();
+        connect(impl_->fadeTimer, &QTimer::timeout, this, [this, target, steps] {
+            ++impl_->fadeStep;
+            const double value = impl_->fadeStep >= steps ? target / 100.0 : (target / 100.0) * impl_->fadeStep / steps;
+            if (impl_->playbin && !impl_->broken) {
+                g_object_set(impl_->playbin, "volume", value, nullptr);
+            }
+            if (impl_->fadeStep >= steps && impl_->fadeTimer) {
+                impl_->fadeTimer->stop();
+            }
+        });
+        impl_->fadeTimer->start(50);
+    }
+}
+
+void PlaybackEngine::playVideo(const QString &path)
+{
+    if (impl_->broken) {
+        impl_->playbin = nullptr;
+        impl_->ready = false;
+        impl_->broken = false;
+    }
+    ensurePipeline();
+    if (!impl_->playbin) {
+        return;
+    }
+    if (!acceptVideo_.load()) {
+        qWarning("appsink is unavailable, so video is not drawn into Now Playing. Showing the visualizer instead.");
+        emit errorOccurred(QStringLiteral("Video playback is unavailable. Showing the visualizer instead."));
+        setState(0);
+        return;
+    }
+    playFile(path);
 }
 
 void PlaybackEngine::pause()
@@ -330,6 +446,29 @@ void PlaybackEngine::seek(qint64 positionMs)
     gst_element_seek_simple(impl_->playbin, GST_FORMAT_TIME,
                             static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT),
                             positionMs * GST_MSECOND);
+}
+
+void PlaybackEngine::setGapless(bool enabled)
+{
+    impl_->gapless = enabled;
+    if (impl_->playbin && g_object_class_find_property(G_OBJECT_GET_CLASS(impl_->playbin), "gapless")) {
+        g_object_set(impl_->playbin, "gapless", enabled, nullptr);
+    }
+}
+
+void PlaybackEngine::setFadeInMs(int ms)
+{
+    impl_->fadeInMs = qBound(0, ms, 15000);
+}
+
+void PlaybackEngine::setVolumeLeveling(bool enabled)
+{
+    impl_->volumeLeveling = enabled;
+}
+
+void PlaybackEngine::setOutputDevice(const QString &gstreamerSink)
+{
+    impl_->outputDevice = gstreamerSink.trimmed();
 }
 
 void PlaybackEngine::setVolume(int percent)

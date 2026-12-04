@@ -1,4 +1,4 @@
-.TH LMP 1 "December 2026" "lmp 1.1.1" "Linux Media Player"
+.TH LMP 1 "December 2026" "lmp 1.2.0" "Linux Media Player"
 .SH NAME
 lmp \- play a music library and sync it to a USB drive
 .SH SYNOPSIS
@@ -19,8 +19,18 @@ device using Windows Media Player's folder layout and sync relationship rules.
 .PP
 The window carries the Zwiegnet arch logo and a blue library chrome. It has a menu bar (File, View, Play, Tools, Help), a navigation pane
 (Library, Music, Artist, Album, Genre, Playlists, and connected devices), a
-track list, a list pane with Play, Burn, and Sync tabs, and a playback bar
+track list, a list pane with Play, Burn, Sync, and Rip tabs, and a playback bar
 (play/pause, stop, previous, next, seek, volume, shuffle, and repeat).
+The header has a search box at the right, beside the view title. It is visible
+on every view. Typing filters that view as you go (the open artist, album,
+genre, playlist, pictures, videos, device, Now Playing queue, or the Burn,
+Sync, or Rip list). The menu beside the box chooses
+.B "This view"
+or
+.B Library
+(the whole music library).
+.B Ctrl+F
+focuses the box.
 .SH OPTIONS
 .TP
 .BR \-\-help
@@ -42,12 +52,38 @@ Use
 to watch a directory tree. LMP reads artist, album, album artist, genre, year,
 track number, disc number, and embedded artwork, then stores the result under
 the XDG data directory.
+.B Pictures
+and
+.B Videos
+are in the navigation pane from the start.
+.B Pictures
+uses the XDG Pictures directory, or the folder chosen in Options.
+.B Videos
+uses the XDG Videos directory and lists only that folder's own files until
+.B "Include video subfolders"
+is turned on. A picture opens in a viewer with a slideshow. A video plays in
+Now Playing. Frames are drawn into that view with a GStreamer appsink, which
+does not use an X11 window handle, so playback stays safe on a KDE Wayland
+session. If the frame sink is missing, the visualizer stays up. Those files
+are never deleted or modified.
 .PP
 Right-click an album and choose
 .B "Find album info"
 to pick a MusicBrainz release, or
 .B "Update album art"
 to take the best front cover automatically.
+.B "Tools > Update all album info"
+compares album title, album artist, artist, track and disc numbers, year, genre,
+and track titles with MusicBrainz. A confidence of 90 or more is stored in the
+library. A confidence from 55 to 89 is listed by
+.B "Tools > Review album info"
+until you apply, dismiss, or revert it. The library values from before the
+first change are kept so a track can be restored. Tags are written back to the
+file only when
+.B "Write corrected tags back to the music file"
+is enabled. The file is never deleted. If
+.B fpcalc
+and an AcoustID client key are available, a fingerprint is included.
 .B "Tools > Update missing album art"
 does that for every album that has no artwork.
 Each start rescans monitored folders in the background, then looks up MusicBrainz and Cover Art Archive
@@ -213,6 +249,45 @@ Paths deeper than the limit are flattened. Names are shortened. Playlists and al
 Tracks that still do not fit are not copied. The sync list shows
 .B Exceeds vehicle limit
 and the status bar warns with the cap that was hit.
+.SH STREAM
+.B "Stream > Turn on media streaming"
+shares the library with DLNA and UPnP devices while
+.B lmp
+is open. It stops when the program exits. The server is read-only: clients can
+browse and play, and cannot delete or change files.
+.PP
+The default server name is
+.BR "Zwiegnet LMP" .
+.B "Stream > Allowed devices"
+allows every device on the local network and rejects public addresses. Individual
+addresses can be allowed or blocked. The firewalld service
+.B lmp
+opens UDP 1900 and TCP 50555:
+.PP
+.nf
+sudo firewall-cmd --permanent --add-service=lmp
+sudo firewall-cmd --reload
+.fi
+.PP
+.B "Stream > Play To"
+sends the current song to a DLNA renderer with AVTransport.
+.SH OPTIONS WINDOW
+.B "Tools > Options"
+stores every preference in
+.IR lmp.conf :
+player, library folders and the startup scan, album info, CD ripping, device
+defaults, DLNA, the Zwiegnet blue theme, privacy, performance, and an advanced
+editor that can import, export, or reset the file. LMP does not delete music
+files on the computer.
+.SH RIP
+The Rip tab reads an audio CD with
+.BR cdparanoia ,
+looks the disc up on MusicBrainz, and writes FLAC, Ogg Vorbis, or WAV.
+MP3 encoding needs
+.BR lame ,
+which is not in the AlmaLinux 10 base repositories. The output folder and
+.B "%albumartist%/%album%/%track% %title%"
+pattern are on the Rip Music tab. Ripped files can be added to the library.
 .SH EXIT STATUS
 .TP
 .B 0
