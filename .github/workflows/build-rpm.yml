@@ -173,14 +173,21 @@ jobs:
 
           The RPM version follows the version in this repository. The ZWIEGNET rebuild number increments for each published build of the same version. These packages are supplied as-is, with no warranty or support. They are built on AlmaLinux 10 and are not individually tested on every Enterprise Linux distribution.
 
-          Includes binary RPMs and the source RPM. Publication occurs only after the build and the unit tests succeed.
+          Includes the binary RPM and the source RPM. Debuginfo and debugsource packages are not published. Publication occurs only after the build and the unit tests succeed.
           EOF
           )
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; refusing to overwrite published artifacts."
             exit 1
           fi
-          gh release create "$tag" dist/*.rpm \
+          mapfile -t assets < <(find dist -maxdepth 1 -type f \
+            \( -name 'lmp-[0-9]*.x86_64.rpm' -o -name 'lmp-[0-9]*.src.rpm' \) \
+            ! -name '*debuginfo*' ! -name '*debugsource*' | sort)
+          if [[ ${#assets[@]} -ne 2 ]]; then
+            echo "Expected the binary RPM and the SRPM, found ${#assets[@]} file(s): ${assets[*]:-none}" >&2
+            exit 1
+          fi
+          gh release create "$tag" "${assets[@]}" \
             --target "$GITHUB_SHA" \
             --title "$title" \
             --notes "$notes" \
