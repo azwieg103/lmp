@@ -21,6 +21,7 @@ class OptionsDialog : public QDialog {
 public:
     OptionsDialog(const Settings &settings, const QStringList &folders, QWidget *parent = nullptr);
     Settings settings() const;
+    bool clearHistoryRequested() const { return clearHistory_; }
     QStringList folders() const;
 
 private:
@@ -46,6 +47,9 @@ private:
     QSpinBox *crossfadeMs_ = nullptr;
     QCheckBox *leveling_ = nullptr;
     QCheckBox *gapless_ = nullptr;
+    QCheckBox *showVideo_ = nullptr;
+    QCheckBox *recordHistory_ = nullptr;
+    bool clearHistory_ = false;
     QLineEdit *output_ = nullptr;
     QListWidget *folders_ = nullptr;
     QCheckBox *rescan_ = nullptr;

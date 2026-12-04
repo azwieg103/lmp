@@ -43,7 +43,7 @@ Settings Settings::load(QSettings &store)
 {
     Settings settings;
     settings.startupView = bounded(store.value(QStringLiteral("startupView"), 0), 0, 0, 1);
-    settings.visualization = bounded(store.value(QStringLiteral("visualization"), 1), 1, 0, 2);
+    settings.visualization = bounded(store.value(QStringLiteral("visualization"), 1), 1, 0, 6);
     settings.volume = bounded(store.value(QStringLiteral("volume"), 80), 80, 0, 100);
     settings.shuffle = store.value(QStringLiteral("shuffle"), false).toBool();
     settings.repeatMode = bounded(store.value(QStringLiteral("repeat"), 0), 0, 0, 2);
@@ -51,6 +51,7 @@ Settings Settings::load(QSettings &store)
     settings.crossfadeMs = bounded(store.value(QStringLiteral("crossfadeMs"), 3000), 3000, 0, 15000);
     settings.volumeLeveling = store.value(QStringLiteral("volumeLeveling"), false).toBool();
     settings.gapless = store.value(QStringLiteral("gapless"), true).toBool();
+    settings.showVideoWhenAvailable = store.value(QStringLiteral("showVideoWhenAvailable"), true).toBool();
     settings.outputDevice = store.value(QStringLiteral("outputDevice")).toString().trimmed();
 
     settings.rescanOnStartup = store.value(QStringLiteral("rescanOnStartup"), true).toBool();
@@ -89,6 +90,7 @@ Settings Settings::load(QSettings &store)
 
     settings.theme = store.value(QStringLiteral("theme"), settings.theme).toString();
     settings.privacyOnlineLookups = settings.onlineArtLookup;
+    settings.recordPlayHistory = store.value(QStringLiteral("recordPlayHistory"), true).toBool();
     settings.logLevel = bounded(store.value(QStringLiteral("logLevel"), 1), 1, 0, 2);
     settings.cachePath = store.value(QStringLiteral("cachePath")).toString().trimmed();
     if (settings.streamName.isEmpty()) {
@@ -112,6 +114,7 @@ void Settings::save(QSettings &store) const
     store.setValue(QStringLiteral("crossfadeMs"), settings.crossfadeMs);
     store.setValue(QStringLiteral("volumeLeveling"), settings.volumeLeveling);
     store.setValue(QStringLiteral("gapless"), settings.gapless);
+    store.setValue(QStringLiteral("showVideoWhenAvailable"), settings.showVideoWhenAvailable);
     store.setValue(QStringLiteral("outputDevice"), settings.outputDevice);
     store.setValue(QStringLiteral("rescanOnStartup"), settings.rescanOnStartup);
     store.setValue(QStringLiteral("readEmbeddedArt"), settings.readEmbeddedArt);
@@ -142,6 +145,7 @@ void Settings::save(QSettings &store) const
     store.setValue(QStringLiteral("streamDenied"), settings.streamDenied);
     store.setValue(QStringLiteral("streamPort"), settings.streamPort);
     store.setValue(QStringLiteral("streamUuid"), settings.streamUuid);
+    store.setValue(QStringLiteral("recordPlayHistory"), settings.recordPlayHistory);
     store.setValue(QStringLiteral("theme"), QStringLiteral("zwiegnet-blue"));
     store.setValue(QStringLiteral("logLevel"), settings.logLevel);
     store.setValue(QStringLiteral("cachePath"), settings.cachePath);
@@ -154,8 +158,8 @@ QStringList Settings::validate() const
     if (startupView < 0 || startupView > 1) {
         errors.append(QStringLiteral("Startup view must be Library or Now Playing."));
     }
-    if (visualization < 0 || visualization > 2) {
-        errors.append(QStringLiteral("Visualization must be album art, Bars and Waves, or Alchemy."));
+    if (visualization < 0 || visualization > 6) {
+        errors.append(QStringLiteral("Visualization must be one of the Now Playing styles."));
     }
     if (volume < 0 || volume > 100) {
         errors.append(QStringLiteral("Volume must be from 0 to 100."));

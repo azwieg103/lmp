@@ -6,8 +6,10 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
+#include <QPen>
 #include <QPushButton>
 #include <QSlider>
+#include <QWheelEvent>
 
 namespace lmp {
 namespace {
@@ -53,11 +55,22 @@ QIcon TransportBar::icon(const QString &kind) const
             polygon << QPointF(18, 4) << QPointF(9, 11) << QPointF(18, 18);
             painter.drawPolygon(polygon);
         }
-    } else if (kind == QLatin1String("speaker")) {
-        painter.drawRect(4, 8, 4, 6);
+    } else if (kind == QLatin1String("speaker") || kind == QLatin1String("speaker-low")
+               || kind == QLatin1String("speaker-mute")) {
+        painter.drawRect(3, 8, 4, 6);
         QPolygonF polygon;
-        polygon << QPointF(8, 8) << QPointF(14, 4) << QPointF(14, 18) << QPointF(8, 14);
+        polygon << QPointF(7, 8) << QPointF(12, 4) << QPointF(12, 18) << QPointF(7, 14);
         painter.drawPolygon(polygon);
+        painter.setPen(QPen(QColor(QStringLiteral("#e8e8e8")), 1.6));
+        if (kind == QLatin1String("speaker-mute")) {
+            painter.drawLine(QPointF(14, 7), QPointF(20, 15));
+            painter.drawLine(QPointF(20, 7), QPointF(14, 15));
+        } else if (kind == QLatin1String("speaker-low")) {
+            painter.drawArc(QRectF(12, 7, 6, 8), -50 * 16, 100 * 16);
+        } else {
+            painter.drawArc(QRectF(12, 5, 6, 12), -50 * 16, 100 * 16);
+            painter.drawArc(QRectF(14, 3, 8, 16), -50 * 16, 100 * 16);
+        }
     }
     return QIcon(pixmap);
 }
@@ -78,6 +91,7 @@ TransportBar::TransportBar(QWidget *parent)
     stop_->setIcon(icon(QStringLiteral("stop")));
     next_->setIcon(icon(QStringLiteral("next")));
     mute_->setIcon(icon(QStringLiteral("speaker")));
+    mute_->setObjectName(QStringLiteral("volumeButton"));
     previous_->setToolTip(QStringLiteral("Previous"));
     play_->setToolTip(QStringLiteral("Play"));
     stop_->setToolTip(QStringLiteral("Stop"));
@@ -97,7 +111,11 @@ TransportBar::TransportBar(QWidget *parent)
     volume_ = new QSlider(Qt::Horizontal, this);
     volume_->setRange(0, 100);
     volume_->setValue(80);
-    volume_->setFixedWidth(100);
+    volume_->setFixedWidth(110);
+    volume_->setObjectName(QStringLiteral("volumeSlider"));
+    seek_->setObjectName(QStringLiteral("seekSlider"));
+    volume_->setToolTip(QStringLiteral("Volume: 80%"));
+    seek_->setToolTip(QStringLiteral("Seek"));
 
     auto *layout = new QHBoxLayout(this);
     layout->setContentsMargins(8, 6, 8, 6);
@@ -121,7 +139,10 @@ TransportBar::TransportBar(QWidget *parent)
     connect(shuffle_, &QPushButton::toggled, this, &TransportBar::shuffleToggled);
     connect(repeat_, &QPushButton::clicked, this, &TransportBar::repeatClicked);
     connect(mute_, &QPushButton::clicked, this, &TransportBar::muteToggled);
-    connect(volume_, &QSlider::valueChanged, this, &TransportBar::volumeChanged);
+    connect(volume_, &QSlider::valueChanged, this, [this](int percent) {
+        refreshVolumeChrome();
+        emit volumeChanged(percent);
+    });
     connect(seek_, &QSlider::sliderPressed, this, [this] { seekHeld_ = true; });
     connect(seek_, &QSlider::sliderReleased, this, [this] {
         seekHeld_ = false;
@@ -149,11 +170,57 @@ void TransportBar::setPosition(qint64 positionMs, qint64 durationMs)
     }
 }
 
+void TransportBar::refreshVolumeChrome()
+{
+    const int percent = volume_->value();
+    QString kind = QStringLiteral("speaker");
+    if (muted_ || percent == 0) {
+        kind = QStringLiteral("speaker-mute");
+    } else if (percent < 34) {
+        kind = QStringLiteral("speaker-low");
+    }
+    mute_->setIcon(icon(kind));
+    volume_->setToolTip(muted_ ? QStringLiteral("Muted") : QStringLiteral("Volume: %1%").arg(percent));
+    mute_->setToolTip(muted_ ? QStringLiteral("Unmute") : QStringLiteral("Mute"));
+}
+
 void TransportBar::setVolume(int percent)
 {
     volume_->blockSignals(true);
     volume_->setValue(percent);
     volume_->blockSignals(false);
+    refreshVolumeChrome();
+}
+
+void TransportBar::setMuted(bool muted)
+{
+    muted_ = muted;
+    refreshVolumeChrome();
+}
+
+void TransportBar::wheelEvent(QWheelEvent *event)
+{
+    const QPoint point = event->position().toPoint();
+    QSlider *slider = nullptr;
+    if (volume_->geometry().contains(point)) {
+        slider = volume_;
+    } else if (seek_->geometry().contains(point)) {
+        slider = seek_;
+    }
+    if (!slider) {
+        QWidget::wheelEvent(event);
+        return;
+    }
+    const int steps = event->angleDelta().y() / 120;
+    if (steps != 0) {
+        const int delta = slider == volume_ ? steps * 5 : steps * 40;
+        slider->setValue(qBound(slider->minimum(), slider->value() + delta, slider->maximum()));
+        if (slider == seek_) {
+            const qint64 position = durationMs_ <= 0 ? 0 : (seek_->value() * durationMs_) / 1000;
+            emit seekRequested(position);
+        }
+    }
+    event->accept();
 }
 
 void TransportBar::setShuffle(bool on)

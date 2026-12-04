@@ -30,6 +30,7 @@ class QStackedWidget;
 class QSystemTrayIcon;
 class QTabWidget;
 class QTableWidget;
+class QThreadPool;
 class QTimer;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -56,7 +57,7 @@ protected:
     void showEvent(QShowEvent *event) override;
 
 private:
-    enum class ViewMode { All, Artist, Album, Genre, Playlist, Device, Pictures, Videos };
+    enum class ViewMode { All, Artist, Album, Genre, Playlist, Device, Pictures, Videos, Recent, Added };
 
     void buildUi();
     void buildMenus();
@@ -93,6 +94,10 @@ private:
     void onNavChanged();
     void showNowPlaying();
     void showLibrary();
+    void applyVisualization(int index);
+    void stepVisualization(int delta);
+    void showVisualizationMenu(const QPoint &globalPosition);
+    void toggleFullScreen();
     void onSearchChanged(const QString &text);
     void updateSearchChrome();
     void filterSideLists();
@@ -167,6 +172,9 @@ private:
     StreamServer *stream_ = nullptr;
     QTableWidget *tracks_ = nullptr;
     QListWidget *mediaGrid_ = nullptr;
+    QThreadPool *thumbPool_ = nullptr;
+    int mediaGeneration_ = 0;
+    QString audioFallback_;
     QStringList pictureFiles_;
     QStringList videoFiles_;
     QTableWidget *playList_ = nullptr;

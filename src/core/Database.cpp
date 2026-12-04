@@ -180,7 +180,11 @@ bool Database::openFresh(const QString &filePath, QString *error)
         " confidence INTEGER NOT NULL,"
         " status TEXT NOT NULL,"
         " title TEXT, artist TEXT, album_artist TEXT, album TEXT, genre TEXT,"
-        " year INTEGER, track_number INTEGER, disc_number INTEGER)"
+        " year INTEGER, track_number INTEGER, disc_number INTEGER)",
+        "CREATE TABLE IF NOT EXISTS play_history ("
+        " id INTEGER PRIMARY KEY,"
+        " track_id INTEGER,"
+        " played_at INTEGER NOT NULL)"
     };
     for (const char *sql : statements) {
         if (!query.exec(QString::fromUtf8(sql))) {
@@ -222,6 +226,20 @@ bool Database::openFresh(const QString &filePath, QString *error)
     }
     while (query.next()) {
         trackColumns.insert(query.value(1).toString());
+    }
+    if (!trackColumns.contains(QStringLiteral("play_count"))
+        && !query.exec(QStringLiteral("ALTER TABLE tracks ADD COLUMN play_count INTEGER NOT NULL DEFAULT 0"))) {
+        if (error) {
+            *error = query.lastError().text();
+        }
+        return false;
+    }
+    if (!trackColumns.contains(QStringLiteral("last_played"))
+        && !query.exec(QStringLiteral("ALTER TABLE tracks ADD COLUMN last_played INTEGER NOT NULL DEFAULT 0"))) {
+        if (error) {
+            *error = query.lastError().text();
+        }
+        return false;
     }
     if (!trackColumns.contains(QStringLiteral("composer"))
         && !query.exec(QStringLiteral("ALTER TABLE tracks ADD COLUMN composer TEXT"))) {
@@ -1109,6 +1127,87 @@ bool Database::setDeviceSyncFolders(const QString &volumeKey, const QList<qint64
         }
     }
     return db_.commit();
+}
+
+bool Database::recordPlay(qint64 trackId)
+{
+    if (track(trackId).id <= 0) {
+        return false;
+    }
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral("INSERT INTO play_history(track_id, played_at) VALUES (?, ?)"));
+    query.addBindValue(trackId);
+    query.addBindValue(now);
+    if (!query.exec()) {
+        return false;
+    }
+    query.prepare(QStringLiteral("UPDATE tracks SET play_count = COALESCE(play_count, 0) + 1, last_played = ? WHERE id = ?"));
+    query.addBindValue(now);
+    query.addBindValue(trackId);
+    if (!query.exec()) {
+        return false;
+    }
+    query.exec(QStringLiteral(
+        "DELETE FROM play_history WHERE id NOT IN (SELECT id FROM play_history ORDER BY played_at DESC, id DESC LIMIT 500)"));
+    return true;
+}
+
+QList<Database::HistoryEntry> Database::recentPlays(int limit) const
+{
+    QList<HistoryEntry> rows;
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral(
+        "SELECT track_id, MAX(played_at) FROM play_history GROUP BY track_id "
+        "ORDER BY MAX(played_at) DESC LIMIT ?"));
+    query.addBindValue(qMax(1, limit));
+    if (!query.exec()) {
+        return rows;
+    }
+    while (query.next()) {
+        HistoryEntry entry;
+        entry.track = track(query.value(0).toLongLong());
+        entry.playedAt = query.value(1).toLongLong();
+        if (entry.track.id > 0) {
+            rows.append(entry);
+        }
+    }
+    return rows;
+}
+
+QList<TrackRecord> Database::recentlyAdded(int limit) const
+{
+    return tracksWhere(QStringLiteral("1 = 1 ORDER BY id DESC LIMIT ?"), {qMax(1, limit)});
+}
+
+bool Database::clearPlayHistory()
+{
+    QSqlQuery query(db_);
+    const bool cleared = query.exec(QStringLiteral("DELETE FROM play_history"));
+    query.exec(QStringLiteral("UPDATE tracks SET play_count = 0, last_played = 0"));
+    return cleared;
+}
+
+bool Database::noteArtFailure(qint64 trackId, const QString &albumArtist, const QString &album, const QString &reason)
+{
+    if (trackId <= 0) {
+        return false;
+    }
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral("DELETE FROM metadata_reviews WHERE track_id = ? AND status = 'art'"));
+    query.addBindValue(trackId);
+    if (!query.exec()) {
+        return false;
+    }
+    query.prepare(QStringLiteral(
+        "INSERT INTO metadata_reviews(track_id, confidence, status, title, artist, album_artist, album, genre,"
+        " year, track_number, disc_number) VALUES (?, 0, 'art', ?, ?, ?, ?, '', 0, 0, 0)"));
+    query.addBindValue(trackId);
+    query.addBindValue(reason);
+    query.addBindValue(albumArtist);
+    query.addBindValue(albumArtist);
+    query.addBindValue(album);
+    return query.exec();
 }
 
 } // namespace lmp

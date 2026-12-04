@@ -970,6 +970,7 @@ private slots:
         QVERIFY(settings.onlineArtLookup);
         QVERIFY(settings.updateAlbumInfoAfterScan);
         QVERIFY(settings.gapless);
+        QVERIFY(settings.showVideoWhenAvailable);
         QVERIFY(settings.neverDeletesSourceFiles());
         settings.streamPort = 80;
         QVERIFY(!settings.validate().isEmpty());
@@ -1519,6 +1520,40 @@ private slots:
     }
 };
 
+class TestVideoMatch : public QObject {
+    Q_OBJECT
+private slots:
+    void findsACompanionAndALibraryTitle()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString audio = dir.path() + QStringLiteral("/Swordfish.mp3");
+        const QString video = dir.path() + QStringLiteral("/Swordfish.mp4");
+        QFile audioFile(audio);
+        QVERIFY(audioFile.open(QIODevice::WriteOnly));
+        audioFile.write("audio");
+        audioFile.close();
+        QFile videoFile(video);
+        QVERIFY(videoFile.open(QIODevice::WriteOnly));
+        videoFile.write("video");
+        videoFile.close();
+        QCOMPARE(lmp::companionVideoForAudio(audio), QFileInfo(video).absoluteFilePath());
+        const QString libraryClip = dir.path() + QStringLiteral("/Miles Davis So What.mkv");
+        QFile libraryFile(libraryClip);
+        QVERIFY(libraryFile.open(QIODevice::WriteOnly));
+        libraryFile.write("clip");
+        libraryFile.close();
+        const QString matched = lmp::videoMatchingTitle({libraryClip}, QStringLiteral("Miles Davis"), QStringLiteral("So What"));
+        QCOMPARE(matched, QFileInfo(libraryClip).absoluteFilePath());
+        QVERIFY(lmp::videoMatchingTitle({libraryClip}, QStringLiteral("Miles Davis"), QStringLiteral("Blue in Green")).isEmpty());
+        const QString uri = lmp::thumbnailFileUri(video);
+        QVERIFY(uri.startsWith(QStringLiteral("file:")));
+        QVERIFY(uri.contains(QStringLiteral("Swordfish.mp4")));
+        QCOMPARE(lmp::freedesktopThumbnail(video), QString());
+        QVERIFY(lmp::lmpThumbnailPath(dir.path(), video).endsWith(QStringLiteral(".png")));
+    }
+};
+
 class TestMetadata : public QObject {
     Q_OBJECT
 private slots:
@@ -1839,6 +1874,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&metadata, argc, argv);
     TestMediaLibrary mediaLibrary;
     status |= QTest::qExec(&mediaLibrary, argc, argv);
+    TestVideoMatch videoMatch;
+    status |= QTest::qExec(&videoMatch, argc, argv);
     TestSearch search;
     status |= QTest::qExec(&search, argc, argv);
     TestSecondLaunch secondLaunch;

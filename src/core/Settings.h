@@ -21,6 +21,7 @@ struct Settings {
     int crossfadeMs = 3000;
     bool volumeLeveling = false;
     bool gapless = true;
+    bool showVideoWhenAvailable = true;
     QString outputDevice;
 
     bool rescanOnStartup = true;
@@ -59,6 +60,7 @@ struct Settings {
 
     QString theme = QStringLiteral("zwiegnet-blue");
     bool privacyOnlineLookups = true;
+    bool recordPlayHistory = true;
     int logLevel = 1;
     QString cachePath;
 

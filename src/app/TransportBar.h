@@ -4,6 +4,8 @@
 #include <QWidget>
 #include <QtGlobal>
 
+class QWheelEvent;
+
 class QPushButton;
 class QSlider;
 class QLabel;
@@ -18,6 +20,7 @@ public:
     void setPlaying(bool playing);
     void setPosition(qint64 positionMs, qint64 durationMs);
     void setVolume(int percent);
+    void setMuted(bool muted);
     void setShuffle(bool on);
     void setRepeatMode(int mode);
 
@@ -32,7 +35,11 @@ signals:
     void shuffleToggled(bool on);
     void repeatClicked();
 
+protected:
+    void wheelEvent(QWheelEvent *event) override;
+
 private:
+    void refreshVolumeChrome();
     QIcon icon(const QString &kind) const;
 
     QPushButton *previous_ = nullptr;
@@ -47,6 +54,7 @@ private:
     QLabel *elapsed_ = nullptr;
     QLabel *duration_ = nullptr;
     bool seekHeld_ = false;
+    bool muted_ = false;
     qint64 durationMs_ = 0;
 };
 

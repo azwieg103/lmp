@@ -63,6 +63,7 @@ QList<ReleaseMatch> rankReleases(QList<ReleaseMatch> matches);
 // or when its tracks are missing a cover or a year. The lookup updates the
 // library only; it does not decide to rewrite source files.
 bool albumNeedsOnlineInfo(bool isNew, int missingArt, int missingYear);
+QString coverFileInDirectory(const QString &directory);
 
 // One shared limiter for MusicBrainz, AcoustID, and artwork lookups.
 void acquireMusicBrainzPace();
