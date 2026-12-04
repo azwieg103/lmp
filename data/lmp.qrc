@@ -1,6 +1,5 @@
 <RCC>
     <qresource prefix="/brand">
-        <file alias="zwiegnet.png">brand/zwiegnet.png</file>
         <file alias="lmp-icon.png">brand/lmp-icon.png</file>
     </qresource>
 </RCC>

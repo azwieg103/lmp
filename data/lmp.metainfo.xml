@@ -2,6 +2,7 @@
 <component type="desktop-application">
   <id>org.zwiegnet.lmp</id>
   <launchable type="desktop-id">lmp.desktop</launchable>
+  <icon type="stock">com.zwiegnet.lmp</icon>
   <name>Linux Media Player</name>
   <summary>Play a music library and sync it to a USB drive</summary>
   <metadata_license>CC0-1.0</metadata_license>
@@ -20,6 +21,6 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="1.1.1" date="2026-12-04"/>
+    <release version="1.2.10" date="2026-12-04"/>
   </releases>
 </component>

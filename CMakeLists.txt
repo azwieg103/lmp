@@ -85,10 +85,10 @@ install(TARGETS lmp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES man/lmp.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 install(FILES data/firewalld/lmp.xml DESTINATION lib/firewalld/services)
 install(FILES data/lmp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES data/icons/hicolor/scalable/apps/lmp.svg
+install(FILES data/icons/hicolor/scalable/apps/com.zwiegnet.lmp.svg
         DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES data/lmp.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
 foreach(LMP_ICON_SIZE 16 22 24 32 48 64 128 256 512)
-    install(FILES data/icons/hicolor/${LMP_ICON_SIZE}x${LMP_ICON_SIZE}/apps/lmp.png
+    install(FILES data/icons/hicolor/${LMP_ICON_SIZE}x${LMP_ICON_SIZE}/apps/com.zwiegnet.lmp.png
             DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${LMP_ICON_SIZE}x${LMP_ICON_SIZE}/apps)
 endforeach()
