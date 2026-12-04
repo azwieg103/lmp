@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include "PhotosPicker.h"
 #include "YouTubeSync.h"
 
 #include <QByteArray>
@@ -46,6 +45,7 @@ struct YtPlaylistItem {
     QString videoId;
     QString title;
     QString channel;
+    QString thumbnail;
     QString etag;
     int position = 0;
 };
@@ -60,10 +60,7 @@ struct YtVideoInfo {
 ApiStatus parseGoogleStatus(int httpStatus, const QByteArray &body);
 QList<YtPlaylistInfo> parseYoutubePlaylists(const QByteArray &json, QString *pageToken);
 QList<YtPlaylistItem> parseYoutubePlaylistItems(const QByteArray &json, QString *pageToken);
-QList<YoutubeCandidate> parseYoutubeSearch(const QByteArray &json);
 QList<YtVideoInfo> parseYoutubeVideos(const QByteArray &json);
-QByteArray youtubeInsertBody(const QString &playlistId, const QString &videoId);
-QByteArray youtubeCreatePlaylistBody(const QString &title);
 QString parseGoogleAccountEmail(const QByteArray &json);
 
 class GoogleClient {
@@ -80,16 +77,7 @@ public:
     QString accountEmail();
     QList<YtPlaylistInfo> youtubePlaylists();
     QList<YtPlaylistItem> youtubeItems(const QString &playlistId);
-    QList<YoutubeCandidate> youtubeSearch(const QString &query, qint64 wantedMs);
-    QString createYoutubePlaylist(const QString &title);
-    QString insertYoutubeItem(const QString &playlistId, const QString &videoId);
-    bool deleteYoutubeItem(const QString &playlistItemId);
-
-    PickerSession startPicker();
-    PickerSession pollPicker(const QString &sessionId);
-    QList<PickedMedia> pickerItems(const QString &sessionId);
-    // Returns the response body. The caller keeps it in memory.
-    QByteArray fetchAuthorized(const QUrl &url);
+    QList<YtVideoInfo> youtubeVideoDetails(const QStringList &ids);
 
     int unitsSpent() const { return units_; }
 

@@ -84,6 +84,29 @@ private:
 QByteArray makePkceVerifier();
 QByteArray pkceChallengeS256(const QByteArray &verifier);
 QString youtubeScope();
+QStringList googleAccountScopes(bool youtube);
+QString expectedGoogleScopes();
+QString youtubeWatchUrl(const QString &videoId);
+QString youtubeVideoIdFromUrl(const QString &text);
+QString youtubeThumbnailUrl(const QString &videoId);
+
+struct YoutubeImportItem {
+    QString videoId;
+    QString title;
+    QString channel;
+    int durationSeconds = -1;
+};
+
+struct YoutubeImportPlan {
+    QList<YoutubeImportItem> ordered;
+    int added = 0;
+    int removed = 0;
+    QString report;
+};
+
+// One-way membership. The result follows YouTube's order. Local-only ids are
+// counted as removed and are not kept.
+YoutubeImportPlan planYoutubeImport(const QStringList &previousIds, const QList<YoutubeImportItem> &remote);
 
 struct GoogleOAuthClient {
     QString clientId;

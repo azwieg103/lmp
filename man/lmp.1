@@ -216,8 +216,7 @@ The Burn tab keeps a list of tracks. Optical burning is not implemented;
 writes the list as a playlist.
 .SH GOOGLE
 .B "Tools > Options > Google Account"
-is a browser sign-in. Turn on YouTube playlists, Google Photos, or both, and
-click
+is a browser sign-in. Turn on YouTube playlists and click
 .B "Sign in with Google" .
 The refresh token goes to the desktop keyring (KWallet or GNOME Keyring), not
 to
@@ -225,25 +224,25 @@ to
 The signed-in account is shown by its email. A package built with the project
 client does not ask for a client ID. A build without one says so.
 .B Advanced
-can hold a different desktop OAuth client. YouTube playlist sync and the
-Google Photos viewer share this account. The Photos Picker permission is
-requested only when Google Photos is turned on.
+can hold a different desktop OAuth client. The permission is read-only.
+A sign-in saved by an older release is dropped, and LMP asks you to sign in once.
 .PP
-Linked playlists sync membership both ways. A match of
-.B "artist - title"
-that is an official, Topic, or VEVO video within 15 seconds is taken
-automatically. Other matches are asked. The video stays on YouTube.
-YouTube-only rows open in the browser and are not downloaded. If both copies
-changed, the union is kept.
-Search spends 100 units of the 10,000-unit daily quota.
+.B "Tools > Sync from YouTube now"
+copies the YouTube playlists you tick into this library. Each one is stored as
+.I "YouTube - <name>.m3u8"
+with
+.B https://www.youtube.com/watch?v=
+entries. The next sync adds new videos, removes videos deleted on YouTube, and
+keeps YouTube's order. Playlists you made here are not changed, and nothing is
+uploaded. Optional automatic sync runs at startup.
 .PP
-Since March 2025 a third-party app cannot index a Google Photos library.
-.B "Library > Pictures > Google Photos"
-opens Google's picker. LMP shows the photos and videos you choose and streams
-the one you open. Bytes stay in memory for this run. Nothing is saved, exported,
-uploaded, or synced. After about 60 minutes the view says
-.B "Google session expired - choose again" .
-Signing out clears the session.
+A YouTube row plays in the center with the official YouTube player. Play, pause,
+stop, previous, next, the 10-second skips, the seek bar, and volume control that
+player. Volume for those videos stops at 100 percent. The Now Playing pane shows
+the thumbnail, title, and channel. If the owner blocked playback in another app,
+the center offers
+.B "Open on YouTube" .
+The video is not downloaded.
 .SH FILES
 .TP
 .I $XDG_DATA_HOME/lmp/library.db

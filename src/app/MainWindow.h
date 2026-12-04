@@ -24,6 +24,7 @@ class QAction;
 class QComboBox;
 class QFileSystemWatcher;
 class QLabel;
+class QNetworkAccessManager;
 class QLineEdit;
 class QListWidget;
 class QMenu;
@@ -70,7 +71,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    enum class ViewMode { All, Artist, Album, Genre, Playlist, Device, Pictures, Videos, GooglePhotos, Recent, Added };
+    enum class ViewMode { All, Artist, Album, Genre, Playlist, Device, Pictures, Videos, Recent, Added };
 
     void buildUi();
     void buildMenus();
@@ -84,13 +85,8 @@ private:
     void scanMediaLibraries(bool pictures, bool videos);
     void showMediaLibrary(bool pictures);
     void showPictureViewer(int index);
-    void showGooglePhotos();
-    void chooseGooglePhotos();
-    void openGooglePhoto(const QString &id);
-    void showGooglePhotoImage(const QImage &image, const QString &title);
-    void scaleGooglePhoto();
-    void hideGoogleChrome();
     void playVideoPath(const QString &path);
+    void playYoutubeEntry(const QString &videoId, const QString &title, const QString &channel);
     void playRow(int row);
     void playCurrent();
     void rebuildOrder(int startRow);
@@ -269,14 +265,9 @@ private:
     StreamServer *stream_ = nullptr;
     QTableWidget *tracks_ = nullptr;
     QListWidget *mediaGrid_ = nullptr;
-    QWidget *googlePhotosBar_ = nullptr;
-    QLabel *googlePhotosStatus_ = nullptr;
-    QPushButton *googlePhotosChoose_ = nullptr;
-    QWidget *photoViewer_ = nullptr;
-    QLabel *photoViewerImage_ = nullptr;
-    QLabel *photoViewerTitle_ = nullptr;
-    QImage googlePhotoImage_;
-    bool playingGoogleStream_ = false;
+    class YouTubeView *youtube_ = nullptr;
+    QNetworkAccessManager *thumbHttp_ = nullptr;
+    bool youtubeActive_ = false;
     QThreadPool *thumbPool_ = nullptr;
     int mediaGeneration_ = 0;
     int mediaScanGeneration_ = 0;

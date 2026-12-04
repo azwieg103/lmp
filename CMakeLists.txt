@@ -14,7 +14,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql Concurrent DBus Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql Concurrent DBus WebEngineWidgets Test)
 find_package(Qt6Keychain REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
@@ -46,7 +46,6 @@ set(LMP_CORE_SOURCES
     src/core/MediaLibrary.cpp
     src/core/Session.cpp
     src/core/YouTubeSync.cpp
-    src/core/PhotosPicker.cpp
     src/core/GoogleClient.cpp
     src/core/GoogleStore.cpp
 )
@@ -80,13 +79,14 @@ set(LMP_APP_SOURCES
     src/app/MainWindow.cpp
     src/app/Mpris.cpp
     src/app/GoogleSession.cpp
+    src/app/YouTubeView.cpp
     src/app/KeychainStore.cpp
     data/lmp.qrc
 )
 
 add_executable(lmp ${LMP_APP_SOURCES})
 target_include_directories(lmp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::DBus Qt6Keychain::Qt6Keychain PkgConfig::GST PkgConfig::GST_VIDEO)
+target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::WebEngineWidgets Qt6::Concurrent Qt6::DBus Qt6Keychain::Qt6Keychain PkgConfig::GST PkgConfig::GST_VIDEO)
 target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}")
 
 add_executable(lmp-tests tests/test_main.cpp src/app/PlaybackEngine.cpp)

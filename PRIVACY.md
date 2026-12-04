@@ -7,10 +7,13 @@ Linux Media Player (LMP) is a desktop app that runs on your own computer. It has
 If you choose **Sign in with Google**, LMP uses Google OAuth to request only these permissions:
 
 - `openid` and `email`, to show which account is signed in.
-- `https://www.googleapis.com/auth/youtube`, to read your YouTube playlists and add or remove playlist items, so they stay in sync with your local playlists.
-- `https://www.googleapis.com/auth/photospicker.mediaitems.readonly`, to show photos and videos you pick in the Google Photos Picker.
+- `https://www.googleapis.com/auth/youtube.readonly`, to read the YouTube playlists you choose and copy them into this library.
 
-Your Google data goes directly between your computer and Google's APIs. LMP never sends it to anyone else. Photos and videos are streamed on demand. LMP does not download or copy them. The refresh token is stored in your system keyring (KWallet or GNOME Keyring). Sign out in Options, then Google Account, removes it. You can also revoke access at any time at https://myaccount.google.com/permissions.
+Sync is one way, from YouTube into LMP. LMP does not create, edit, or delete anything on YouTube, and it does not search YouTube for your local songs. A copied playlist is a list of YouTube links (title, channel, duration, thumbnail, and video ID). Playing one of those links uses the official YouTube player inside the window. The video is not downloaded.
+
+Your Google data goes directly between your computer and Google's APIs. LMP never sends it to anyone else. The refresh token is stored in your system keyring (KWallet or GNOME Keyring). Sign out in Options, then Google Account, removes it. You can also revoke access at any time at https://myaccount.google.com/permissions.
+
+A saved sign-in from an older release, which could change YouTube playlists or open Google Photos, is dropped. LMP asks you to sign in once so the new read-only permission is the only one stored.
 
 LMP's use of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
 

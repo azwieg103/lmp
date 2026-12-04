@@ -145,7 +145,6 @@ void OptionsDialog::load(const Settings &settings)
     cachePath_->setText(settings.cachePath);
     googleClientId_->setText(settings.googleClientId);
     googleYouTube_->setChecked(settings.googleYouTube);
-    googlePhotos_->setChecked(settings.googlePhotos);
     googleAuto_->setChecked(settings.googleYouTubeAuto);
     googleMinutes_->setValue(settings.googleYouTubeMinutes);
     googleLiked_->setChecked(settings.googleIncludeLiked);
@@ -213,7 +212,6 @@ Settings OptionsDialog::collect() const
     settings.theme = QStringLiteral("zwiegnet-blue");
     settings.googleClientId = googleClientId_->text().trimmed();
     settings.googleYouTube = googleYouTube_->isChecked();
-    settings.googlePhotos = googlePhotos_->isChecked();
     settings.googleYouTubeAuto = googleAuto_->isChecked();
     settings.googleYouTubeMinutes = googleMinutes_->value();
     settings.googleIncludeLiked = googleLiked_->isChecked();
@@ -570,12 +568,12 @@ void OptionsDialog::addGoogle(QTabWidget *tabs)
     const bool builtIn = !QString::fromUtf8(kEmbeddedGoogleClientId).trimmed().isEmpty()
         && !QString::fromUtf8(kEmbeddedGoogleClientSecret).trimmed().isEmpty();
     auto *help = new QLabel(QStringLiteral(
-        "Turn on YouTube playlists, Google Photos, or both, then click Sign in with Google. "
-        "Your browser opens so you can approve access, and Linux Media Player comes back through a local address. "
+        "Turn on YouTube playlists, then click Sign in with Google. "
+        "Your browser opens so you can approve read-only access, and Linux Media Player comes back through a local address. "
         "The refresh token stays in KWallet or GNOME Keyring. "
-        "Google Photos is requested only after you turn it on. "
-        "Photos and videos you pick are streamed and are not saved on this computer. "
-        "YouTube videos stay on YouTube."),
+        "Sync copies the YouTube playlists you choose into this library. "
+        "Nothing is uploaded, and your other playlists are left alone. "
+        "YouTube videos play in the window. The player volume for those videos stops at 100 percent."),
                             widget);
     help->setWordWrap(true);
     layout->addWidget(help);
@@ -598,9 +596,7 @@ void OptionsDialog::addGoogle(QTabWidget *tabs)
     googleAccount_->setFont(accountFont);
     googleAccount_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     googleYouTube_ = new QCheckBox(QStringLiteral("YouTube playlists"), widget);
-    googlePhotos_ = new QCheckBox(QStringLiteral("Google Photos"), widget);
-    googlePhotos_->setToolTip(QStringLiteral("Stream photos and videos you pick in Google. Nothing is saved on this computer."));
-    googleAuto_ = new QCheckBox(QStringLiteral("Sync linked YouTube playlists automatically"), widget);
+    googleAuto_ = new QCheckBox(QStringLiteral("Sync from YouTube when Linux Media Player starts"), widget);
     googleMinutes_ = new QSpinBox(widget);
     googleMinutes_->setRange(0, 1440);
     googleMinutes_->setSuffix(QStringLiteral(" min"));
@@ -608,7 +604,6 @@ void OptionsDialog::addGoogle(QTabWidget *tabs)
     googleLiked_ = new QCheckBox(QStringLiteral("Include Liked Music"), widget);
     form->addRow(QStringLiteral("Account"), googleAccount_);
     form->addRow(QString(), googleYouTube_);
-    form->addRow(QString(), googlePhotos_);
     form->addRow(QString(), googleAuto_);
     form->addRow(QStringLiteral("Repeat every"), googleMinutes_);
     form->addRow(QString(), googleLiked_);

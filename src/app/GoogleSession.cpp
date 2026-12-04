@@ -5,11 +5,18 @@
 #include "Database.h"
 #include "GoogleClient.h"
 #include "KeychainStore.h"
-#include "PhotosPicker.h"
 #include "YouTubeSync.h"
 #include "GoogleCredentials.h"
 
+#include "Playlists.h"
+
 #include <QDate>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QLabel>
+#include <QListWidget>
+#include <QVBoxLayout>
 #include <QDesktopServices>
 #include <QEventLoop>
 #include <QHostAddress>
@@ -83,16 +90,6 @@ private:
     QNetworkAccessManager http;
 };
 
-bool acceptMatch(QWidget *parent, const QString &localName, const YoutubeCandidate &hit)
-{
-    const auto answer = QMessageBox::question(
-        parent, QStringLiteral("Check this YouTube match"),
-        QStringLiteral("%1\n\nSuggested: %2\nChannel: %3\nConfidence: %4%\n\nUse this video?")
-            .arg(localName, hit.title, hit.channel)
-            .arg(hit.confidence));
-    return answer == QMessageBox::Yes;
-}
-
 } // namespace
 
 GoogleSession::GoogleSession(Database *database, QObject *parent)
@@ -109,7 +106,7 @@ void GoogleSession::apply(const Settings &settings)
 
 QStringList GoogleSession::scopesFor(const Settings &settings) const
 {
-    return googleAccountScopes(settings.googleYouTube, settings.googlePhotos);
+    return googleAccountScopes(settings.googleYouTube);
 }
 
 GoogleOAuthClient GoogleSession::oauthClient() const
@@ -170,7 +167,7 @@ QString GoogleSession::signIn(QWidget *parent)
 {
     const QStringList scopes = scopesFor(settings_);
     if (scopes.isEmpty()) {
-        return QStringLiteral("Turn on YouTube playlists or Google Photos first.");
+        return QStringLiteral("Turn on YouTube playlists first.");
     }
     const GoogleOAuthClient creds = oauthClient();
     if (creds.clientId.isEmpty() || creds.clientSecret.isEmpty()) {
@@ -235,6 +232,7 @@ QString GoogleSession::signIn(QWidget *parent)
     if (QString saved = storeTokens(token.refreshToken); !saved.isEmpty()) {
         return saved;
     }
+    settings_.googleAuthScopes = expectedGoogleScopes();
     account_ = client.accountEmail();
     if (account_.isEmpty() && settings_.googleYouTube) {
         account_ = client.channelTitle();
@@ -256,527 +254,199 @@ void GoogleSession::signOut()
     accessToken_.clear();
     account_.clear();
     settings_.googleAccountLabel.clear();
-    clearPhotos();
+    settings_.googleAuthScopes.clear();
     emit statusMessage(QStringLiteral("Signed out of Google."));
 }
 
-QString GoogleSession::syncYoutubePlaylist(qint64 playlistId, QWidget *parent)
+void GoogleSession::retireStaleGrant()
 {
-    if (QString error = ensureAccess(); !error.isEmpty()) {
-        return error;
+    if (settings_.googleAuthScopes == expectedGoogleScopes()) {
+        return;
     }
-    const QString day = QDate::currentDate().toString(Qt::ISODate);
-    if (db_->youtubeUnitsUsed(day) >= YoutubeQuota::kDailyLimit) {
-        return YoutubeQuota().exhaustedMessage();
+    KeychainStore store;
+    QString error;
+    const QString refresh = store.read(QLatin1String(kRefresh), &error);
+    if (refresh.isEmpty() && accessToken_.isEmpty()) {
+        return;
     }
-    const Database::YoutubeLink link = db_->youtubeLink(playlistId);
-    if (link.remoteId.isEmpty()) {
-        return QStringLiteral("Link this playlist to a YouTube playlist first.");
-    }
-    Network network;
-    GoogleClient client(&network);
-    client.setAccessToken(accessToken_);
-    const QList<YtPlaylistItem> remoteItems = client.youtubeItems(link.remoteId);
+    store.remove(QLatin1String(kRefresh), &error);
+    accessToken_.clear();
+    account_.clear();
+    settings_.googleAccountLabel.clear();
+    emit statusMessage(QStringLiteral("Sign in with Google again. YouTube access is now read-only."));
+}
+
+QString GoogleSession::importRemote(const QString &remoteId, const QString &title, GoogleClient &client)
+{
+    const QList<YtPlaylistItem> remoteItems = client.youtubeItems(remoteId);
     if (!client.lastStatus().error.isEmpty()) {
         return client.lastStatus().error;
     }
-    const QList<Database::YoutubeMapRow> mapping = db_->youtubeMap(playlistId);
-    YoutubeSyncInput input;
-    for (const Database::YoutubeMapRow &row : mapping) {
-        YoutubeSong song;
-        song.localTrackId = row.localTrackId;
-        song.videoId = row.videoId;
-        song.playlistItemId = row.playlistItemId;
-        song.title = row.title;
-        input.snapshot.append(song);
-    }
-    QList<YoutubeSong> library;
-    for (const TrackRecord &track : db_->allTracks()) {
-        YoutubeSong song;
-        song.localTrackId = track.id;
-        song.title = track.title;
-        song.artist = track.artist;
-        song.durationMs = track.durationMs;
-        library.append(song);
-    }
-    for (const PlaylistItemRecord &item : db_->playlistItems(playlistId)) {
-        YoutubeSong song;
-        song.localTrackId = item.track.id;
-        song.title = item.track.title;
-        song.artist = item.track.artist;
-        song.durationMs = item.track.durationMs;
-        for (const Database::YoutubeMapRow &row : mapping) {
-            if (row.localTrackId == item.track.id) {
-                song.videoId = row.videoId;
-                song.playlistItemId = row.playlistItemId;
-            }
-        }
-        input.localNow.append(song);
-    }
+    QStringList ids;
+    QList<YoutubeImportItem> remote;
     for (const YtPlaylistItem &item : remoteItems) {
-        YoutubeSong song;
-        song.videoId = item.videoId;
-        song.playlistItemId = item.playlistItemId;
-        song.title = item.title;
-        song.artist = item.channel;
-        input.remoteNow.append(song);
+        YoutubeImportItem row;
+        row.videoId = item.videoId;
+        row.title = item.title;
+        row.channel = item.channel;
+        remote.append(row);
+        ids.append(item.videoId);
     }
-    const YoutubeSyncPlan plan = planYoutubeSync(input);
-    QProgressDialog progress(QStringLiteral("Syncing with YouTube"), QString(), 0, plan.push.size() + plan.pull.size() + 1, parent);
-    progress.setWindowTitle(QStringLiteral("YouTube"));
-    progress.setMinimumDuration(0);
-    int step = 0;
-    QList<Database::YoutubeMapRow> nextMap = mapping;
-    for (const YoutubeSong &song : plan.push) {
-        progress.setValue(++step);
-        progress.setLabelText(song.title);
-        if (db_->youtubeUnitsUsed(day) + client.unitsSpent() + YoutubeQuota::kSearchCost > YoutubeQuota::kDailyLimit
-            && song.videoId.isEmpty()) {
-            db_->addYoutubeUnits(day, client.unitsSpent());
-            return YoutubeQuota().exhaustedMessage();
-        }
-        QString videoId = song.videoId;
-        if (videoId.isEmpty()) {
-            const QString query = youtubeSearchQuery(song.artist, song.title);
-            QString cachedId;
-            QString channel;
-            int confidence = 0;
-            qint64 duration = 0;
-            YoutubeCandidate chosen;
-            if (db_->youtubeSearchCache(query, &cachedId, &channel, &confidence, &duration)) {
-                chosen.videoId = cachedId;
-                chosen.channel = channel;
-                chosen.confidence = confidence;
-                chosen.durationMs = duration;
-                chosen.needsReview = confidence < 75;
-            } else {
-                const QList<YoutubeCandidate> hits = client.youtubeSearch(query, song.durationMs);
-                if (client.lastStatus().quotaReached) {
-                    db_->addYoutubeUnits(day, client.unitsSpent());
-                    return client.lastStatus().error;
+    const QList<YtVideoInfo> details = client.youtubeVideoDetails(ids);
+    if (!client.lastStatus().error.isEmpty() && details.isEmpty() && !ids.isEmpty()) {
+        return client.lastStatus().error;
+    }
+    for (YoutubeImportItem &row : remote) {
+        for (const YtVideoInfo &info : details) {
+            if (info.videoId == row.videoId) {
+                row.durationSeconds = info.durationMs > 0 ? static_cast<int>(info.durationMs / 1000) : -1;
+                if (row.channel.isEmpty()) {
+                    row.channel = info.channel;
                 }
-                chosen = pickYoutubeCandidate(hits, song.durationMs);
-                if (!chosen.videoId.isEmpty()) {
-                    db_->rememberYoutubeSearch(query, chosen.videoId, chosen.channel, chosen.title, chosen.durationMs,
-                                               chosen.confidence);
+                if (row.title.isEmpty()) {
+                    row.title = info.title;
                 }
             }
-            if (chosen.videoId.isEmpty()) {
-                continue;
-            }
-            if (chosen.needsReview && !acceptMatch(parent, song.artist + QStringLiteral(" - ") + song.title, chosen)) {
-                continue;
-            }
-            videoId = chosen.videoId;
-        }
-        const QString itemId = client.insertYoutubeItem(link.remoteId, videoId);
-        if (itemId.isEmpty()) {
-            if (client.lastStatus().quotaReached) {
-                db_->addYoutubeUnits(day, client.unitsSpent());
-                return client.lastStatus().error;
-            }
-            continue;
-        }
-        Database::YoutubeMapRow row;
-        row.localPlaylistId = playlistId;
-        row.localTrackId = song.localTrackId;
-        row.videoId = videoId;
-        row.playlistItemId = itemId;
-        row.title = song.title;
-        nextMap.append(row);
-    }
-    for (const YoutubeSong &song : plan.pull) {
-        progress.setValue(++step);
-        int confidence = 0;
-        const qint64 localId = matchLocalSong(song.title, song.artist, song.durationMs, library, &confidence);
-        if (localId > 0) {
-            db_->addToPlaylist(playlistId, localId);
-            Database::YoutubeMapRow row;
-            row.localPlaylistId = playlistId;
-            row.localTrackId = localId;
-            row.videoId = song.videoId;
-            row.playlistItemId = song.playlistItemId;
-            row.title = song.title;
-            nextMap.append(row);
-        } else {
-            Database::PlaylistGap gap;
-            gap.sourcePath = QStringLiteral("https://www.youtube.com/watch?v=") + song.videoId;
-            gap.title = song.title + QStringLiteral(" (YouTube only)");
-            gap.artist = song.artist;
-            db_->addPlaylistGap(playlistId, gap);
         }
     }
-    for (const YoutubeSong &song : plan.dropRemote) {
-        if (!song.playlistItemId.isEmpty()) {
-            client.deleteYoutubeItem(song.playlistItemId);
-        }
-    }
-    for (const YoutubeSong &song : plan.dropLocal) {
-        for (const PlaylistItemRecord &item : db_->playlistItems(playlistId)) {
-            if (item.track.id == song.localTrackId) {
-                db_->removePlaylistItem(item.itemId);
-            }
-        }
-    }
-    db_->replaceYoutubeMap(playlistId, nextMap);
-    db_->addYoutubeUnits(day, client.unitsSpent());
-    emit playlistSaved(playlistId);
-    emit libraryChanged();
-    return plan.conflict ? plan.report : QStringLiteral("YouTube playlist synced. %1").arg(plan.report);
-}
-
-QString GoogleSession::syncAllYoutube(QWidget *parent)
-{
-    QStringList notes;
+    qint64 playlistId = 0;
     for (const Database::YoutubeLink &link : db_->youtubeLinks()) {
-        const QString note = syncYoutubePlaylist(link.localPlaylistId, parent);
-        notes.append(note);
-        if (note.contains(QLatin1String("quota"), Qt::CaseInsensitive) || note.contains(QLatin1String("Sign in"))) {
-            break;
+        if (link.remoteId == remoteId) {
+            playlistId = link.localPlaylistId;
         }
     }
-    return notes.isEmpty() ? QStringLiteral("No playlists are linked to YouTube.") : notes.join(QLatin1Char('\n'));
-}
-
-QString GoogleSession::linkYoutubePlaylist(qint64 playlistId, QWidget *parent)
-{
-    if (QString error = ensureAccess(); !error.isEmpty()) {
-        return error;
-    }
-    Network network;
-    GoogleClient client(&network);
-    client.setAccessToken(accessToken_);
-    QList<YtPlaylistInfo> remote = client.youtubePlaylists();
-    if (settings_.googleIncludeLiked) {
-        YtPlaylistInfo liked;
-        liked.id = QStringLiteral("LL");
-        liked.title = QStringLiteral("Liked Music");
-        remote.append(liked);
-    }
-    QStringList labels;
-    labels.append(QStringLiteral("Create a new private playlist"));
-    for (const YtPlaylistInfo &info : remote) {
-        labels.append(info.title.isEmpty() ? info.id : info.title);
-    }
-    bool ok = false;
-    const QString choice = QInputDialog::getItem(parent, QStringLiteral("Link to YouTube playlist"),
-                                                 QStringLiteral("Playlist"), labels, 0, false, &ok);
-    if (!ok) {
-        return {};
-    }
-    QString remoteId;
-    QString title;
-    if (choice == labels.first()) {
-        QString localName;
-        for (const PlaylistRecord &playlist : db_->playlists()) {
-            if (playlist.id == playlistId) {
-                localName = playlist.name;
-            }
-        }
-        remoteId = client.createYoutubePlaylist(localName.isEmpty() ? QStringLiteral("Linux Media Player") : localName);
-        title = localName;
-    } else {
-        for (const YtPlaylistInfo &info : remote) {
-            if (info.title == choice || info.id == choice) {
-                remoteId = info.id;
-                title = info.title;
-            }
+    const QString playlistName = title.startsWith(QStringLiteral("YouTube - ")) ? title : QStringLiteral("YouTube - %1").arg(title);
+    if (playlistId <= 0) {
+        QString error;
+        playlistId = db_->createPlaylist(playlistName, &error);
+        if (playlistId <= 0) {
+            return error.isEmpty() ? QStringLiteral("Could not create the playlist.") : error;
         }
     }
-    if (remoteId.isEmpty()) {
-        return client.lastStatus().error.isEmpty() ? QStringLiteral("Could not link the playlist.") : client.lastStatus().error;
+    QStringList previous;
+    for (const Database::PlaylistGap &gap : db_->playlistGaps(playlistId)) {
+        previous.append(youtubeVideoIdFromUrl(gap.sourcePath));
     }
+    const YoutubeImportPlan plan = planYoutubeImport(previous, remote);
+    if (!db_->clearPlaylistEntries(playlistId)) {
+        return QStringLiteral("Could not update the playlist.");
+    }
+    for (const YoutubeImportItem &item : plan.ordered) {
+        Database::PlaylistGap gap;
+        gap.sourcePath = youtubeWatchUrl(item.videoId);
+        gap.title = item.title.isEmpty() ? item.videoId : item.title;
+        gap.artist = item.channel;
+        gap.durationSeconds = item.durationSeconds;
+        db_->addPlaylistGap(playlistId, gap);
+    }
+    QString stem = playlistName;
+    for (QChar &character : stem) {
+        if (QStringLiteral("\\/:*?\"<>|").contains(character)) {
+            character = QLatin1Char('_');
+        }
+    }
+    const QString directory = playlistSaveDirectory();
+    QDir().mkpath(directory);
+    const QString path = directory + QLatin1Char('/') + stem + QStringLiteral(".m3u8");
+    db_->setPlaylistSource(playlistId, path);
     Database::YoutubeLink link;
     link.localPlaylistId = playlistId;
     link.remoteId = remoteId;
     link.remoteTitle = title;
     db_->setYoutubeLink(link);
+    emit playlistSaved(playlistId);
     emit libraryChanged();
-    return QStringLiteral("Linked to %1.").arg(title.isEmpty() ? remoteId : title);
+    return plan.report;
 }
 
-QString GoogleSession::importYoutubePlaylist(const QString &remoteId, const QString &title, QWidget *parent)
+QString GoogleSession::syncYoutubePlaylistId(const QString &remoteId, const QString &title, QWidget *parent)
 {
     Q_UNUSED(parent);
     if (QString error = ensureAccess(); !error.isEmpty()) {
         return error;
     }
-    QString error;
-    const qint64 id = db_->createPlaylist(title.isEmpty() ? remoteId : title, &error);
-    if (id <= 0) {
-        return error.isEmpty() ? QStringLiteral("Could not create the local playlist.") : error;
-    }
-    Database::YoutubeLink link;
-    link.localPlaylistId = id;
-    link.remoteId = remoteId;
-    link.remoteTitle = title;
-    db_->setYoutubeLink(link);
-    return syncYoutubePlaylist(id, parent);
+    Network network;
+    GoogleClient client(&network);
+    client.setAccessToken(accessToken_);
+    return importRemote(remoteId, title.isEmpty() ? remoteId : title, client);
 }
 
-class HeaderProxy : public QTcpServer {
-public:
-    explicit HeaderProxy(QObject *parent = nullptr)
-        : QTcpServer(parent)
-    {
-        http_.setCache(nullptr);
-    }
-
-    QUrl open(const QUrl &target, const QByteArray &token)
-    {
-        target_ = target;
-        token_ = token;
-        if (!isListening() && !listen(QHostAddress::LocalHost, 0)) {
-            return {};
-        }
-        return QUrl(QStringLiteral("http://127.0.0.1:%1/stream").arg(serverPort()));
-    }
-
-    void shut() { close(); }
-
-protected:
-    void incomingConnection(qintptr handle) override
-    {
-        auto *socket = new QTcpSocket(this);
-        if (!socket->setSocketDescriptor(handle)) {
-            delete socket;
-            return;
-        }
-        const QUrl target = target_;
-        const QByteArray token = token_;
-        auto *pending = new QByteArray;
-        QObject::connect(socket, &QTcpSocket::disconnected, socket, [pending, socket] {
-            delete pending;
-            socket->deleteLater();
-        });
-        QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket, pending, target, token] {
-            if (socket->property("started").toBool()) {
-                socket->readAll();
-                return;
-            }
-            pending->append(socket->readAll());
-            if (!pending->contains("\r\n\r\n")) {
-                return;
-            }
-            socket->setProperty("started", true);
-            const QByteArray head = pending->left(pending->indexOf("\r\n\r\n"));
-            QNetworkRequest request(target);
-            request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-            request.setRawHeader("Authorization", "Bearer " + token);
-            for (QByteArray line : head.split('\n')) {
-                line = line.trimmed();
-                if (line.toLower().startsWith("range:")) {
-                    request.setRawHeader("Range", line.mid(QByteArray("range:").size()).trimmed());
-                }
-            }
-            QNetworkReply *reply = http_.get(request);
-            auto headersSent = std::make_shared<bool>(false);
-            const auto writeHeaders = [socket, reply, headersSent] {
-                if (*headersSent) {
-                    return;
-                }
-                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                if (status == 0) {
-                    return;
-                }
-                *headersSent = true;
-                QByteArray response = "HTTP/1.1 " + QByteArray::number(status) + " \r\n";
-                const QList<QByteArray> names = {QByteArray("Content-Type"), QByteArray("Content-Length"),
-                                                 QByteArray("Content-Range"), QByteArray("Accept-Ranges")};
-                for (const QByteArray &name : names) {
-                    const QByteArray value = reply->rawHeader(name);
-                    if (!value.isEmpty()) {
-                        response += name + ": " + value + "\r\n";
-                    }
-                }
-                response += "\r\n";
-                socket->write(response);
-                if (reply->bytesAvailable() > 0) {
-                    socket->write(reply->readAll());
-                }
-            };
-            QObject::connect(reply, &QNetworkReply::metaDataChanged, socket, writeHeaders);
-            QObject::connect(reply, &QNetworkReply::readyRead, socket, [socket, reply, headersSent, writeHeaders] {
-                writeHeaders();
-                if (*headersSent && reply->bytesAvailable() > 0) {
-                    socket->write(reply->readAll());
-                }
-            });
-            QObject::connect(reply, &QNetworkReply::finished, socket, [socket, reply, headersSent, writeHeaders] {
-                writeHeaders();
-                if (!*headersSent) {
-                    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                    socket->write("HTTP/1.1 " + QByteArray::number(status == 0 ? 502 : status)
-                                  + " \r\nContent-Length: 0\r\n\r\n");
-                } else if (reply->bytesAvailable() > 0) {
-                    socket->write(reply->readAll());
-                }
-                socket->disconnectFromHost();
-                reply->deleteLater();
-            });
-        });
-    }
-
-private:
-    QUrl target_;
-    QByteArray token_;
-    QNetworkAccessManager http_;
-};
-
-void GoogleSession::clearPhotos()
+QString GoogleSession::syncFromYoutube(QWidget *parent, bool ask)
 {
-    picked_.clear();
-    pickedAt_ = {};
-    cache_.clear();
-    if (auto *proxy = dynamic_cast<HeaderProxy *>(proxy_)) {
-        proxy->shut();
-    }
-    emit photosCleared();
-}
-
-bool GoogleSession::photosExpired() const
-{
-    if (!pickedAt_.isValid()) {
-        return false;
-    }
-    return pickerSessionExpired(pickedAt_, QDateTime::currentDateTimeUtc());
-}
-
-PickedMedia GoogleSession::pickedPhoto(const QString &id) const
-{
-    for (const PickedMedia &media : picked_) {
-        if (media.id == id) {
-            return media;
-        }
-    }
-    return {};
-}
-
-QString GoogleSession::pickPhotos(QWidget *parent)
-{
-    if (!settings_.googlePhotos) {
-        return QStringLiteral("Turn on Google Photos in Options → Google Account, then sign in again.");
+    if (!settings_.googleYouTube) {
+        return QStringLiteral("Turn on YouTube playlists in Options, then sign in.");
     }
     if (QString error = ensureAccess(); !error.isEmpty()) {
         return error;
     }
-    const QList<PickedMedia> previous = picked_;
-    const QDateTime previousAt = pickedAt_;
-    const auto restore = [this, previous, previousAt] {
-        picked_ = previous;
-        pickedAt_ = previousAt;
-    };
     Network network;
     GoogleClient client(&network);
     client.setAccessToken(accessToken_);
-    PickerSession session = client.startPicker();
-    if (session.pickerUri.isEmpty()) {
-        restore();
-        return session.error.isEmpty() ? QStringLiteral("Could not open the Google Photos picker.") : session.error;
-    }
-    QDesktopServices::openUrl(QUrl(session.pickerUri));
-    QProgressDialog progress(QStringLiteral("Waiting for the photos you pick in Google…"), QStringLiteral("Cancel"), 0, 0,
-                             parent);
-    progress.setWindowTitle(QStringLiteral("Google Photos"));
-    progress.setMinimumDuration(0);
-    const QDeadlineTimer deadline(session.timeoutMs);
-    while (!session.mediaItemsSet) {
-        if (progress.wasCanceled()) {
-            restore();
-            return QStringLiteral("Choose cancelled. Nothing was saved.");
-        }
-        if (deadline.hasExpired()) {
-            restore();
-            return QStringLiteral("The Google Photos picker timed out. Choose again.");
-        }
-        QEventLoop wait;
-        QTimer::singleShot(session.pollIntervalMs, &wait, &QEventLoop::quit);
-        wait.exec();
-        if (progress.wasCanceled()) {
-            restore();
-            return QStringLiteral("Choose cancelled. Nothing was saved.");
-        }
-        session = client.pollPicker(session.id);
-        if (client.lastStatus().unauthorized) {
-            restore();
-            return client.lastStatus().error;
-        }
-        if (!session.error.isEmpty() && session.id.isEmpty()) {
-            restore();
-            return session.error;
-        }
-    }
-    const QList<PickedMedia> chosen = client.pickerItems(session.id);
+    QList<YtPlaylistInfo> lists = client.youtubePlaylists();
     if (!client.lastStatus().error.isEmpty()) {
-        restore();
         return client.lastStatus().error;
     }
-    if (chosen.isEmpty()) {
-        restore();
-        return QStringLiteral("No photos were chosen.");
+    if (settings_.googleIncludeLiked) {
+        YtPlaylistInfo liked;
+        liked.id = QStringLiteral("LL");
+        liked.title = QStringLiteral("Liked videos");
+        lists.prepend(liked);
     }
-    picked_ = chosen;
-    pickedAt_ = QDateTime::currentDateTimeUtc();
-    cache_.clear();
-    return QStringLiteral("Showing %1 item(s) from Google Photos. They stay on Google.").arg(picked_.size());
-}
-
-void GoogleSession::fetchBytes(const QString &url, const std::function<void(const QByteArray &, const QString &)> &done)
-{
-    if (url.isEmpty()) {
-        done({}, QStringLiteral("That Google item has no address."));
-        return;
+    QStringList chosen = settings_.googleYoutubePlaylistIds;
+    if (ask) {
+        QDialog dialog(parent);
+        dialog.setWindowTitle(QStringLiteral("Sync from YouTube"));
+        dialog.setMinimumWidth(420);
+        auto *layout = new QVBoxLayout(&dialog);
+        layout->addWidget(new QLabel(QStringLiteral("Choose the YouTube playlists to copy into Linux Media Player. "
+                                                    "Nothing is uploaded or changed on YouTube."),
+                                     &dialog));
+        auto *box = new QListWidget(&dialog);
+        for (const YtPlaylistInfo &info : lists) {
+            auto *item = new QListWidgetItem(info.title.isEmpty() ? info.id : info.title, box);
+            item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+            item->setData(Qt::UserRole, info.id);
+            const bool wasSelected = chosen.isEmpty() || chosen.contains(info.id);
+            item->setCheckState(wasSelected ? Qt::Checked : Qt::Unchecked);
+        }
+        layout->addWidget(box, 1);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        layout->addWidget(buttons);
+        QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        if (dialog.exec() != QDialog::Accepted) {
+            return QStringLiteral("Sync cancelled. Nothing was changed.");
+        }
+        chosen.clear();
+        for (int i = 0; i < box->count(); ++i) {
+            if (box->item(i)->checkState() == Qt::Checked) {
+                chosen.append(box->item(i)->data(Qt::UserRole).toString());
+            }
+        }
+        settings_.googleYoutubePlaylistIds = chosen;
+    } else if (chosen.isEmpty()) {
+        return QStringLiteral("No YouTube playlists are selected yet.");
     }
-    if (photosExpired()) {
-        done({}, pickerExpiredMessage());
-        return;
-    }
-    if (cache_.contains(url)) {
-        done(cache_.value(url), {});
-        return;
-    }
-    if (accessToken_.isEmpty()) {
-        if (QString error = ensureAccess(); !error.isEmpty()) {
-            done({}, error);
-            return;
+    int copied = 0;
+    QString error;
+    for (const YtPlaylistInfo &info : lists) {
+        if (!chosen.contains(info.id)) {
+            continue;
+        }
+        const QString note = importRemote(info.id, info.title, client);
+        if (note.startsWith(QStringLiteral("Added ")) || note.contains(QStringLiteral("videos"))) {
+            ++copied;
+        } else if (!note.isEmpty()) {
+            error = note;
+            break;
         }
     }
-    if (!http_) {
-        http_ = new QNetworkAccessManager(this);
-        http_->setCache(nullptr);
+    if (!error.isEmpty()) {
+        return error;
     }
-    QNetworkRequest request{QUrl(url)};
-    request.setRawHeader("Authorization", "Bearer " + accessToken_);
-    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    QNetworkReply *reply = http_->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, url, done] {
-        reply->deleteLater();
-        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (pickerBytesExpired(status)) {
-            pickedAt_ = QDateTime::currentDateTimeUtc().addSecs(-pickerUrlLifetimeSeconds());
-            emit photosExpiredNow();
-            done({}, pickerExpiredMessage());
-            return;
-        }
-        if (reply->error() != QNetworkReply::NoError || status >= 400) {
-            done({}, reply->errorString().isEmpty() ? QStringLiteral("Google did not return the picture.") : reply->errorString());
-            return;
-        }
-        const QByteArray bytes = reply->readAll();
-        cache_.insert(url, bytes);
-        done(bytes, {});
-    });
-}
-
-QUrl GoogleSession::proxiedStream(const QUrl &target)
-{
-    auto *proxy = dynamic_cast<HeaderProxy *>(proxy_);
-    if (!proxy) {
-        proxy = new HeaderProxy(this);
-        proxy_ = proxy;
-    }
-    return proxy->open(target, accessToken_);
+    return QStringLiteral("Copied %1 YouTube playlist(s) into the library. Local playlists were left as they are.").arg(copied);
 }
 
 } // namespace lmp
+
+
