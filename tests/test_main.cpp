@@ -1546,6 +1546,13 @@ private slots:
         const QString matched = lmp::videoMatchingTitle({libraryClip}, QStringLiteral("Miles Davis"), QStringLiteral("So What"));
         QCOMPARE(matched, QFileInfo(libraryClip).absoluteFilePath());
         QVERIFY(lmp::videoMatchingTitle({libraryClip}, QStringLiteral("Miles Davis"), QStringLiteral("Blue in Green")).isEmpty());
+        const QString official = dir.path() + QStringLiteral("/Mean To Me (Official Video).mp4");
+        QFile officialFile(official);
+        QVERIFY(officialFile.open(QIODevice::WriteOnly));
+        officialFile.write("mv");
+        officialFile.close();
+        QCOMPARE(lmp::videoMatchingTitle({official}, QStringLiteral("Joanie Sommers"), QStringLiteral("Mean To Me")),
+                 QFileInfo(official).absoluteFilePath());
         const QString uri = lmp::thumbnailFileUri(video);
         QVERIFY(uri.startsWith(QStringLiteral("file:")));
         QVERIFY(uri.contains(QStringLiteral("Swordfish.mp4")));

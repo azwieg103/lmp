@@ -138,6 +138,7 @@ public:
     QList<TrackRecord> recentlyAdded(int limit) const;
     bool clearPlayHistory();
     bool noteArtFailure(qint64 trackId, const QString &albumArtist, const QString &album, const QString &reason);
+    int playCount(qint64 trackId) const;
     QStringList distinctArtists() const;
     QStringList distinctAlbums() const;
     QStringList distinctGenres() const;
