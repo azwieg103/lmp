@@ -60,19 +60,19 @@ DESTDIR=%{buildroot} cmake --install build
 desktop-file-validate %{buildroot}%{_datadir}/applications/lmp.desktop
 
 %post
-/bin/touch --no-create %{_datadir}/icons/hicolor &>/dev/null || :
-/usr/bin/gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor &>/dev/null || :
-/usr/bin/update-desktop-database %{_datadir}/applications &>/dev/null || :
+touch --no-create %{_datadir}/icons/hicolor || :
+gtk-update-icon-cache -q %{_datadir}/icons/hicolor || :
+update-desktop-database %{_datadir}/applications || :
 
 %postun
-if [ $1 -eq 0 ]; then
-    /bin/touch --no-create %{_datadir}/icons/hicolor &>/dev/null || :
-    /usr/bin/gtk-update-icon-cache --quiet %{_datadir}/icons/hicolor &>/dev/null || :
-    /usr/bin/update-desktop-database &>/dev/null || :
-fi
+touch --no-create %{_datadir}/icons/hicolor || :
+gtk-update-icon-cache -q %{_datadir}/icons/hicolor || :
+update-desktop-database %{_datadir}/applications || :
 
 %posttrans
-/usr/bin/gtk-update-icon-cache --quiet %{_datadir}/icons/hicolor &>/dev/null || :
+touch --no-create %{_datadir}/icons/hicolor || :
+gtk-update-icon-cache -q %{_datadir}/icons/hicolor || :
+update-desktop-database %{_datadir}/applications || :
 
 %files
 %license LICENSE
@@ -80,20 +80,23 @@ fi
 %{_bindir}/lmp
 %{_mandir}/man1/lmp.1*
 %{_datadir}/applications/lmp.desktop
-%{_datadir}/icons/hicolor/scalable/apps/lmp.svg
-%{_datadir}/icons/hicolor/16x16/apps/lmp.png
-%{_datadir}/icons/hicolor/22x22/apps/lmp.png
-%{_datadir}/icons/hicolor/24x24/apps/lmp.png
-%{_datadir}/icons/hicolor/32x32/apps/lmp.png
-%{_datadir}/icons/hicolor/48x48/apps/lmp.png
-%{_datadir}/icons/hicolor/64x64/apps/lmp.png
-%{_datadir}/icons/hicolor/128x128/apps/lmp.png
-%{_datadir}/icons/hicolor/256x256/apps/lmp.png
-%{_datadir}/icons/hicolor/512x512/apps/lmp.png
+%{_datadir}/icons/hicolor/scalable/apps/com.zwiegnet.lmp.svg
+%{_datadir}/icons/hicolor/16x16/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/22x22/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/24x24/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/32x32/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/48x48/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/64x64/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/128x128/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/256x256/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/512x512/apps/com.zwiegnet.lmp.png
 %{_prefix}/lib/firewalld/services/lmp.xml
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.10-1
+- Draw a video in the center when the file has a picture stream, including on Wayland, and keep a thumbnail in the Now Playing pane.
+- Install the launcher icon as com.zwiegnet.lmp so KDE does not keep the old green tile cached under the name lmp.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.9-1
 - Raise the volume slider to 200 percent with a soft limiter, and play library videos in the center.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.8-1

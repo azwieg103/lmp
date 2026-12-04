@@ -59,7 +59,9 @@ QStringList videoExtensions()
 {
     return {QStringLiteral("mp4"), QStringLiteral("m4v"), QStringLiteral("mkv"), QStringLiteral("webm"),
             QStringLiteral("avi"), QStringLiteral("mov"), QStringLiteral("wmv"), QStringLiteral("mpg"),
-            QStringLiteral("mpeg")};
+            QStringLiteral("mpeg"), QStringLiteral("ts"), QStringLiteral("m2ts"), QStringLiteral("mts"),
+            QStringLiteral("vob"), QStringLiteral("divx"), QStringLiteral("ogv"), QStringLiteral("flv"),
+            QStringLiteral("asf"), QStringLiteral("3gp")};
 }
 
 bool isPicturePath(const QString &path)

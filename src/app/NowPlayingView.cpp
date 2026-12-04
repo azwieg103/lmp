@@ -73,10 +73,15 @@ void NowPlayingView::setVideoMode(bool on)
 
 void NowPlayingView::setVideoFrame(const QImage &frame)
 {
-    if (!videoMode_ || frame.isNull()) {
+    if (frame.isNull()) {
         return;
     }
     videoFrame_ = frame;
+    if (!videoMode_) {
+        videoMode_ = true;
+        previousArrow_->hide();
+        nextArrow_->hide();
+    }
     update();
 }
 
@@ -185,13 +190,15 @@ void NowPlayingView::advance()
 void NowPlayingView::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    if (videoMode_ && !videoFrame_.isNull()) {
+    if (videoMode_) {
         painter.fillRect(rect(), QColor(QStringLiteral("#061833")));
-        const QRect area = compact_ ? rect() : rect().adjusted(24, 16, -24, -72);
-        const QPixmap frame = QPixmap::fromImage(videoFrame_).scaled(area.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        const QPoint origin = compact_ ? QPoint((width() - frame.width()) / 2, 0)
-                                       : area.center() - QPoint(frame.width() / 2, frame.height() / 2);
-        painter.drawPixmap(origin, frame);
+        if (!videoFrame_.isNull()) {
+            const QRect area = compact_ ? rect() : rect().adjusted(24, 16, -24, -72);
+            const QPixmap frame = QPixmap::fromImage(videoFrame_).scaled(area.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            const QPoint origin = compact_ ? QPoint((width() - frame.width()) / 2, 0)
+                                           : area.center() - QPoint(frame.width() / 2, frame.height() / 2);
+            painter.drawPixmap(origin, frame);
+        }
         if (!compact_) {
             paintCaption(painter);
         }

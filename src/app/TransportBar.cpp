@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QFontMetrics>
 #include <QPen>
 #include <QPushButton>
 #include <QSlider>
@@ -155,8 +156,12 @@ TransportBar::TransportBar(QWidget *parent)
     shuffle_->setToolTip(QStringLiteral("Shuffle playback"));
     repeat_->setToolTip(QStringLiteral("Repeat: off"));
     mute_->setToolTip(QStringLiteral("Mute"));
-    for (QPushButton *button : {previous_, rewind_, play_, stop_, forward_, next_, mute_}) {
+    for (QPushButton *button : {previous_, play_, stop_, next_, mute_}) {
         button->setFixedSize(36, 32);
+    }
+    for (QPushButton *button : {rewind_, forward_}) {
+        const int textWidth = button->fontMetrics().horizontalAdvance(button->text()) + 18;
+        button->setFixedSize(qMax(48, textWidth), 32);
     }
 
     elapsed_ = new QLabel(QStringLiteral("0:00"), this);

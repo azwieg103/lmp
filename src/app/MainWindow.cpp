@@ -558,16 +558,38 @@ MainWindow::MainWindow(QWidget *parent)
     connect(player_, &PlaybackEngine::errorOccurred, this, &MainWindow::onPlayerError);
     connect(player_, &PlaybackEngine::spectrumUpdated, nowPlaying_, &NowPlayingView::setMagnitudes, Qt::QueuedConnection);
     connect(player_, &PlaybackEngine::videoFrameReady, nowPlaying_, &NowPlayingView::setVideoFrame, Qt::QueuedConnection);
-    connect(player_, &PlaybackEngine::videoFrameReady, this, [this](const QImage &frame) {
-        if (playingVideo_ || centerVideo_) {
-            if (sideVideo_.isNull()) {
-                sideVideo_ = frame;
-                fitMiniPlayer();
+    connect(player_, &PlaybackEngine::videoAvailabilityChanged, this, [this](bool hasVideo) {
+        if (hasVideo) {
+            centerVideo_ = true;
+            showNowPlaying();
+            if (nowPlaying_) {
+                nowPlaying_->setVideoMode(true);
+            }
+            if (nowPlayingCover_ && sideVideo_.isNull()) {
+                nowPlayingCover_->setText(QStringLiteral("Video"));
             }
             return;
         }
-        sideVideo_ = frame;
-        fitMiniPlayer();
+        centerVideo_ = false;
+        if (!playingVideo_ && nowPlaying_) {
+            nowPlaying_->setVideoMode(false);
+        }
+    });
+    connect(player_, &PlaybackEngine::videoFrameReady, this, [this](const QImage &frame) {
+        if (frame.isNull()) {
+            return;
+        }
+        centerVideo_ = true;
+        if (!nowPlayingActive_) {
+            showNowPlaying();
+        }
+        if (nowPlaying_) {
+            nowPlaying_->setVideoMode(true);
+        }
+        if (sideVideo_.isNull()) {
+            sideVideo_ = frame;
+            fitMiniPlayer();
+        }
     });
     connect(&scanWatcher_, &QFutureWatcher<QList<ScanResult>>::finished, this, [this] {
         if (closing_) {
@@ -2175,7 +2197,7 @@ void MainWindow::fitMiniPlayer()
     }
     if (picture.isNull()) {
         nowPlayingCover_->setPixmap({});
-        nowPlayingCover_->setText(QStringLiteral("No art"));
+        nowPlayingCover_->setText(centerVideo_ || playingVideo_ ? QStringLiteral("Video") : QStringLiteral("No art"));
         return;
     }
     nowPlayingCover_->setText({});
@@ -3242,6 +3264,13 @@ void MainWindow::onPlayerError(const QString &message)
 {
     qWarning("%s", qPrintable(message));
     setStatus(message);
+    if (player_ && player_->hasVideo()) {
+        centerVideo_ = true;
+        if (nowPlaying_) {
+            nowPlaying_->setVideoMode(true);
+        }
+        return;
+    }
     if (nowPlaying_) {
         nowPlaying_->setVideoMode(false);
     }
