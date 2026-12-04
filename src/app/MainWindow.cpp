@@ -70,6 +70,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QThread>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTimer>
@@ -89,32 +90,11 @@ const char *kTrackMime = "application/x-lmp-track-ids";
 
 QPixmap zwiegnetMark(int height)
 {
-    const QImage source(QStringLiteral(":/brand/zwiegnet.png"));
-    if (source.isNull()) {
+    const QPixmap source(QStringLiteral(":/brand/lmp-icon.png"));
+    if (source.isNull() || height <= 0) {
         return {};
     }
-    int top = source.height();
-    int bottom = 0;
-    int left = source.width();
-    int right = 0;
-    for (int y = 0; y < source.height(); ++y) {
-        for (int x = 0; x < source.width(); x += 2) {
-            const QColor color = source.pixelColor(x, y);
-            if (color.red() < 245 || color.green() < 245 || color.blue() < 245) {
-                top = qMin(top, y);
-                bottom = qMax(bottom, y);
-                left = qMin(left, x);
-                right = qMax(right, x);
-            }
-        }
-    }
-    QPixmap mark = QPixmap::fromImage(source);
-    if (bottom > top && right > left) {
-        mark = mark.copy(qMax(0, left - 4), qMax(0, top - 4),
-                         qMin(source.width() - left, right - left + 12),
-                         qMin(source.height() - top, bottom - top + 12));
-    }
-    return mark.scaledToHeight(height, Qt::SmoothTransformation);
+    return source.scaledToHeight(height, Qt::SmoothTransformation);
 }
 
 QString theme()
@@ -495,8 +475,8 @@ void MainWindow::buildUi()
     auto *headerLayout = new QHBoxLayout(headerBar);
     headerLayout->setContentsMargins(10, 6, 12, 6);
     auto *logo = new QLabel(headerBar);
-    logo->setPixmap(zwiegnetMark(42));
-    logo->setStyleSheet(QStringLiteral("background: white; padding: 2px;"));
+    logo->setPixmap(zwiegnetMark(48));
+    logo->setStyleSheet(QStringLiteral("background: transparent;"));
     auto *brand = new QLabel(QStringLiteral("ZWIEGNET"), headerBar);
     brand->setObjectName(QStringLiteral("brand"));
     header_ = new QLabel(QStringLiteral("Library"), headerBar);
@@ -544,6 +524,7 @@ void MainWindow::buildUi()
     syncList_->setHorizontalHeaderLabels({QStringLiteral("Title"), QStringLiteral("Playlist"), QStringLiteral("Status")});
 
     auto *tabs = new QTabWidget(this);
+    tabs->setObjectName(QStringLiteral("sideTabs"));
     auto *playPage = new QWidget(this);
     auto *burnPage = new QWidget(this);
     auto *syncPage = new QWidget(this);
@@ -2709,6 +2690,81 @@ void MainWindow::refreshPlayTo()
             stream_->playTo(renderer, trackId);
         });
     }
+}
+
+QPixmap MainWindow::documentationShot(const QString &view)
+{
+    const QByteArray sampleDir = qgetenv("LMP_SAMPLE_DIR");
+    if (!sampleDir.isEmpty()) {
+        const QString root = QFileInfo(QString::fromLocal8Bit(sampleDir)).absoluteFilePath();
+        const qint64 folderId = db_.addFolder(root);
+        const ScanResult scanned = scanTree(root, nullptr, {});
+        QList<TrackRecord> records;
+        for (const ScannedTrack &item : scanned.tracks) {
+            TrackRecord record;
+            record.folderId = folderId;
+            record.path = item.path;
+            record.title = item.tags.title;
+            record.artist = item.tags.artist;
+            record.albumArtist = item.tags.albumArtist;
+            record.album = item.tags.album;
+            record.genre = item.tags.genre;
+            record.year = item.tags.year;
+            record.trackNumber = item.tags.trackNumber;
+            record.discNumber = item.tags.discNumber;
+            record.durationMs = item.tags.durationMs;
+            record.bitrate = item.tags.bitrate;
+            record.sizeBytes = item.sizeBytes;
+            record.mtimeSecs = item.mtimeSecs;
+            records.append(record);
+        }
+        if (folderId > 0) {
+            db_.syncFolder(folderId, records);
+        }
+        rebuildLibraryTree();
+    }
+    if (view == QLatin1String("now-playing")) {
+        showNowPlaying();
+        if (nowPlaying_) {
+            nowPlaying_->setStyle(NowPlayingView::Style::BarsAndWaves);
+            nowPlaying_->setTrack(QStringLiteral("So What"), QStringLiteral("Miles Davis"));
+            QVector<float> bands;
+            for (int i = 0; i < 64; ++i) {
+                bands.append(-12.f - static_cast<float>(i % 9) * 5.f);
+            }
+            nowPlaying_->setMagnitudes(bands);
+        }
+        header_->setText(QStringLiteral("Miles Davis — So What"));
+        for (int i = 0; i < 6; ++i) {
+            QApplication::processEvents();
+            QThread::msleep(40);
+        }
+        return grab();
+    }
+    if (view == QLatin1String("sync")) {
+        if (auto *tabs = findChild<QTabWidget *>(QStringLiteral("sideTabs"))) {
+            tabs->setCurrentIndex(2);
+        }
+        header_->setText(QStringLiteral("Sync"));
+        showLibrary();
+        QApplication::processEvents();
+        return grab();
+    }
+    if (view == QLatin1String("options")) {
+        QStringList folders;
+        for (const Database::Folder &folder : db_.folders()) {
+            folders.append(folder.path);
+        }
+        OptionsDialog dialog(preferences_, folders, this);
+        dialog.show();
+        QApplication::processEvents();
+        const QPixmap shot = dialog.grab();
+        dialog.close();
+        return shot;
+    }
+    showLibrary();
+    QApplication::processEvents();
+    return grab();
 }
 
 void MainWindow::about()

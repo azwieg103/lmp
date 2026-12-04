@@ -9,6 +9,7 @@
 
 #include <QFutureWatcher>
 #include <QMainWindow>
+#include <QPixmap>
 #include <QList>
 #include <QSet>
 
@@ -43,6 +44,7 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
+    QPixmap documentationShot(const QString &view);
 
 protected:
     void closeEvent(QCloseEvent *event) override;

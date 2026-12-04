@@ -80,7 +80,7 @@ install(FILES data/firewalld/lmp.xml DESTINATION lib/firewalld/services)
 install(FILES data/lmp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES data/icons/hicolor/scalable/apps/lmp.svg
         DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
-foreach(LMP_ICON_SIZE 16 22 24 32 48 64 128 256)
+foreach(LMP_ICON_SIZE 16 22 24 32 48 64 128 256 512)
     install(FILES data/icons/hicolor/${LMP_ICON_SIZE}x${LMP_ICON_SIZE}/apps/lmp.png
             DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${LMP_ICON_SIZE}x${LMP_ICON_SIZE}/apps)
 endforeach()

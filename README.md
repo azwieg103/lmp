@@ -6,7 +6,13 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 ![Linux Media Player library](docs/lmp-library.png)
 
-The window uses the Zwiegnet arch mark from [zwiegnet.com](https://zwiegnet.com) (`img/zwiegnet.svg` and `img/zwiegnet.png` in the `azwieg103/zwiegnet` repository). The site's own colors are green `#11E365` on near-black `#0d1117`, not a blue. The player chrome stays a Windows Media Player blue (`#0e3a78` through `#1e6fd4`) across the menu bar, header, navigation pane, lists, and playback bar, with the logo's green as the header rule and the progress bar. The same SVG is the application icon.
+The window and application icon use the Zwiegnet arch from [zwiegnet.com](https://zwiegnet.com). The path geometry is the one in `azwieg103/zwiegnet` `img/zwiegnet.svg`, which matches `img/zwiegnet-bimi.svg`. The site's own colors are green `#11E365` on near-black `#0D111A`. On the player the same arches sit on the Windows Media Player blue tile (`#0e3a78` through `#1e6fd4`), the dark arches are drawn `#F4F7FB` so the mark reads on that blue, and the green stays `#11E365`. The header, navigation pane, lists, and playback bar use the same blue, with the green as the header rule and the progress bar. `Icon=lmp` in the desktop file points at the hicolor PNG and SVG installed by the RPM.
+
+![Now Playing](docs/lmp-now-playing.png)
+
+![Sync](docs/lmp-sync.png)
+
+![Options](docs/lmp-options.png)
 
 ## Toolkit
 
