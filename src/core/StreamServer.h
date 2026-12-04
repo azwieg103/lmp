@@ -76,7 +76,7 @@ private:
     QString trackUrl(qint64 id) const;
 
     Database *database_ = nullptr;
-    QString friendlyName_ = QStringLiteral("Zwiegnet LMP");
+    QString friendlyName_ = QStringLiteral("Linux Media Player");
     QString uuid_;
     StreamPolicy policy_;
     QString picturesFolder_;
