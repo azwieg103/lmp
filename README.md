@@ -36,6 +36,7 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 - Playlists: create, rename, reorder, delete, and add from the library. Import and export `.wpl`, `.m3u`, and `.m3u8` (UTF-8, UTF-8 with BOM, and UTF-16, which is what some Windows Media Player exports use).
 - USB mass-storage sync, described below. A monitored folder, or the whole library, can be part of a device's sync set and is included again when new files appear.
 - Removing a song from the library or a playlist only changes the database. LMP does not delete files on this computer.
+- While LMP is open, **Stream → Turn on media streaming** shares the library read-only with DLNA TVs. See below.
 - A Burn tab that holds a list. Disc burning itself is not implemented; the list can be exported as M3U.
 
 ## Sync behavior
@@ -121,6 +122,25 @@ The picture is driven by GStreamer's `spectrum` element from `gstreamer1-plugins
 
 The choice is saved as `visualization` in `lmp.conf` (`0` album art, `1` Bars and Waves, `2` Alchemy).
 
+## Media streaming
+
+Windows Media Player's **Stream → Turn on media streaming** and **Play To** publish the library to DLNA renderers. LMP does the same with a small server built on Qt Network, which the package already requires.
+
+gupnp and gupnp-av are a GLib stack. They are not part of the AlmaLinux 10 base or CRB set this RPM is built from, and they would add a second HTTP and SSDP implementation. Qt Network is already linked for album-art downloads, so the server stays inside that stack and only implements the read-only pieces a TV needs: SSDP discovery, a MediaServer device, ContentDirectory browse, ConnectionManager, and HTTP GET of tracks and album art. Actions that create, delete, or import media are rejected. The process never opens a library file for writing.
+
+The server runs only while LMP is open and streaming is turned on. The default name is **Zwiegnet LMP**. **Stream → Allowed devices** allows every address on the local network (private IPv4, link-local, and local IPv6) and refuses public addresses. You can add extra addresses or block some. **Stream → Play To** looks for DLNA renderers and sends the current song with AVTransport `SetAVTransportURI` and `Play`.
+
+TVs find the server by SSDP on UDP 1900 and then fetch media from TCP 50555. The RPM installs a firewalld service named `lmp`:
+
+```bash
+sudo firewall-cmd --permanent --add-service=lmp
+sudo firewall-cmd --reload
+```
+
+The service opens those two ports. Streaming stays off until you turn it on, so installing the package does not publish the library by itself.
+
+Browse containers are All Music, Artist, Album, Genre, and Playlists.
+
 ## Album artwork
 
 Windows Media Player's **Find album info** and **Update album info** asked Microsoft's online database for the release and its cover. LMP uses two open services instead:
@@ -194,7 +214,7 @@ The binary RPM is named:
 lmp-<version>-ZWIEGNET.<N>.el10.x86_64.rpm
 ```
 
-For this version that is `lmp-1.1.0-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of 1.1.0 become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
+For this version that is `lmp-1.2.0-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of 1.2.0 become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
 
 The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon.
 

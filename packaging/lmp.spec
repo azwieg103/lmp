@@ -84,8 +84,11 @@ fi
 %{_datadir}/icons/hicolor/64x64/apps/lmp.png
 %{_datadir}/icons/hicolor/128x128/apps/lmp.png
 %{_datadir}/icons/hicolor/256x256/apps/lmp.png
+%{_prefix}/lib/firewalld/services/lmp.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.0-1
+- Share the library read-only with DLNA TVs while LMP is open, including Play To.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.1.0-1
 - Look up missing album covers from MusicBrainz and the Cover Art Archive.
 - Brand the player with the Zwiegnet logo and a cohesive blue chrome.

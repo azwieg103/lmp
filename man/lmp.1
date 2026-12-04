@@ -1,4 +1,4 @@
-.TH LMP 1 "December 2026" "lmp 1.1.0" "Linux Media Player"
+.TH LMP 1 "December 2026" "lmp 1.2.0" "Linux Media Player"
 .SH NAME
 lmp \- play a music library and sync it to a USB drive
 .SH SYNOPSIS
@@ -209,6 +209,28 @@ Paths deeper than the limit are flattened. Names are shortened. Playlists and al
 Tracks that still do not fit are not copied. The sync list shows
 .B Exceeds vehicle limit
 and the status bar warns with the cap that was hit.
+.SH STREAM
+.B "Stream > Turn on media streaming"
+shares the library with DLNA and UPnP devices while
+.B lmp
+is open. It stops when the program exits. The server is read-only: clients can
+browse and play, and cannot delete or change files.
+.PP
+The default server name is
+.BR "Zwiegnet LMP" .
+.B "Stream > Allowed devices"
+allows every device on the local network and rejects public addresses. Individual
+addresses can be allowed or blocked. The firewalld service
+.B lmp
+opens UDP 1900 and TCP 50555:
+.PP
+.nf
+sudo firewall-cmd --permanent --add-service=lmp
+sudo firewall-cmd --reload
+.fi
+.PP
+.B "Stream > Play To"
+sends the current song to a DLNA renderer with AVTransport.
 .SH EXIT STATUS
 .TP
 .B 0

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>LMP Media Streaming</short>
+  <description>Read-only UPnP/DLNA media sharing for Linux Media Player. Opens SSDP discovery and the HTTP server that TVs use while LMP is running.</description>
+  <port protocol="udp" port="1900"/>
+  <port protocol="tcp" port="50555"/>
+</service>

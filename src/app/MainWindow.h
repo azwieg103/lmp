@@ -18,6 +18,7 @@ class QComboBox;
 class QFileSystemWatcher;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QProgressBar;
 class QPushButton;
 class QStackedWidget;
@@ -31,6 +32,7 @@ namespace lmp {
 class CoverArtService;
 class NowPlayingView;
 class PlaybackEngine;
+class StreamServer;
 class TransportBar;
 
 class MainWindow : public QMainWindow {
@@ -109,6 +111,11 @@ private:
     void showInFolder();
     void about();
     void help();
+    void applyStreamSettings();
+    void toggleStreaming(bool on);
+    void configureStreamName();
+    void configureStreamAccess();
+    void refreshPlayTo();
     void updateMissingArt();
     void updateAlbumArt(const QString &albumArtist, const QString &album, bool writeBesideFiles);
     void findAlbumInfo(const QString &albumArtist, const QString &album);
@@ -130,6 +137,7 @@ private:
     NowPlayingView *nowPlaying_ = nullptr;
     QStackedWidget *centerStack_ = nullptr;
     CoverArtService *covers_ = nullptr;
+    StreamServer *stream_ = nullptr;
     QTableWidget *tracks_ = nullptr;
     QTableWidget *playList_ = nullptr;
     QTableWidget *burnList_ = nullptr;
@@ -150,6 +158,8 @@ private:
     QAction *vizAlbumAction_ = nullptr;
     QAction *vizBarsAction_ = nullptr;
     QAction *vizAlchemyAction_ = nullptr;
+    QAction *streamToggle_ = nullptr;
+    QMenu *playToMenu_ = nullptr;
     bool nowPlayingActive_ = false;
     QString nowPlayingTitle_;
     QStringList albumKeysBeforeScan_;

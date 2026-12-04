@@ -2,6 +2,8 @@
 
 #include "CoverArt.h"
 #include "Database.h"
+#include "Dlna.h"
+#include "StreamServer.h"
 #include "DeviceProbe.h"
 #include "Manifest.h"
 #include "Naming.h"
@@ -15,6 +17,8 @@
 #include "Visualizer.h"
 
 #include <QCoreApplication>
+#include <QHostAddress>
+#include <QTcpSocket>
 #include <QDir>
 #include <QFile>
 #include <QDateTime>
@@ -843,6 +847,110 @@ private slots:
     }
 };
 
+class TestDlna : public QObject {
+    Q_OBJECT
+private slots:
+    void allowsOnlyLocalDevicesUnlessListed()
+    {
+        lmp::StreamPolicy policy;
+        QVERIFY(lmp::streamAccessAllowed(QStringLiteral("192.168.1.20"), policy));
+        QVERIFY(lmp::streamAccessAllowed(QStringLiteral("10.1.2.3"), policy));
+        QVERIFY(lmp::streamAccessAllowed(QStringLiteral("172.16.0.4"), policy));
+        QVERIFY(lmp::streamAccessAllowed(QStringLiteral("::ffff:192.168.0.8"), policy));
+        QVERIFY(!lmp::streamAccessAllowed(QStringLiteral("8.8.8.8"), policy));
+        QVERIFY(!lmp::streamAccessAllowed(QStringLiteral("172.32.0.1"), policy));
+        policy.denied = {QStringLiteral("192.168.1.20")};
+        QVERIFY(!lmp::streamAccessAllowed(QStringLiteral("192.168.1.20"), policy));
+        policy.allowAllLocal = false;
+        policy.allowed = {QStringLiteral("203.0.113.9")};
+        QVERIFY(lmp::streamAccessAllowed(QStringLiteral("203.0.113.9"), policy));
+        QVERIFY(!lmp::streamAccessAllowed(QStringLiteral("192.168.1.21"), policy));
+    }
+
+    void rejectsRemoteModificationAndServesABrowse()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.path() + QStringLiteral("/song.mp3");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const QByteArray bytes("audio-bytes");
+        file.write(bytes);
+        file.close();
+
+        lmp::Database db;
+        QString error;
+        QVERIFY2(db.open(dir.path() + QStringLiteral("/library.db"), &error), qPrintable(error));
+        lmp::TrackRecord track;
+        track.path = path;
+        track.title = QStringLiteral("Blue Train");
+        track.artist = QStringLiteral("John Coltrane");
+        track.albumArtist = track.artist;
+        track.album = QStringLiteral("Blue Train");
+        track.genre = QStringLiteral("Jazz");
+        track.folderId = db.addFolder(dir.path());
+        const qint64 id = db.upsertTrack(track);
+        QVERIFY(id > 0);
+
+        lmp::StreamPolicy policy;
+        const QByteArray destroy =
+            "<?xml version=\"1.0\"?>"
+            "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>"
+            "<u:DestroyObject xmlns:u=\"urn:schemas-upnp-org:service:ContentDirectory:1\">"
+            "<ObjectID>track/1</ObjectID></u:DestroyObject></s:Body></s:Envelope>";
+        lmp::HttpRequest denied = lmp::parseHttpRequest(
+            "POST /control/contentdirectory HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            "Content-Type: text/xml\r\nSOAPAction: \"urn:schemas-upnp-org:service:ContentDirectory:1#DestroyObject\"\r\n"
+            "Content-Length: " + QByteArray::number(destroy.size()) + "\r\n\r\n" + destroy);
+        const lmp::DlnaHttpResult blocked = lmp::handleDlnaRequest(
+            &db, denied, QStringLiteral("192.168.1.20"), policy, QStringLiteral("Zwiegnet LMP"),
+            QStringLiteral("uuid"), QStringLiteral("http://127.0.0.1:9"), 1);
+        QCOMPARE(blocked.status, 500);
+        QVERIFY(blocked.body.contains("Invalid Action"));
+        QFile still(path);
+        QVERIFY(still.open(QIODevice::ReadOnly));
+        QCOMPARE(still.readAll(), bytes);
+
+        const QByteArray browse =
+            "<?xml version=\"1.0\"?>"
+            "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>"
+            "<u:Browse xmlns:u=\"urn:schemas-upnp-org:service:ContentDirectory:1\">"
+            "<ObjectID>0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>"
+            "<StartingIndex>0</StartingIndex><RequestedCount>0</RequestedCount>"
+            "</u:Browse></s:Body></s:Envelope>";
+        lmp::HttpRequest list = lmp::parseHttpRequest(
+            "POST /control/contentdirectory HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            "SOAPAction: \"urn:schemas-upnp-org:service:ContentDirectory:1#Browse\"\r\n"
+            "Content-Length: " + QByteArray::number(browse.size()) + "\r\n\r\n" + browse);
+        const lmp::DlnaHttpResult listed = lmp::handleDlnaRequest(
+            &db, list, QStringLiteral("127.0.0.1"), policy, QStringLiteral("Zwiegnet LMP"),
+            QStringLiteral("uuid"), QStringLiteral("http://127.0.0.1:9"), 1);
+        QCOMPARE(listed.status, 200);
+        QVERIFY(QString::fromUtf8(listed.body).contains(QStringLiteral("All Music")));
+        QVERIFY(QString::fromUtf8(listed.body).contains(QStringLiteral("Artist")));
+        QVERIFY(QString::fromUtf8(listed.body).contains(QStringLiteral("Playlists")));
+
+        lmp::HttpRequest media = lmp::parseHttpRequest(
+            "GET /media/" + QByteArray::number(id) + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        const lmp::DlnaHttpResult audio = lmp::handleDlnaRequest(
+            &db, media, QStringLiteral("127.0.0.1"), policy, QStringLiteral("Zwiegnet LMP"),
+            QStringLiteral("uuid"), QStringLiteral("http://127.0.0.1:9"), 1);
+        QCOMPARE(audio.status, 200);
+        QCOMPARE(audio.filePath, QFileInfo(path).absoluteFilePath());
+        QCOMPARE(audio.length, bytes.size());
+
+        lmp::HttpRequest outsider = lmp::parseHttpRequest("GET /description.xml HTTP/1.1\r\nHost: x\r\n\r\n");
+        QCOMPARE(lmp::handleDlnaRequest(&db, outsider, QStringLiteral("8.8.8.8"), policy, QStringLiteral("Zwiegnet LMP"),
+                                        QStringLiteral("uuid"), QStringLiteral("http://127.0.0.1:9"), 1).status, 403);
+
+        const QByteArray description = lmp::dlnaDeviceDescription(QStringLiteral("Zwiegnet LMP"), QStringLiteral("uuid"),
+                                                                  QStringLiteral("http://127.0.0.1:9"));
+        QVERIFY(description.contains("MediaServer"));
+        QVERIFY(description.contains("Zwiegnet LMP"));
+        QVERIFY(QFile::exists(path));
+    }
+};
+
 class TestLibrarySafety : public QObject {
     Q_OBJECT
 private slots:
@@ -1293,6 +1401,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&visualizer, argc, argv);
     TestLibrarySafety librarySafety;
     status |= QTest::qExec(&librarySafety, argc, argv);
+    TestDlna dlna;
+    status |= QTest::qExec(&dlna, argc, argv);
     return status;
 }
 

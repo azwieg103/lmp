@@ -35,11 +35,13 @@ set(LMP_CORE_SOURCES
     src/core/Database.cpp
     src/core/CoverArt.cpp
     src/core/Visualizer.cpp
+    src/core/Dlna.cpp
+    src/core/StreamServer.cpp
 )
 
 add_library(lmp-core STATIC ${LMP_CORE_SOURCES})
 target_include_directories(lmp-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/core")
-target_link_libraries(lmp-core PUBLIC Qt6::Core Qt6::Sql PkgConfig::TAGLIB)
+target_link_libraries(lmp-core PUBLIC Qt6::Core Qt6::Network Qt6::Sql PkgConfig::TAGLIB)
 target_compile_definitions(lmp-core PUBLIC LMP_VERSION="${PROJECT_VERSION}")
 
 set(LMP_APP_SOURCES
@@ -67,6 +69,7 @@ set_tests_properties(lmp-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen
 
 install(TARGETS lmp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES man/lmp.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+install(FILES data/firewalld/lmp.xml DESTINATION lib/firewalld/services)
 install(FILES data/lmp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES data/icons/hicolor/scalable/apps/lmp.svg
         DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)

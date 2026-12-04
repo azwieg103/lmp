@@ -4,6 +4,7 @@
 
 #include "CoverArtService.h"
 #include "NowPlayingView.h"
+#include "StreamServer.h"
 #include "Dialogs.h"
 #include "Manifest.h"
 #include "Paths.h"
@@ -19,7 +20,10 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QCloseEvent>
+#include <QCheckBox>
 #include <QColor>
+#include <QDialog>
+#include <QHBoxLayout>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
@@ -35,6 +39,8 @@
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QInputDialog>
+#include <QPlainTextEdit>
 #include <QImage>
 #include <QInputDialog>
 #include <QKeySequence>
@@ -430,6 +436,10 @@ MainWindow::MainWindow(QWidget *parent)
         }
     }
     deviceTimer_->start(2000);
+    stream_ = new StreamServer(&db_, this);
+    connect(stream_, &StreamServer::statusMessage, this, &MainWindow::setStatus);
+    connect(stream_, &StreamServer::renderersChanged, this, &MainWindow::refreshPlayTo);
+    applyStreamSettings();
 }
 
 MainWindow::~MainWindow() = default;
@@ -446,6 +456,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
         syncWatcher_.waitForFinished();
     }
     saveSettings();
+    if (stream_) {
+        stream_->stop();
+    }
     player_->stop();
     QMainWindow::closeEvent(event);
 }
@@ -851,6 +864,20 @@ void MainWindow::buildMenus()
     connect(repeatAllAction_, &QAction::triggered, this, [this] { repeatMode_ = 1; transport_->setRepeatMode(1); });
     connect(repeatOneAction_, &QAction::triggered, this, [this] { repeatMode_ = 2; transport_->setRepeatMode(2); });
 
+    auto *streamMenu = menuBar()->addMenu(QStringLiteral("&Stream"));
+    streamToggle_ = streamMenu->addAction(QStringLiteral("Turn on media &streaming"));
+    streamToggle_->setCheckable(true);
+    connect(streamToggle_, &QAction::toggled, this, &MainWindow::toggleStreaming);
+    streamMenu->addAction(QStringLiteral("Server &name..."), this, &MainWindow::configureStreamName);
+    streamMenu->addAction(QStringLiteral("&Allowed devices..."), this, &MainWindow::configureStreamAccess);
+    playToMenu_ = streamMenu->addMenu(QStringLiteral("&Play To"));
+    connect(playToMenu_, &QMenu::aboutToShow, this, [this] {
+        refreshPlayTo();
+        if (stream_ && stream_->isRunning()) {
+            stream_->discoverRenderers();
+        }
+    });
+
     auto *tools = menuBar()->addMenu(QStringLiteral("&Tools"));
     tools->addAction(QStringLiteral("&Options..."), this, &MainWindow::options);
     tools->addAction(QStringLiteral("Update missing album &art"), this, &MainWindow::updateMissingArt);
@@ -913,6 +940,13 @@ void MainWindow::saveSettings()
         visualization = 2;
     }
     settings.setValue(QStringLiteral("visualization"), visualization);
+    settings.setValue(QStringLiteral("streamEnabled"), stream_ && stream_->isRunning());
+    if (stream_) {
+        settings.setValue(QStringLiteral("streamName"), stream_->friendlyName());
+        settings.setValue(QStringLiteral("streamAllowAllLocal"), stream_->policy().allowAllLocal);
+        settings.setValue(QStringLiteral("streamAllowed"), stream_->policy().allowed);
+        settings.setValue(QStringLiteral("streamDenied"), stream_->policy().denied);
+    }
 }
 
 void MainWindow::openLibrary()
@@ -2191,6 +2225,150 @@ void MainWindow::showInFolder()
     }
     const TrackRecord track = db_.track(ids.first());
     QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(track.path).absolutePath()));
+}
+
+void MainWindow::applyStreamSettings()
+{
+    if (!stream_ || !streamToggle_) {
+        return;
+    }
+    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
+    stream_->setFriendlyName(settings.value(QStringLiteral("streamName"), QStringLiteral("Zwiegnet LMP")).toString());
+    QString uuid = settings.value(QStringLiteral("streamUuid")).toString();
+    if (uuid.isEmpty()) {
+        uuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        settings.setValue(QStringLiteral("streamUuid"), uuid);
+    }
+    stream_->setUuid(uuid);
+    StreamPolicy policy;
+    policy.allowAllLocal = settings.value(QStringLiteral("streamAllowAllLocal"), true).toBool();
+    policy.allowed = settings.value(QStringLiteral("streamAllowed")).toStringList();
+    policy.denied = settings.value(QStringLiteral("streamDenied")).toStringList();
+    stream_->setPolicy(policy);
+    const bool enabled = settings.value(QStringLiteral("streamEnabled"), false).toBool();
+    streamToggle_->blockSignals(true);
+    streamToggle_->setChecked(enabled);
+    streamToggle_->blockSignals(false);
+    if (enabled) {
+        stream_->start(50555);
+    }
+}
+
+void MainWindow::toggleStreaming(bool on)
+{
+    if (!stream_) {
+        return;
+    }
+    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("streamEnabled"), on);
+    if (on) {
+        if (!stream_->start(50555)) {
+            streamToggle_->blockSignals(true);
+            streamToggle_->setChecked(false);
+            streamToggle_->blockSignals(false);
+            settings.setValue(QStringLiteral("streamEnabled"), false);
+        }
+    } else {
+        stream_->stop();
+        setStatus(QStringLiteral("Media streaming is off."));
+    }
+}
+
+void MainWindow::configureStreamName()
+{
+    if (!stream_) {
+        return;
+    }
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, QStringLiteral("Server name"),
+                                               QStringLiteral("Name shown to TVs on the network"),
+                                               QLineEdit::Normal, stream_->friendlyName(), &ok);
+    if (!ok) {
+        return;
+    }
+    stream_->setFriendlyName(name);
+    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("streamName"), stream_->friendlyName());
+    if (stream_->isRunning()) {
+        stream_->start(50555);
+    }
+}
+
+void MainWindow::configureStreamAccess()
+{
+    if (!stream_) {
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Allowed devices"));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *allowAll = new QCheckBox(QStringLiteral("Allow all devices on the local network"), &dialog);
+    allowAll->setChecked(stream_->policy().allowAllLocal);
+    layout->addWidget(allowAll);
+    layout->addWidget(new QLabel(QStringLiteral("Extra allowed addresses, one per line"), &dialog));
+    auto *allowed = new QPlainTextEdit(stream_->policy().allowed.join(QLatin1Char('\n')), &dialog);
+    layout->addWidget(allowed);
+    layout->addWidget(new QLabel(QStringLiteral("Blocked addresses, one per line"), &dialog));
+    auto *denied = new QPlainTextEdit(stream_->policy().denied.join(QLatin1Char('\n')), &dialog);
+    layout->addWidget(denied);
+    auto *buttons = new QHBoxLayout;
+    auto *ok = new QPushButton(QStringLiteral("OK"), &dialog);
+    auto *cancel = new QPushButton(QStringLiteral("Cancel"), &dialog);
+    buttons->addStretch(1);
+    buttons->addWidget(ok);
+    buttons->addWidget(cancel);
+    layout->addLayout(buttons);
+    connect(ok, &QPushButton::clicked, &dialog, &QDialog::accept);
+    connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    StreamPolicy policy;
+    policy.allowAllLocal = allowAll->isChecked();
+    policy.allowed = allowed->toPlainText().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    policy.denied = denied->toPlainText().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (QString &entry : policy.allowed) {
+        entry = entry.trimmed();
+    }
+    for (QString &entry : policy.denied) {
+        entry = entry.trimmed();
+    }
+    policy.allowed.removeAll(QString());
+    policy.denied.removeAll(QString());
+    stream_->setPolicy(policy);
+    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("streamAllowAllLocal"), policy.allowAllLocal);
+    settings.setValue(QStringLiteral("streamAllowed"), policy.allowed);
+    settings.setValue(QStringLiteral("streamDenied"), policy.denied);
+}
+
+void MainWindow::refreshPlayTo()
+{
+    if (!playToMenu_ || !stream_) {
+        return;
+    }
+    playToMenu_->clear();
+    qint64 trackId = 0;
+    if (queuePos_ >= 0 && queuePos_ < order_.size()) {
+        trackId = queue_.at(order_.at(queuePos_)).trackId;
+    }
+    if (trackId <= 0 && !selectedTrackIds().isEmpty()) {
+        trackId = selectedTrackIds().first();
+    }
+    const QVector<DlnaRenderer> renderers = stream_->renderers();
+    if (!stream_->isRunning()) {
+        playToMenu_->addAction(QStringLiteral("Turn on media streaming first"))->setEnabled(false);
+        return;
+    }
+    if (renderers.isEmpty()) {
+        playToMenu_->addAction(QStringLiteral("Searching for TVs…"))->setEnabled(false);
+        return;
+    }
+    for (const DlnaRenderer &renderer : renderers) {
+        playToMenu_->addAction(renderer.name, this, [this, renderer, trackId] {
+            stream_->playTo(renderer, trackId);
+        });
+    }
 }
 
 void MainWindow::about()
