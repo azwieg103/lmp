@@ -15,6 +15,7 @@
 #include "MediaLibrary.h"
 #include "Paths.h"
 #include "PlaybackEngine.h"
+#include "PlaylistResolve.h"
 #include "Playlists.h"
 #include "Search.h"
 #include "SyncExecute.h"
@@ -50,7 +51,10 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QEvent>
 #include <QHash>
+#include <QStyle>
+#include <QUrl>
 #include <QHeaderView>
 #include <QScrollArea>
 #include <QSizePolicy>
@@ -605,6 +609,7 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
     rebuildLibraryTree();
+    importDiscoveredPlaylists();
     if (qEnvironmentVariable("LMP_NO_RESCAN") != QLatin1String("1") && preferences_.rescanOnStartup) {
         rescan();
         scanMediaLibraries(preferences_.scanPicturesOnStartup, preferences_.scanVideosOnStartup);
@@ -618,7 +623,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(stream_, &StreamServer::renderersChanged, this, &MainWindow::refreshPlayTo);
     applyStreamSettings();
     setupTray();
-    if (preferences_.startupView == 1) {
+    if (preferences_.startupView == 0) {
+        showLibrary();
+    } else {
         showNowPlaying();
     }
 }
@@ -698,9 +705,15 @@ void MainWindow::buildUi()
     search_->setClearButtonEnabled(true);
     search_->setFixedWidth(250);
     search_->setToolTip(QStringLiteral("Filter the current view as you type. Choose Library to search every song."));
+    filterChip_ = new QToolButton(headerBar);
+    filterChip_->setObjectName(QStringLiteral("filterChip"));
+    filterChip_->setVisible(false);
+    filterChip_->setToolTip(QStringLiteral("Clear the view filter"));
     headerLayout->addWidget(searchScope_);
     headerLayout->addSpacing(6);
     headerLayout->addWidget(search_);
+    headerLayout->addWidget(filterChip_);
+    connect(filterChip_, &QToolButton::clicked, this, [this] { search_->clear(); });
     setWindowIcon(QIcon(zwiegnetMark(64)));
     emptyLabel_ = new QLabel(QStringLiteral("No music in the library. Use File → Add folder to library."), this);
     emptyLabel_->setWordWrap(true);
@@ -751,7 +764,33 @@ void MainWindow::buildUi()
     nowPlayingCover_->setText(QStringLiteral("No art"));
     auto *playLayout = new QVBoxLayout(playPage);
     playLayout->setContentsMargins(6, 6, 6, 6);
+    miniSlot_ = new QWidget(playPage);
+    miniLayout_ = new QVBoxLayout(miniSlot_);
+    miniLayout_->setContentsMargins(0, 0, 0, 0);
+    nowTitle_ = new QLabel(playPage);
+    nowArtist_ = new QLabel(playPage);
+    nowAlbum_ = new QLabel(playPage);
+    nowTitle_->setStyleSheet(QStringLiteral("color: #EAF2FF; font-weight: 700;"));
+    nowArtist_->setStyleSheet(QStringLiteral("color: #EAF2FF;"));
+    nowAlbum_->setStyleSheet(QStringLiteral("color: #C5D4EE;"));
+    miniProgress_ = new QProgressBar(playPage);
+    miniProgress_->setRange(0, 1000);
+    miniProgress_->setTextVisible(false);
+    fullNowPlaying_ = new QPushButton(QStringLiteral("Full Now Playing"), playPage);
+    nowTitle_->hide();
+    nowArtist_->hide();
+    nowAlbum_->hide();
+    miniProgress_->hide();
+    fullNowPlaying_->hide();
+    miniSlot_->hide();
+    playLayout->addWidget(miniSlot_);
+    playLayout->addWidget(nowTitle_);
+    playLayout->addWidget(nowArtist_);
+    playLayout->addWidget(nowAlbum_);
+    playLayout->addWidget(miniProgress_);
+    playLayout->addWidget(fullNowPlaying_);
     playLayout->addWidget(nowPlayingCover_, 0, Qt::AlignHCenter);
+    connect(fullNowPlaying_, &QPushButton::clicked, this, &MainWindow::showNowPlaying);
     playList_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     playLayout->addWidget(playList_, 0);
     trackInfoToggle_ = new QToolButton(playPage);
@@ -788,7 +827,8 @@ void MainWindow::buildUi()
     infoLayout->addWidget(artistBio_);
     infoLayout->addWidget(artistCredit_);
     infoLayout->addWidget(updateInfo);
-    auto *infoScroll = new QScrollArea(playPage);
+    infoScroll_ = new QScrollArea(playPage);
+    auto *infoScroll = static_cast<QScrollArea *>(infoScroll_);
     infoScroll->setWidget(trackInfoBody_);
     infoScroll->setWidgetResizable(true);
     infoScroll->setFrameShape(QFrame::NoFrame);
@@ -852,7 +892,7 @@ void MainWindow::buildUi()
     syncButtons->addWidget(setup);
     syncLayout->addLayout(syncButtons);
 
-    tabs->addTab(playPage, QStringLiteral("Play"));
+    tabs->addTab(playPage, QStringLiteral("Now Playing"));
     tabs->addTab(burnPage, QStringLiteral("Burn"));
     auto *ripPage = new QWidget(this);
     auto *ripLayout = new QVBoxLayout(ripPage);
@@ -896,13 +936,15 @@ void MainWindow::buildUi()
     libraryCover_->setFixedSize(160, 160);
     libraryCover_->setAlignment(Qt::AlignCenter);
     libraryCover_->setText(QStringLiteral("No art"));
-    auto *libraryPage = new QWidget(this);
-    auto *centerLayout = new QVBoxLayout(libraryPage);
-    centerLayout->setContentsMargins(0, 0, 0, 0);
-    centerLayout->addWidget(libraryCover_, 0, Qt::AlignLeft);
-    centerLayout->addWidget(emptyLabel_);
-    centerLayout->addWidget(tracks_, 1);
-    centerLayout->addWidget(mediaGrid_, 1);
+    libraryButtonBar_ = new QWidget(this);
+    libraryButtonBar_->setLayout(libraryButtons);
+    browseStrip_ = new AlbumStrip(this);
+    browseHost_ = new QWidget(this);
+    browseLayout_ = new QVBoxLayout(browseHost_);
+    browseLayout_->setContentsMargins(0, 0, 0, 0);
+    libraryPage_ = new QWidget(this);
+    libraryLayout_ = new QVBoxLayout(libraryPage_);
+    libraryLayout_->setContentsMargins(0, 0, 0, 0);
     connect(mediaGrid_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
         if (!item) {
             return;
@@ -914,18 +956,67 @@ void MainWindow::buildUi()
             playVideoPath(path);
         }
     });
-    centerLayout->addLayout(libraryButtons);
+    connect(browseStrip_, &AlbumStrip::albumClicked, this, [this](const QString &album) {
+        artistAlbum_ = album;
+        browseStrip_->selectAlbum(album);
+        reloadTracks();
+    });
+    connect(browseStrip_, &AlbumStrip::albumPlayed, this, [this](const QString &album) {
+        artistAlbum_ = album;
+        reloadTracks();
+        if (tracks_->rowCount() > 0) {
+            playRow(0);
+        }
+    });
+    connect(browseStrip_, &AlbumStrip::albumMenuRequested, this, [this](const QString &album, const QPoint &pos) {
+        artistAlbum_ = album;
+        reloadTracks();
+        QMenu menu(this);
+        menu.addAction(QStringLiteral("Play"), this, [this] { if (tracks_->rowCount() > 0) playRow(0); });
+        menu.addAction(QStringLiteral("Add to Now Playing"), this, [this] { addTracksToQueue(selectedTrackIds(), false); });
+        menu.addAction(QStringLiteral("Add to Sync"), this, [this] { addTracksToSync(selectedTrackIds(), QString()); });
+        menu.addAction(QStringLiteral("Find album art"), this, [this, album] {
+            updateAlbumArt(filter_, album, false);
+        });
+        menu.addAction(QStringLiteral("Update info"), this, [this, album] {
+            findAlbumInfo(filter_, album);
+        });
+        menu.exec(pos);
+    });
+    connect(browseStrip_, &AlbumStrip::userScrolled, this, &MainWindow::noteUserScrolled);
 
     nowPlaying_ = new NowPlayingView(this);
+    playingStrip_ = new AlbumStrip(this);
+    nowPlayingPage_ = new QWidget(this);
+    nowPlayingLayout_ = new QVBoxLayout(nowPlayingPage_);
+    nowPlayingLayout_->setContentsMargins(0, 0, 0, 0);
+    nowPlayingLayout_->addWidget(nowPlaying_, 1);
+    nowPlayingLayout_->addWidget(playingStrip_);
+    connect(playingStrip_, &AlbumStrip::albumClicked, browseStrip_, &AlbumStrip::albumClicked);
+    connect(playingStrip_, &AlbumStrip::albumPlayed, browseStrip_, &AlbumStrip::albumPlayed);
+    connect(playingStrip_, &AlbumStrip::albumMenuRequested, browseStrip_, &AlbumStrip::albumMenuRequested);
+    connect(playingStrip_, &AlbumStrip::userScrolled, this, &MainWindow::noteUserScrolled);
     centerStack_ = new QStackedWidget(this);
-    centerStack_->addWidget(libraryPage);
-    centerStack_->addWidget(nowPlaying_);
+    centerStack_->addWidget(nowPlayingPage_);
+    centerStack_->addWidget(libraryPage_);
 
-    auto *splitter = new QSplitter(this);
-    splitter->addWidget(nav_);
-    splitter->addWidget(centerStack_);
-    splitter->addWidget(tabs);
-    splitter->setStretchFactor(1, 1);
+    auto *leftPane = new QWidget(this);
+    auto *leftLayout = new QVBoxLayout(leftPane);
+    leftLayout->setContentsMargins(0, 0, 0, 0);
+    leftLayout->addWidget(nav_, 1);
+    leftLayout->addWidget(browseHost_, 2);
+    mainSplitter_ = new QSplitter(this);
+    mainSplitter_->setChildrenCollapsible(true);
+    mainSplitter_->addWidget(leftPane);
+    mainSplitter_->addWidget(centerStack_);
+    mainSplitter_->addWidget(tabs);
+    mainSplitter_->setStretchFactor(1, 1);
+    placeBrowsing(false);
+    tracks_->viewport()->installEventFilter(this);
+    playList_->viewport()->installEventFilter(this);
+    nav_->setAcceptDrops(true);
+    nav_->viewport()->setAcceptDrops(true);
+    nav_->viewport()->installEventFilter(this);
 
     transport_ = new TransportBar(this);
     auto *central = new QWidget(this);
@@ -933,7 +1024,7 @@ void MainWindow::buildUi()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->addWidget(headerBar);
-    layout->addWidget(splitter, 1);
+    layout->addWidget(mainSplitter_, 1);
     layout->addWidget(transport_);
     setCentralWidget(central);
 
@@ -1078,6 +1169,9 @@ void MainWindow::buildUi()
                     updateAlbumArt(group.albumArtist, group.album, true);
                 }
             });
+        } else if (role == QLatin1String("playlist")) {
+            const qint64 playlistId = item->data(0, Qt::UserRole + 1).toLongLong();
+            menu.addAction(QStringLiteral("Fix paths..."), this, [this, playlistId] { fixPlaylists(playlistId); });
         } else {
             return;
         }
@@ -1228,6 +1322,7 @@ void MainWindow::buildMenus()
     tools->addAction(QStringLiteral("Update &all album info"), this, &MainWindow::updateAllAlbumInfo);
     tools->addAction(QStringLiteral("&Review album info..."), this, &MainWindow::reviewAlbumInfo);
     tools->addAction(QStringLiteral("&Rescan library"), this, &MainWindow::rescan);
+    tools->addAction(QStringLiteral("&Fix playlists..."), this, [this] { fixPlaylists(0); });
     tools->addSeparator();
     tools->addAction(QStringLiteral("Sync entire &library"), this, &MainWindow::syncEntireLibrary);
     tools->addAction(QStringLiteral("Set up &sync..."), this, &MainWindow::setupSync);
@@ -1310,6 +1405,9 @@ void MainWindow::loadSettings()
         return;
     }
     pendingGeometry_ = settings.value(QStringLiteral("geometry")).toByteArray();
+    if (mainSplitter_ && settings.contains(QStringLiteral("mainSplitter"))) {
+        mainSplitter_->restoreState(settings.value(QStringLiteral("mainSplitter")).toByteArray());
+    }
     preferences_ = Settings::load(settings);
     if (covers_) {
         covers_->setEnabled(preferences_.onlineArtLookup);
@@ -1348,7 +1446,11 @@ void MainWindow::saveSettings()
     }
     QSettings store(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
     store.setValue(QStringLiteral("geometry"), saveGeometry());
+    if (mainSplitter_) {
+        store.setValue(QStringLiteral("mainSplitter"), mainSplitter_->saveState());
+    }
     preferences_.save(store);
+    store.sync();
 }
 
 void MainWindow::openLibrary()
@@ -1359,7 +1461,9 @@ void MainWindow::openLibrary()
     if (!db_.open(libraryDatabasePath(), &error)) {
         qWarning("Library database could not be opened: %s", qPrintable(error));
         QMessageBox::critical(this, QStringLiteral("Library"), error);
+        return;
     }
+    ensureDefaultFolders();
 }
 
 QString MainWindow::artworkFile(const QByteArray &bytes) const
@@ -1650,7 +1754,6 @@ void MainWindow::playVideoPath(const QString &path)
         setStatus(QStringLiteral("That video is missing."));
         return;
     }
-    showNowPlaying();
     nowPlayingTitle_ = QFileInfo(path).completeBaseName();
     header_->setText(nowPlayingTitle_);
     if (nowPlaying_) {
@@ -1791,6 +1894,15 @@ void MainWindow::reloadTracks()
         }
         header_->setText(name.isEmpty() ? QStringLiteral("Playlist") : name);
         tracks_->setProperty("playlistName", name);
+        for (const Database::PlaylistGap &gap : db_.playlistGaps(playlistId_)) {
+            TrackRecord missing;
+            missing.path = gap.sourcePath;
+            missing.title = gap.title.isEmpty() ? QFileInfo(gap.sourcePath).fileName() + QStringLiteral(" (not found)") : gap.title;
+            missing.artist = gap.artist;
+            missing.album = gap.album;
+            missing.durationMs = gap.durationSeconds > 0 ? static_cast<qint64>(gap.durationSeconds) * 1000 : 0;
+            rows.append(missing);
+        }
     } else if (mode_ == ViewMode::Device) {
         const VolumeInfo volume = currentVolume();
         header_->setText(volume.label.isEmpty() ? QStringLiteral("Device") : volume.label);
@@ -1834,6 +1946,24 @@ void MainWindow::reloadTracks()
         itemIds = matchedIds;
         playedAt = matchedPlayed;
     }
+    if (mode_ == ViewMode::Artist && !artistAlbum_.isEmpty()) {
+        QList<TrackRecord> albumRows;
+        QList<qint64> albumIds;
+        for (int i = 0; i < rows.size(); ++i) {
+            if (rows.at(i).album.compare(artistAlbum_, Qt::CaseInsensitive) != 0) {
+                continue;
+            }
+            albumRows.append(rows.at(i));
+            if (i < itemIds.size()) {
+                albumIds.append(itemIds.at(i));
+            }
+        }
+        rows = albumRows;
+        itemIds = albumIds;
+    }
+    if (navRole_ == QLatin1String("artists")) {
+        header_->setText(QStringLiteral("Artist"));
+    }
     tracks_->setRowCount(rows.size());
     for (int i = 0; i < rows.size(); ++i) {
         const TrackRecord &track = rows.at(i);
@@ -1854,7 +1984,17 @@ void MainWindow::reloadTracks()
         tracks_->setItem(i, 6, new QTableWidgetItem(formatClock(track.durationMs)));
     }
     tracks_->resizeColumnsToContents();
+    if (libraryCover_) {
+        libraryCover_->setVisible(mode_ == ViewMode::Album);
+    }
+    if (rows.isEmpty() && !query.isEmpty()) {
+        emptyLabel_->setText(QStringLiteral("No songs match \"%1\". Clear the filter to see this view.").arg(query));
+    } else {
+        emptyLabel_->setText(QStringLiteral("No music in the library. Use File → Add folder to library."));
+    }
     emptyLabel_->setVisible(rows.isEmpty());
+    refreshAlbumStrips();
+    highlightPlayingRow();
     if (nowPlayingActive_) {
         header_->setText(nowPlayingTitle_.isEmpty() ? QStringLiteral("Now Playing") : nowPlayingTitle_);
     }
@@ -1869,37 +2009,588 @@ void MainWindow::reloadTracks()
     filterSideLists();
 }
 
+void MainWindow::ensureDefaultFolders()
+{
+    if (!db_.isOpen() || !db_.folders().isEmpty()) {
+        return;
+    }
+    db_.addFolder(QDir::cleanPath(QDir::homePath() + QStringLiteral("/Music")));
+    const QFileInfo dataMusic(QStringLiteral("/data/Music"));
+    if (dataMusic.isDir()) {
+        db_.addFolder(dataMusic.absoluteFilePath());
+    }
+}
+
+void MainWindow::placeBrowsing(bool inCenter)
+{
+    QVBoxLayout *dest = inCenter ? libraryLayout_ : browseLayout_;
+    if (!dest || !browseLayout_ || !libraryLayout_) {
+        return;
+    }
+    const QList<QWidget *> widgets = {browseStrip_, libraryCover_, emptyLabel_, tracks_, mediaGrid_, libraryButtonBar_};
+    for (QWidget *widget : widgets) {
+        if (!widget) {
+            continue;
+        }
+        browseLayout_->removeWidget(widget);
+        libraryLayout_->removeWidget(widget);
+    }
+    dest->addWidget(browseStrip_, 0);
+    dest->addWidget(libraryCover_, 0);
+    dest->addWidget(emptyLabel_, 0);
+    dest->addWidget(tracks_, 1);
+    dest->addWidget(mediaGrid_, 1);
+    dest->addWidget(libraryButtonBar_, 0);
+    if (browseHost_) {
+        browseHost_->setVisible(!inCenter);
+    }
+}
+
+void MainWindow::placePlayer(bool inCenter)
+{
+    if (!nowPlaying_) {
+        return;
+    }
+    if (auto *parent = nowPlaying_->parentWidget()) {
+        if (parent->layout()) {
+            parent->layout()->removeWidget(nowPlaying_);
+        }
+    }
+    if (inCenter && nowPlayingLayout_) {
+        nowPlayingLayout_->insertWidget(0, nowPlaying_, 1);
+    } else if (miniLayout_) {
+        miniLayout_->insertWidget(0, nowPlaying_, 1);
+    }
+}
+
+void MainWindow::refreshAlbumStrips()
+{
+    auto albumsFor = [this](const QString &artist) {
+        QList<AlbumStrip::Album> albums;
+        QHash<QString, int> index;
+        if (artist.isEmpty()) {
+            return albums;
+        }
+        for (const TrackRecord &track : db_.tracksForArtist(artist)) {
+            const QString key = track.album.toLower();
+            if (!index.contains(key)) {
+                AlbumStrip::Album album;
+                album.name = track.album;
+                album.year = track.year;
+                album.artPath = artForTrack(track);
+                index.insert(key, albums.size());
+                albums.append(album);
+            }
+            AlbumStrip::Album &album = albums[index.value(key)];
+            ++album.tracks;
+            if (album.year <= 0) {
+                album.year = track.year;
+            }
+            if (album.artPath.isEmpty()) {
+                album.artPath = artForTrack(track);
+            }
+        }
+        return albums;
+    };
+    QString playingArtist;
+    QString playingAlbum;
+    if (queuePos_ >= 0 && queuePos_ < order_.size()) {
+        const QueueItem &item = queue_.at(order_.at(queuePos_));
+        const TrackRecord track = item.trackId > 0 ? db_.track(item.trackId) : TrackRecord{};
+        playingArtist = track.albumArtist.isEmpty() ? (track.artist.isEmpty() ? item.artist : track.artist) : track.albumArtist;
+        playingAlbum = track.album;
+    }
+    if (playingStrip_) {
+        playingStrip_->setAlbums(albumsFor(playingArtist));
+        playingStrip_->highlightAlbum(playingAlbum);
+    }
+    if (browseStrip_) {
+        if (mode_ == ViewMode::Artist && !filter_.isEmpty()) {
+            browseStrip_->setAlbums(albumsFor(filter_));
+            browseStrip_->selectAlbum(artistAlbum_);
+            browseStrip_->highlightAlbum(playingArtist.compare(filter_, Qt::CaseInsensitive) == 0 ? playingAlbum : QString());
+        } else {
+            browseStrip_->setAlbums({});
+        }
+    }
+}
+
+void MainWindow::highlightPlayingRow()
+{
+    qint64 id = 0;
+    QString path;
+    if (queuePos_ >= 0 && queuePos_ < order_.size()) {
+        id = queue_.at(order_.at(queuePos_)).trackId;
+        path = queue_.at(order_.at(queuePos_)).path;
+    }
+    auto paint = [this, id, path](QTableWidget *table, int titleColumn, int idColumn) {
+        if (!table) {
+            return;
+        }
+        for (int row = 0; row < table->rowCount(); ++row) {
+            QTableWidgetItem *idItem = table->item(row, idColumn);
+            QTableWidgetItem *title = table->item(row, titleColumn);
+            if (!title) {
+                continue;
+            }
+            const qint64 rowId = idItem ? idItem->data(Qt::UserRole).toLongLong() : 0;
+            const QString rowPath = idItem ? idItem->data(Qt::UserRole + 2).toString() : QString();
+            const bool current = (id > 0 && rowId == id) || (!path.isEmpty() && rowPath == path);
+            QFont font = title->font();
+            font.setBold(current);
+            title->setFont(font);
+            title->setIcon(current ? style()->standardIcon(QStyle::SP_MediaPlay) : QIcon());
+            if (current && followPlayback()) {
+                scrollFollowBusy_ = true;
+                table->scrollToItem(title, QAbstractItemView::PositionAtCenter);
+                scrollFollowBusy_ = false;
+            }
+        }
+    };
+    paint(tracks_, 1, 0);
+    paint(playList_, 0, 0);
+}
+
+void MainWindow::noteUserScrolled()
+{
+    if (scrollFollowBusy_) {
+        return;
+    }
+    followPausedUntil_ = QDateTime::currentMSecsSinceEpoch() + 10000;
+}
+
+bool MainWindow::followPlayback() const
+{
+    return QDateTime::currentMSecsSinceEpoch() >= followPausedUntil_;
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    const bool viewport = (tracks_ && watched == tracks_->viewport()) || (playList_ && watched == playList_->viewport())
+        || (nav_ && watched == nav_->viewport());
+    if (viewport && (event->type() == QEvent::Wheel || event->type() == QEvent::MouseButtonPress)) {
+        noteUserScrolled();
+    }
+    if (nav_ && watched == nav_->viewport()
+        && (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::Drop)) {
+        auto *drop = static_cast<QDropEvent *>(event);
+        const QList<QUrl> urls = drop->mimeData()->urls();
+        bool playlist = false;
+        QStringList paths;
+        for (const QUrl &url : urls) {
+            const QString path = url.toLocalFile();
+            const QString suffix = QFileInfo(path).suffix().toLower();
+            if (suffix == QLatin1String("wpl") || suffix == QLatin1String("m3u") || suffix == QLatin1String("m3u8")
+                || suffix == QLatin1String("pls") || suffix == QLatin1String("zpl")) {
+                playlist = true;
+                paths.append(path);
+            }
+        }
+        if (!playlist) {
+            return QMainWindow::eventFilter(watched, event);
+        }
+        drop->acceptProposedAction();
+        if (event->type() == QEvent::Drop) {
+            importPlaylistFiles(paths, true);
+        }
+        return true;
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::rememberPathMaps(const QStringList &oldPrefixes, const QStringList &newPrefixes)
+{
+    preferences_.pathMapOld = oldPrefixes;
+    preferences_.pathMapNew = newPrefixes;
+    saveSettings();
+}
+
+void MainWindow::importPlaylistFiles(const QStringList &paths, bool interactive)
+{
+    if (!db_.isOpen() || paths.isEmpty()) {
+        return;
+    }
+    QList<LibraryTrackRef> catalog;
+    for (const TrackRecord &track : db_.allTracks()) {
+        LibraryTrackRef row;
+        row.id = track.id;
+        row.path = track.path;
+        row.title = track.title;
+        row.artist = track.artist;
+        row.album = track.album;
+        row.durationMs = track.durationMs;
+        catalog.append(row);
+    }
+    QList<PathRewrite> rewrites;
+    const int mapCount = qMin(preferences_.pathMapOld.size(), preferences_.pathMapNew.size());
+    for (int i = 0; i < mapCount; ++i) {
+        rewrites.append({preferences_.pathMapOld.at(i), preferences_.pathMapNew.at(i)});
+    }
+    QStringList suggestions;
+    for (const Database::Folder &folder : db_.folders()) {
+        suggestions.append(folder.path);
+    }
+    int imported = 0;
+    int unresolved = 0;
+    for (const QString &path : paths) {
+        const QString absolute = QFileInfo(path).absoluteFilePath();
+        if (!interactive && db_.playlistIdForSource(absolute) > 0) {
+            continue;
+        }
+        const PlaylistDocument document = readPlaylistFile(absolute);
+        if (!document.error.isEmpty() && document.entries.isEmpty()) {
+            if (interactive) {
+                QMessageBox::warning(this, QStringLiteral("Import"), document.error);
+            }
+            continue;
+        }
+        QList<ResolvedEntry> resolved = resolvePlaylist(document, absolute, catalog, rewrites, [](const QString &file) {
+            return QFileInfo::exists(file);
+        });
+        QHash<int, QString> chosen;
+        QSet<int> removed;
+        bool needsChoice = false;
+        for (const ResolvedEntry &entry : resolved) {
+            if (entry.best.confidence < 75 || entry.best.path.isEmpty()) {
+                needsChoice = true;
+            }
+        }
+        if (interactive && needsChoice) {
+            QList<RepairRow> rows;
+            for (const ResolvedEntry &entry : resolved) {
+                RepairRow row;
+                row.playlistName = document.name;
+                row.playlistFile = absolute;
+                row.sourcePath = entry.source;
+                row.title = entry.title;
+                row.artist = entry.artist;
+                row.album = entry.album;
+                row.durationSeconds = entry.durationSeconds;
+                row.chosenPath = entry.best.path;
+                row.confidence = entry.best.confidence;
+                row.reason = entry.best.reason;
+                row.candidates = entry.candidates;
+                rows.append(row);
+            }
+            PlaylistFixDialog dialog(rows, catalog, absolute, suggestions, rewrites, this);
+            if (dialog.exec() != QDialog::Accepted) {
+                continue;
+            }
+            rewrites = dialog.rewrites();
+            QStringList oldPrefixes;
+            QStringList newPrefixes;
+            for (const PathRewrite &rewrite : rewrites) {
+                oldPrefixes.append(rewrite.oldPrefix);
+                newPrefixes.append(rewrite.newPrefix);
+            }
+            rememberPathMaps(oldPrefixes, newPrefixes);
+            const QList<RepairRow> edited = dialog.rows();
+            for (int i = 0; i < edited.size(); ++i) {
+                if (edited.at(i).remove) {
+                    removed.insert(i);
+                } else if (!edited.at(i).chosenPath.isEmpty()) {
+                    chosen.insert(i, edited.at(i).chosenPath);
+                }
+            }
+        }
+        QString name = document.name;
+        QString error;
+        qint64 id = -1;
+        for (int suffix = 1; suffix < 100 && id < 0; ++suffix) {
+            error.clear();
+            const QString candidate = suffix == 1 ? name : name + QStringLiteral(" (%1)").arg(suffix);
+            id = db_.createPlaylist(candidate, &error);
+            if (id > 0) {
+                name = candidate;
+            }
+        }
+        if (id < 0) {
+            if (interactive) {
+                QMessageBox::warning(this, QStringLiteral("Import"), error);
+            }
+            continue;
+        }
+        db_.setPlaylistSource(id, absolute);
+        for (int i = 0; i < resolved.size(); ++i) {
+            if (removed.contains(i)) {
+                continue;
+            }
+            const QString file = chosen.contains(i) ? chosen.value(i) : resolved.at(i).best.path;
+            TrackRecord record = file.isEmpty() ? TrackRecord{} : db_.trackByPath(file);
+            if (record.id <= 0 && !file.isEmpty() && QFileInfo::exists(file) && isAudioPath(file)) {
+                const Tags tags = readTags(file);
+                const QFileInfo info(file);
+                record.path = info.absoluteFilePath();
+                record.title = tags.title.isEmpty() ? info.completeBaseName() : tags.title;
+                record.artist = tags.artist;
+                record.albumArtist = tags.albumArtist;
+                record.album = tags.album;
+                record.genre = tags.genre;
+                record.year = tags.year;
+                record.trackNumber = tags.trackNumber;
+                record.durationMs = tags.durationMs;
+                record.sizeBytes = info.size();
+                record.mtimeSecs = info.lastModified().toSecsSinceEpoch();
+                record.id = db_.upsertTrack(record);
+            }
+            if (record.id > 0) {
+                db_.addToPlaylist(id, record.id);
+            } else {
+                Database::PlaylistGap gap;
+                gap.sourcePath = resolved.at(i).source;
+                gap.title = resolved.at(i).title;
+                gap.artist = resolved.at(i).artist;
+                gap.album = resolved.at(i).album;
+                gap.durationSeconds = resolved.at(i).durationSeconds;
+                db_.addPlaylistGap(id, gap);
+                ++unresolved;
+            }
+        }
+        ++imported;
+    }
+    if (imported > 0) {
+        rebuildLibraryTree();
+    }
+    if (imported > 0 || interactive) {
+        setStatus(QStringLiteral("Imported %1 playlist(s), %2 unresolved").arg(imported).arg(unresolved));
+    }
+}
+
+void MainWindow::importDiscoveredPlaylists()
+{
+    if (!db_.isOpen()) {
+        return;
+    }
+    QStringList files;
+    const QStringList patterns = {QStringLiteral("*.wpl"), QStringLiteral("*.m3u"), QStringLiteral("*.m3u8"),
+                                  QStringLiteral("*.pls"), QStringLiteral("*.zpl")};
+    for (const Database::Folder &folder : db_.folders()) {
+        QDirIterator iterator(folder.path, patterns, QDir::Files, QDirIterator::Subdirectories);
+        while (iterator.hasNext()) {
+            files.append(iterator.next());
+        }
+    }
+    importPlaylistFiles(files, false);
+}
+
+void MainWindow::fixPlaylists(qint64 onlyPlaylistId)
+{
+    QList<LibraryTrackRef> catalog;
+    for (const TrackRecord &track : db_.allTracks()) {
+        LibraryTrackRef row;
+        row.id = track.id;
+        row.path = track.path;
+        row.title = track.title;
+        row.artist = track.artist;
+        row.album = track.album;
+        row.durationMs = track.durationMs;
+        catalog.append(row);
+    }
+    QList<RepairRow> rows;
+    for (const PlaylistRecord &playlist : db_.playlists()) {
+        if (onlyPlaylistId > 0 && playlist.id != onlyPlaylistId) {
+            continue;
+        }
+        for (const Database::PlaylistGap &gap : db_.playlistGaps(playlist.id)) {
+            RepairRow row;
+            row.playlistName = playlist.name;
+            row.playlistId = playlist.id;
+            row.gapId = gap.id;
+            row.sourcePath = gap.sourcePath;
+            row.title = gap.title;
+            row.artist = gap.artist;
+            row.album = gap.album;
+            row.durationSeconds = gap.durationSeconds;
+            rows.append(row);
+        }
+        for (const PlaylistItemRecord &item : db_.playlistItems(playlist.id)) {
+            if (item.track.path.isEmpty() || QFileInfo::exists(item.track.path)) {
+                continue;
+            }
+            RepairRow row;
+            row.playlistName = playlist.name;
+            row.playlistId = playlist.id;
+            row.itemId = item.itemId;
+            row.sourcePath = item.track.path;
+            row.title = item.track.title;
+            row.artist = item.track.artist;
+            row.album = item.track.album;
+            row.durationSeconds = item.track.durationMs > 0 ? static_cast<int>(item.track.durationMs / 1000) : -1;
+            rows.append(row);
+        }
+    }
+    if (rows.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("Fix playlists"), QStringLiteral("No broken playlist entries were found."));
+        return;
+    }
+    QStringList suggestions;
+    for (const Database::Folder &folder : db_.folders()) {
+        suggestions.append(folder.path);
+    }
+    QList<PathRewrite> rewrites;
+    const int mapCount = qMin(preferences_.pathMapOld.size(), preferences_.pathMapNew.size());
+    for (int i = 0; i < mapCount; ++i) {
+        rewrites.append({preferences_.pathMapOld.at(i), preferences_.pathMapNew.at(i)});
+    }
+    PlaylistFixDialog dialog(rows, catalog, suggestions.isEmpty() ? QString() : suggestions.first(), suggestions, rewrites, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    QStringList oldPrefixes;
+    QStringList newPrefixes;
+    for (const PathRewrite &rewrite : dialog.rewrites()) {
+        oldPrefixes.append(rewrite.oldPrefix);
+        newPrefixes.append(rewrite.newPrefix);
+    }
+    rememberPathMaps(oldPrefixes, newPrefixes);
+    int fixed = 0;
+    int dropped = 0;
+    for (const RepairRow &row : dialog.rows()) {
+        if (row.remove) {
+            if (row.gapId > 0) {
+                db_.removePlaylistGap(row.gapId);
+            } else if (row.itemId > 0) {
+                db_.removePlaylistItem(row.itemId);
+            }
+            ++dropped;
+            continue;
+        }
+        if (row.chosenPath.isEmpty() || !QFileInfo::exists(row.chosenPath)) {
+            continue;
+        }
+        TrackRecord record = db_.trackByPath(row.chosenPath);
+        if (record.id <= 0 && isAudioPath(row.chosenPath)) {
+            const QFileInfo info(row.chosenPath);
+            const Tags tags = readTags(row.chosenPath);
+            record.path = info.absoluteFilePath();
+            record.title = tags.title.isEmpty() ? info.completeBaseName() : tags.title;
+            record.artist = tags.artist;
+            record.album = tags.album;
+            record.durationMs = tags.durationMs;
+            record.sizeBytes = info.size();
+            record.mtimeSecs = info.lastModified().toSecsSinceEpoch();
+            record.id = db_.upsertTrack(record);
+        }
+        if (record.id <= 0) {
+            continue;
+        }
+        if (row.gapId > 0) {
+            db_.removePlaylistGap(row.gapId);
+        } else if (row.itemId > 0) {
+            db_.removePlaylistItem(row.itemId);
+        }
+        db_.addToPlaylist(row.playlistId, record.id);
+        ++fixed;
+    }
+    rebuildLibraryTree();
+    QMessageBox::information(this, QStringLiteral("Fix playlists"),
+                             QStringLiteral("Updated %1 entries. Removed %2 entries. No music files were deleted.").arg(fixed).arg(dropped));
+}
+
 void MainWindow::showNowPlaying()
 {
+    libraryFillsCenter_ = false;
     nowPlayingActive_ = true;
-    centerStack_->setCurrentWidget(nowPlaying_);
+    placePlayer(true);
+    placeBrowsing(false);
+    if (centerStack_ && nowPlayingPage_) {
+        centerStack_->setCurrentWidget(nowPlayingPage_);
+    }
+    if (fullNowPlaying_) {
+        fullNowPlaying_->hide();
+    }
+    if (miniSlot_) {
+        miniSlot_->hide();
+    }
+    if (nowTitle_) {
+        nowTitle_->hide();
+        nowArtist_->hide();
+        nowAlbum_->hide();
+        miniProgress_->hide();
+    }
+    if (nowPlayingCover_) {
+        nowPlayingCover_->show();
+    }
+    if (infoScroll_) {
+        infoScroll_->setVisible(trackInfoToggle_ && trackInfoToggle_->isChecked());
+    }
+    if (trackInfoToggle_) {
+        trackInfoToggle_->show();
+    }
+    if (nowPlaying_) {
+        nowPlaying_->setMinimumHeight(120);
+        nowPlaying_->setMaximumHeight(QWIDGETSIZE_MAX);
+    }
     header_->setText(nowPlayingTitle_.isEmpty() ? QStringLiteral("Now Playing") : nowPlayingTitle_);
     updateSearchChrome();
+    refreshAlbumStrips();
+    highlightPlayingRow();
     filterSideLists();
 }
 
 void MainWindow::showLibrary()
 {
+    libraryFillsCenter_ = true;
     nowPlayingActive_ = false;
-    centerStack_->setCurrentIndex(0);
+    placePlayer(false);
+    placeBrowsing(true);
+    if (centerStack_ && libraryPage_) {
+        centerStack_->setCurrentWidget(libraryPage_);
+    }
+    if (sideTabs_) {
+        sideTabs_->setCurrentIndex(0);
+    }
+    if (fullNowPlaying_) {
+        fullNowPlaying_->show();
+    }
+    if (miniSlot_) {
+        miniSlot_->show();
+    }
+    if (nowTitle_) {
+        nowTitle_->show();
+        nowArtist_->show();
+        nowAlbum_->show();
+        miniProgress_->show();
+    }
+    if (nowPlayingCover_) {
+        nowPlayingCover_->hide();
+    }
+    if (infoScroll_) {
+        infoScroll_->hide();
+    }
+    if (trackInfoToggle_) {
+        trackInfoToggle_->hide();
+    }
+    if (nowPlaying_) {
+        nowPlaying_->setMinimumHeight(140);
+        nowPlaying_->setMaximumHeight(200);
+    }
+    header_->setText(QStringLiteral("Library"));
     updateSearchChrome();
     reloadTracks();
+    highlightPlayingRow();
 }
 
 void MainWindow::onNavChanged()
 {
-    nowPlayingActive_ = false;
-    if (centerStack_) {
-        centerStack_->setCurrentIndex(0);
-    }
     QTreeWidgetItem *item = nav_->currentItem();
     if (!item) {
         return;
     }
     const QString role = item->data(0, Qt::UserRole).toString();
+    navRole_ = role;
+    artistAlbum_.clear();
+    if (search_ && searchScope_ && searchScope_->currentIndex() == 0 && !search_->text().isEmpty()) {
+        search_->blockSignals(true);
+        search_->clear();
+        search_->blockSignals(false);
+    }
     if (role == QLatin1String("artist")) {
         mode_ = ViewMode::Artist;
         filter_ = item->data(0, Qt::UserRole + 1).toString();
+    } else if (role == QLatin1String("artists")) {
+        mode_ = ViewMode::All;
+        filter_.clear();
     } else if (role == QLatin1String("album")) {
         mode_ = ViewMode::Album;
         filter_ = item->data(0, Qt::UserRole + 1).toString();
@@ -1939,11 +2630,12 @@ void MainWindow::onNavChanged()
 
 void MainWindow::onSearchChanged(const QString &)
 {
-    if (librarySearchActive() && nowPlayingActive_) {
-        showLibrary();
-    } else {
-        reloadTracks();
+    if (filterChip_ && search_) {
+        const QString text = search_->text().trimmed();
+        filterChip_->setVisible(!text.isEmpty() && searchScope_ && searchScope_->currentIndex() == 0);
+        filterChip_->setText(QStringLiteral("Filter: %1  ×").arg(text));
     }
+    reloadTracks();
     updateSearchChrome();
 }
 
@@ -2053,7 +2745,6 @@ void MainWindow::playCurrent()
         }
         nowPlaying_->setAlbumArt(cover);
     }
-    showNowPlaying();
     QPixmap playing;
     const QString sideArt = item.trackId > 0 ? artForTrack(db_.track(item.trackId)) : QString();
     if (!sideArt.isEmpty()) {
@@ -2069,6 +2760,14 @@ void MainWindow::playCurrent()
     refreshTrackInfo();
     refreshCover();
     refillPlayList();
+    if (nowTitle_) {
+        const TrackRecord track = item.trackId > 0 ? db_.track(item.trackId) : TrackRecord{};
+        nowTitle_->setText(item.title);
+        nowArtist_->setText(item.artist);
+        nowAlbum_->setText(track.album);
+    }
+    refreshAlbumStrips();
+    highlightPlayingRow();
 }
 
 void MainWindow::refillPlayList()
@@ -2297,7 +2996,6 @@ void MainWindow::onPlayerError(const QString &message)
         qWarning("Video failed. Continuing with the audio file.");
         player_->playFile(audio);
     }
-    showNowPlaying();
 }
 
 void MainWindow::playLocalFile(const QString &path)
@@ -2317,6 +3015,9 @@ void MainWindow::onPosition(qint64 position, qint64 duration)
 {
     positionMs_ = position;
     transport_->setPosition(position, duration);
+    if (miniProgress_) {
+        miniProgress_->setValue(duration > 0 ? static_cast<int>(position * 1000 / duration) : 0);
+    }
 }
 
 void MainWindow::onState(int state)
@@ -2419,59 +3120,13 @@ void MainWindow::createPlaylist()
 
 void MainWindow::importPlaylist()
 {
-    const QString path = QFileDialog::getOpenFileName(
-        this, QStringLiteral("Import playlist"), QString(), QStringLiteral("Playlists (*.wpl *.m3u *.m3u8)"));
-    if (path.isEmpty()) {
+    const QStringList paths = QFileDialog::getOpenFileNames(
+        this, QStringLiteral("Import playlist"), QString(),
+        QStringLiteral("Playlists (*.wpl *.m3u *.m3u8 *.pls *.zpl)"));
+    if (paths.isEmpty()) {
         return;
     }
-    const PlaylistDocument document = readPlaylistFile(path);
-    if (!document.error.isEmpty() && document.entries.isEmpty()) {
-        QMessageBox::warning(this, QStringLiteral("Import"), document.error);
-        return;
-    }
-    QString name = document.name;
-    QString error;
-    qint64 id = -1;
-    for (int suffix = 1; suffix < 100 && id < 0; ++suffix) {
-        error.clear();
-        const QString candidate = suffix == 1 ? name : name + QStringLiteral(" (%1)").arg(suffix);
-        id = db_.createPlaylist(candidate, &error);
-        if (id > 0) {
-            name = candidate;
-        }
-    }
-    if (id < 0) {
-        QMessageBox::warning(this, QStringLiteral("Import"), error);
-        return;
-    }
-    int missing = 0;
-    for (const PlaylistEntry &entry : document.entries) {
-        TrackRecord record = db_.trackByPath(entry.path);
-        if (record.id <= 0 && QFileInfo::exists(entry.path)) {
-            const Tags tags = readTags(entry.path);
-            const QFileInfo info(entry.path);
-            record.path = info.absoluteFilePath();
-            record.title = tags.title.isEmpty() ? info.completeBaseName() : tags.title;
-            record.artist = tags.artist;
-            record.album = tags.album;
-            record.albumArtist = tags.albumArtist;
-            record.genre = tags.genre;
-            record.year = tags.year;
-            record.trackNumber = tags.trackNumber;
-            record.durationMs = tags.durationMs;
-            record.sizeBytes = info.size();
-            record.mtimeSecs = info.lastModified().toSecsSinceEpoch();
-            record.artworkPath = artworkFile(tags.picture);
-            record.id = db_.upsertTrack(record);
-        }
-        if (record.id > 0) {
-            db_.addToPlaylist(id, record.id);
-        } else {
-            ++missing;
-        }
-    }
-    rebuildLibraryTree();
-    setStatus(QStringLiteral("Imported %1").arg(name) + (missing ? QStringLiteral(", %1 missing").arg(missing) : QString()));
+    importPlaylistFiles(paths, true);
 }
 
 void MainWindow::exportPlaylist()
@@ -3605,7 +4260,6 @@ void MainWindow::stepVisualization(int delta)
     int index = static_cast<int>(nowPlaying_->style()) + delta;
     index = (index % count + count) % count;
     applyVisualization(index);
-    showNowPlaying();
 }
 
 void MainWindow::toggleFullScreen()

@@ -17,10 +17,33 @@ library layout. It scans folders of audio files, stores the library in SQLite,
 plays common audio formats through GStreamer, and copies music to a USB mass-storage
 device using Windows Media Player's folder layout and sync relationship rules.
 .PP
-The window carries the Zwiegnet arch logo and a blue library chrome. It has a menu bar (File, View, Play, Tools, Help), a navigation pane
-(Library, Music, Artist, Album, Genre, Playlists, and connected devices), a
-track list, a list pane with Play, Burn, Sync, and Rip tabs, and a playback bar
-(play/pause, stop, previous, next, seek, volume, shuffle, and repeat).
+The window carries the Zwiegnet arch logo and a blue library chrome. The center
+page is what's playing: the visualization or video, the song, and a horizontal
+row of that artist's album covers. The left pane is the library (Artist, Album,
+Genre, Folders, Pictures, Videos, Playlists, and Devices) and, unless
+.B View > Library
+fills the center, the track list. The right pane is
+.B Now Playing
+(the queue and track info, or a mini player with progress when the library
+fills the center), plus Burn, Sync, and Rip.
+A first run with no monitored folders watches
+.B ~/Music
+and
+.B /data/Music
+when that directory exists. Pictures stay on the XDG Pictures folder and Videos
+on the top level of the XDG Videos folder.
+The library database is
+.B $XDG_DATA_HOME/lmp/library.db
+and is not discarded because a column is missing. File > Import playlist reads
+.BR .wpl ,
+.BR .m3u ,
+.BR .m3u8 ,
+.BR .pls ,
+and
+.B .zpl
+files, including Windows paths. Tools > Fix playlists rewrites those paths
+after a folder is chosen in the desktop file dialog. Music files are not deleted.
+.PP
 The header has a search box at the right, beside the view title. It is visible
 on every view. Typing filters that view as you go (the open artist, album,
 genre, playlist, pictures, videos, device, Now Playing queue, or the Burn,

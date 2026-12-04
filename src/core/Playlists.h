@@ -9,7 +9,10 @@ namespace lmp {
 
 struct PlaylistEntry {
     QString path;
+    QString source;
     QString title;
+    QString artist;
+    QString album;
     int durationSeconds = -1;
 };
 

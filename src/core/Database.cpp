@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QHash>
 #include <QFileInfo>
 #include <QSet>
 #include <QSqlError>
@@ -54,16 +55,18 @@ bool Database::exec(QSqlQuery &query, QString *error) const
 
 namespace {
 
-bool databaseErrorIsCorrupt(const QString &error)
+} // namespace
+
+bool libraryFileErrorIsCorrupt(const QString &error)
 {
     const QString text = error.toLower();
     return text.contains(QStringLiteral("not a database"))
         || text.contains(QStringLiteral("malformed"))
         || text.contains(QStringLiteral("corrupt"))
-        || text.contains(QStringLiteral("disk image"))
-        || text.contains(QStringLiteral("no such"))
-        || text.contains(QStringLiteral("syntax error"));
+        || text.contains(QStringLiteral("disk image"));
 }
+
+namespace {
 
 } // namespace
 
@@ -75,7 +78,7 @@ bool Database::open(const QString &filePath, QString *error)
     }
     // A missing driver or a directory we cannot create is not a bad file.
     // Only a corrupt or incompatible database is moved aside.
-    if (!QFile::exists(filePath) || !databaseErrorIsCorrupt(firstError)) {
+    if (!QFile::exists(filePath) || !libraryFileErrorIsCorrupt(firstError)) {
         if (error) {
             *error = firstError;
         }
@@ -133,7 +136,14 @@ bool Database::openFresh(const QString &filePath, QString *error)
         " duration_ms INTEGER, size_bytes INTEGER, mtime INTEGER, bitrate INTEGER,"
         " artwork_path TEXT, composer TEXT, missing INTEGER NOT NULL DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS playlists ("
-        " id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL)",
+        " id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, source_file TEXT)",
+        "CREATE TABLE IF NOT EXISTS playlist_gaps ("
+        " id INTEGER PRIMARY KEY,"
+        " playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,"
+        " position INTEGER NOT NULL,"
+        " source_path TEXT NOT NULL,"
+        " title TEXT, artist TEXT, album TEXT,"
+        " duration_seconds INTEGER NOT NULL DEFAULT -1)",
         "CREATE TABLE IF NOT EXISTS playlist_items ("
         " id INTEGER PRIMARY KEY,"
         " playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,"
@@ -248,6 +258,19 @@ bool Database::openFresh(const QString &filePath, QString *error)
         }
         return false;
     }
+    QSet<QString> playlistColumns;
+    if (query.exec(QStringLiteral("PRAGMA table_info(playlists)"))) {
+        while (query.next()) {
+            playlistColumns.insert(query.value(1).toString());
+        }
+    }
+    if (!playlistColumns.contains(QStringLiteral("source_file"))
+        && !query.exec(QStringLiteral("ALTER TABLE playlists ADD COLUMN source_file TEXT"))) {
+        if (error) {
+            *error = query.lastError().text();
+        }
+        return false;
+    }
     for (const auto &column : added) {
         if (deviceColumns.contains(column.first)) {
             continue;
@@ -338,7 +361,10 @@ qint64 Database::upsertTrack(const TrackRecord &track)
         " album_artist = excluded.album_artist, album = excluded.album, genre = excluded.genre,"
         " year = excluded.year, track_number = excluded.track_number, disc_number = excluded.disc_number,"
         " duration_ms = excluded.duration_ms, size_bytes = excluded.size_bytes, mtime = excluded.mtime,"
-        " bitrate = excluded.bitrate, artwork_path = excluded.artwork_path, composer = excluded.composer, missing = 0"));
+        " bitrate = excluded.bitrate,"
+        " artwork_path = CASE WHEN excluded.artwork_path IS NOT NULL AND excluded.artwork_path != ''"
+        " THEN excluded.artwork_path ELSE tracks.artwork_path END,"
+        " composer = excluded.composer, missing = 0"));
     query.addBindValue(track.folderId > 0 ? QVariant(track.folderId) : QVariant());
     query.addBindValue(track.path);
     query.addBindValue(track.title);
@@ -565,7 +591,9 @@ QList<TrackRecord> Database::allTracks() const
 
 QList<TrackRecord> Database::tracksForArtist(const QString &name) const
 {
-    return tracksWhere(QStringLiteral("(artist = ? OR album_artist = ?) ORDER BY album, disc_number, track_number, title"),
+    return tracksWhere(QStringLiteral(
+                           "(artist = ? COLLATE NOCASE OR album_artist = ? COLLATE NOCASE)"
+                           " ORDER BY album, disc_number, track_number, title"),
                        {name, name});
 }
 
@@ -740,17 +768,37 @@ bool Database::syncFolder(qint64 folderId, const QList<TrackRecord> &tracks)
     if (!QFileInfo::exists(lookup.value(0).toString())) {
         return false;
     }
+    QSqlQuery current(db_);
+    current.prepare(QStringLiteral("SELECT path, mtime, size_bytes FROM tracks WHERE folder_id = ?"));
+    current.addBindValue(folderId);
+    if (!current.exec()) {
+        return false;
+    }
+    QHash<QString, QPair<qint64, qint64>> unchanged;
+    int existingCount = 0;
+    while (current.next()) {
+        ++existingCount;
+        unchanged.insert(current.value(0).toString(),
+                         qMakePair(current.value(1).toLongLong(), current.value(2).toLongLong()));
+    }
+    if (tracks.isEmpty() && existingCount > 0) {
+        return true;
+    }
     if (!db_.transaction()) {
         return false;
     }
     QStringList keep;
     for (TrackRecord track : tracks) {
         track.folderId = folderId;
+        keep.append(track.path);
+        const auto found = unchanged.constFind(track.path);
+        if (found != unchanged.cend() && found->first == track.mtimeSecs && found->second == track.sizeBytes) {
+            continue;
+        }
         if (upsertTrack(track) < 0) {
             db_.rollback();
             return false;
         }
-        keep.append(track.path);
     }
     QSqlQuery existing(db_);
     existing.prepare(QStringLiteral("SELECT id, path FROM tracks WHERE folder_id = ?"));
@@ -1208,6 +1256,103 @@ bool Database::noteArtFailure(qint64 trackId, const QString &albumArtist, const 
     query.addBindValue(albumArtist);
     query.addBindValue(album);
     return query.exec();
+}
+
+bool Database::setPlaylistSource(qint64 id, const QString &filePath)
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral("UPDATE playlists SET source_file = ? WHERE id = ?"));
+    query.addBindValue(filePath);
+    query.addBindValue(id);
+    return query.exec();
+}
+
+qint64 Database::playlistIdForSource(const QString &filePath) const
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral("SELECT id FROM playlists WHERE source_file = ?"));
+    query.addBindValue(filePath);
+    if (!query.exec() || !query.next()) {
+        return -1;
+    }
+    return query.value(0).toLongLong();
+}
+
+bool Database::addPlaylistGap(qint64 playlistId, const PlaylistGap &gap)
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral(
+        "SELECT COALESCE(MAX(position), -1) FROM ("
+        " SELECT position FROM playlist_items WHERE playlist_id = ?"
+        " UNION ALL SELECT position FROM playlist_gaps WHERE playlist_id = ?)"));
+    query.addBindValue(playlistId);
+    query.addBindValue(playlistId);
+    if (!query.exec() || !query.next()) {
+        return false;
+    }
+    const int position = query.value(0).toInt() + 1;
+    query.prepare(QStringLiteral(
+        "INSERT INTO playlist_gaps(playlist_id, position, source_path, title, artist, album, duration_seconds)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)"));
+    query.addBindValue(playlistId);
+    query.addBindValue(position);
+    query.addBindValue(gap.sourcePath);
+    query.addBindValue(gap.title);
+    query.addBindValue(gap.artist);
+    query.addBindValue(gap.album);
+    query.addBindValue(gap.durationSeconds);
+    return query.exec();
+}
+
+QList<Database::PlaylistGap> Database::playlistGaps(qint64 playlistId) const
+{
+    QList<PlaylistGap> rows;
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral(
+        "SELECT id, playlist_id, position, source_path, title, artist, album, duration_seconds"
+        " FROM playlist_gaps WHERE playlist_id = ? ORDER BY position"));
+    query.addBindValue(playlistId);
+    if (!query.exec()) {
+        return rows;
+    }
+    while (query.next()) {
+        PlaylistGap gap;
+        gap.id = query.value(0).toLongLong();
+        gap.playlistId = query.value(1).toLongLong();
+        gap.position = query.value(2).toInt();
+        gap.sourcePath = query.value(3).toString();
+        gap.title = query.value(4).toString();
+        gap.artist = query.value(5).toString();
+        gap.album = query.value(6).toString();
+        gap.durationSeconds = query.value(7).toInt();
+        rows.append(gap);
+    }
+    return rows;
+}
+
+bool Database::removePlaylistGap(qint64 id)
+{
+    QSqlQuery query(db_);
+    query.prepare(QStringLiteral("DELETE FROM playlist_gaps WHERE id = ?"));
+    query.addBindValue(id);
+    return query.exec();
+}
+
+bool Database::clearPlaylistEntries(qint64 playlistId)
+{
+    QSqlQuery query(db_);
+    db_.transaction();
+    query.prepare(QStringLiteral("DELETE FROM playlist_items WHERE playlist_id = ?"));
+    query.addBindValue(playlistId);
+    if (!query.exec()) {
+        db_.rollback();
+        return false;
+    }
+    query.prepare(QStringLiteral("DELETE FROM playlist_gaps WHERE playlist_id = ?"));
+    query.addBindValue(playlistId);
+    const bool ok = query.exec();
+    ok ? db_.commit() : db_.rollback();
+    return ok;
 }
 
 int Database::playCount(qint64 trackId) const

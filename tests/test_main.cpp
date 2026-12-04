@@ -13,6 +13,7 @@
 #include "Manifest.h"
 #include "Naming.h"
 #include "Paths.h"
+#include "PlaylistResolve.h"
 #include "Playlists.h"
 #include "Scanner.h"
 #include "Search.h"
@@ -1850,6 +1851,108 @@ private slots:
     }
 };
 
+class TestLibraryPersistence : public QObject {
+    Q_OBJECT
+private slots:
+    void folderAndTracksSurviveReopen()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString dbPath = dir.path() + QStringLiteral("/library.db");
+        const QString song = dir.path() + QStringLiteral("/Song.mp3");
+        QFile file(song);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("audio");
+        file.close();
+        {
+            lmp::Database db;
+            QString error;
+            QVERIFY2(db.open(dbPath, &error), qPrintable(error));
+            const qint64 folder = db.addFolder(dir.path());
+            QVERIFY(folder > 0);
+            lmp::TrackRecord track;
+            track.folderId = folder;
+            track.path = song;
+            track.title = QStringLiteral("Song");
+            track.artist = QStringLiteral("brett");
+            track.albumArtist = QStringLiteral("Brett");
+            track.album = QStringLiteral("Gold");
+            track.mtimeSecs = 10;
+            track.sizeBytes = 5;
+            QVERIFY(db.upsertTrack(track) > 0);
+            QString playlistError;
+            const qint64 playlist = db.createPlaylist(QStringLiteral("Road"), &playlistError);
+            QVERIFY(playlist > 0);
+            QVERIFY(db.addToPlaylist(playlist, db.trackByPath(song).id));
+            lmp::Database::PlaylistGap gap;
+            gap.sourcePath = QStringLiteral("C:/Music/Missing.mp3");
+            gap.title = QStringLiteral("Missing");
+            QVERIFY(db.addPlaylistGap(playlist, gap));
+        }
+        lmp::Database again;
+        QString error;
+        QVERIFY2(again.open(dbPath, &error), qPrintable(error));
+        QCOMPARE(again.folders().size(), 1);
+        QCOMPARE(again.allTracks().size(), 1);
+        QCOMPARE(again.tracksForArtist(QStringLiteral("BRETT")).size(), 1);
+        QCOMPARE(again.playlists().size(), 1);
+        QCOMPARE(again.playlistItems(again.playlists().first().id).size(), 1);
+        QCOMPARE(again.playlistGaps(again.playlists().first().id).size(), 1);
+        QVERIFY(again.syncFolder(again.folders().first().id, {}));
+        QCOMPARE(again.allTracks().size(), 1);
+        QVERIFY(!lmp::libraryFileErrorIsCorrupt(QStringLiteral("no such column: play_count")));
+        QVERIFY(lmp::libraryFileErrorIsCorrupt(QStringLiteral("file is not a database")));
+    }
+
+    void windowsWplResolvesWithoutAHardCodedHome()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString song = dir.path() + QStringLiteral("/Artist/Album/01 Song.mp3");
+        QVERIFY(QDir().mkpath(QFileInfo(song).absolutePath()));
+        QFile audio(song);
+        QVERIFY(audio.open(QIODevice::WriteOnly));
+        audio.write("x");
+        audio.close();
+        const QString playlistDir = dir.path() + QStringLiteral("/Playlists");
+        QVERIFY(QDir().mkpath(playlistDir));
+        const QString wpl = playlistDir + QStringLiteral("/Mix.wpl");
+        QFile file(wpl);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("<?wpl version=\"1.0\"?><smil><body><seq>"
+                   "<media src=\"C:\\Listener\\Music\\Artist\\Album\\01 Song.mp3\"/>"
+                   "<media src=\"\\\\nas\\share\\Artist\\Album\\01 Song.mp3\"/>"
+                   "<media src=\"..\\Artist\\Album\\01 Song.wma\"/>"
+                   "<media src=\"C:\\Listener\\Music\\A &amp; B\\O&apos;Brien.mp3\" trackTitle=\"O'Brien\" trackArtist=\"A &amp; B\"/>"
+                   "</seq></body></smil>");
+        file.close();
+        const lmp::PlaylistDocument document = lmp::readPlaylistFile(wpl);
+        QCOMPARE(document.entries.size(), 4);
+        lmp::LibraryTrackRef library;
+        library.id = 7;
+        library.path = song;
+        library.title = QStringLiteral("Song");
+        library.artist = QStringLiteral("Artist");
+        library.album = QStringLiteral("Album");
+        library.durationMs = 180000;
+        const auto resolved = lmp::resolvePlaylist(document, wpl, {library}, {}, [](const QString &path) {
+            return QFileInfo::exists(path);
+        });
+        QCOMPARE(resolved.size(), 4);
+        QVERIFY2(resolved.at(0).best.path.endsWith(QStringLiteral("01 Song.mp3")), qPrintable(resolved.at(0).best.reason));
+        QVERIFY(resolved.at(0).best.confidence >= 75);
+        QVERIFY(resolved.at(1).best.confidence >= 75);
+        QCOMPARE(QFileInfo(resolved.at(2).best.path).absoluteFilePath(), QFileInfo(song).absoluteFilePath());
+        QVERIFY(resolved.at(3).source.contains(QStringLiteral("O'Brien")) || resolved.at(3).normalized.contains(QStringLiteral("O'Brien")));
+        const QString prefix = lmp::longestCommonPathPrefix({resolved.at(0).normalized, resolved.at(3).normalized});
+        QVERIFY2(prefix.contains(QStringLiteral("Listener/Music"), Qt::CaseInsensitive), qPrintable(prefix));
+        const QString rewritten = lmp::applyRewrites(resolved.at(0).normalized, {{prefix, dir.path()}});
+        QVERIFY2(QFileInfo(rewritten).absoluteFilePath() == QFileInfo(song).absoluteFilePath()
+                     || rewritten.endsWith(QStringLiteral("Artist/Album/01 Song.mp3")),
+                 qPrintable(rewritten));
+    }
+};
+
 int main(int argc, char **argv)
 {
     // Qt 6.10 refuses QSqlDatabase unless a QCoreApplication already exists.
@@ -1891,6 +1994,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&secondLaunch, argc, argv);
     TestSession session;
     status |= QTest::qExec(&session, argc, argv);
+    TestLibraryPersistence persistence;
+    status |= QTest::qExec(&persistence, argc, argv);
     return status;
 }
 
