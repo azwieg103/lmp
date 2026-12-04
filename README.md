@@ -33,7 +33,7 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 
 ## Features
 
-- Library folders are scanned for MP3, FLAC, Ogg Vorbis, Opus, M4A/AAC, MP4 audio, WMA, and WAV.
+- The header search box sits at the top right, next to the view title, on every view. Typing filters the current view immediately: Music, Artist, Album, Genre, a playlist, Pictures, Videos, a device, Now Playing, and the Burn, Sync, or Rip list that is open. Choose **Library** in the box beside it to search the whole music library. Ctrl+F focuses the box.
 - Pictures and Videos sit in the navigation pane. Pictures reads the XDG Pictures folder (`~/Pictures` unless you choose another). Videos reads the XDG Videos folder and, unless **Include video subfolders** is on, only the top level. Double-click a picture for a viewer and slideshow. Double-click a video to play it in Now Playing. Video frames are drawn into that view with a GStreamer appsink, which does not need an X11 window handle, so it works on a KDE Wayland session. If the frame sink cannot be created, Now Playing stays on the visualizer. Neither view deletes or rewrites those files.
 - Tags stored: title, artist, album artist, album, genre, year, track number, disc number, duration, and embedded artwork.
 - Missing covers can be filled from MusicBrainz and the Cover Art Archive. See below.

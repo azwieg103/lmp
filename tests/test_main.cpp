@@ -14,6 +14,7 @@
 #include "Paths.h"
 #include "Playlists.h"
 #include "Scanner.h"
+#include "Search.h"
 #include "SyncExecute.h"
 #include "SyncPlan.h"
 #include "TagReader.h"
@@ -1645,6 +1646,20 @@ private slots:
     }
 };
 
+class TestSearch : public QObject {
+    Q_OBJECT
+private slots:
+    void matchesEveryWordAcrossFields()
+    {
+        QVERIFY(lmp::matchesQuery({QStringLiteral("So What"), QStringLiteral("Miles Davis")}, QString()));
+        QVERIFY(lmp::matchesQuery({QStringLiteral("So What"), QStringLiteral("Miles Davis")}, QStringLiteral("  ")));
+        QVERIFY(lmp::matchesQuery({QStringLiteral("So What"), QStringLiteral("Miles Davis")}, QStringLiteral("miles")));
+        QVERIFY(lmp::matchesQuery({QStringLiteral("So What"), QStringLiteral("Miles Davis")}, QStringLiteral("WHAT miles")));
+        QVERIFY(!lmp::matchesQuery({QStringLiteral("So What"), QStringLiteral("Miles Davis")}, QStringLiteral("coltrane")));
+        QVERIFY(!lmp::matchesQuery({QStringLiteral("Freddie Freeloader")}, QStringLiteral("freddie blue")));
+    }
+};
+
 int main(int argc, char **argv)
 {
     // Qt 6.10 refuses QSqlDatabase unless a QCoreApplication already exists.
@@ -1678,6 +1693,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&metadata, argc, argv);
     TestMediaLibrary mediaLibrary;
     status |= QTest::qExec(&mediaLibrary, argc, argv);
+    TestSearch search;
+    status |= QTest::qExec(&search, argc, argv);
     return status;
 }
 

@@ -97,6 +97,7 @@ fi
 - Update wrong or missing album and track info from MusicBrainz, with a review list and undo.
 - Add Pictures and Videos libraries. Videos stay at the top of the folder unless subfolders are enabled.
 - Restyle the application icon from the Zwiegnet arch onto the player blue, through 512px and SVG.
+- Add a header search box that filters the current view, with a Library scope for the whole collection.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.1.0-1
 - Look up missing album covers from MusicBrainz and the Cover Art Archive.
 - Brand the player with the Zwiegnet logo and a cohesive blue chrome.

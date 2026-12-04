@@ -14,6 +14,7 @@
 #include "Paths.h"
 #include "PlaybackEngine.h"
 #include "Playlists.h"
+#include "Search.h"
 #include "SyncExecute.h"
 #include "SyncPlan.h"
 #include "TagReader.h"
@@ -114,6 +115,14 @@ QString theme()
         " gridline-color: #1d4d8c; selection-background-color: #1e6fd4; selection-color: white; }"
         "QHeaderView::section { background: #0e3a78; color: #e8eef8; padding: 4px; border: none; }"
         "QLineEdit, QComboBox { background: #0a2754; color: white; border: 1px solid #1e6fd4; padding: 4px; }"
+        "#librarySearch { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #8ec2ff, stop:0.14 #3d8eef, stop:0.48 #1456a8, stop:1 #0a2754);"
+        " color: #f4f7fb; border: 1px solid #d6e8ff; border-radius: 13px; padding: 4px 12px; min-height: 20px;"
+        " selection-background-color: #11E365; selection-color: #071833; }"
+        "#librarySearch:focus { border: 1px solid #11E365; }"
+        "#searchScope { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4b97ef, stop:0.45 #1456a8, stop:1 #0a2754);"
+        " color: white; border: 1px solid #d6e8ff; border-radius: 11px; padding: 4px 8px; min-height: 20px; }"
+        "#searchScope::drop-down { border: none; width: 16px; }"
+        "#searchScope QAbstractItemView { background: #0e3a78; color: white; selection-background-color: #1e6fd4; selection-color: white; }"
         "QTabWidget::pane { background: #12386e; border: 1px solid #1d4d8c; }"
         "QTabBar::tab { background: #0e3a78; color: #d6e4f5; padding: 7px 16px; }"
         "QTabBar::tab:selected { background: #1e6fd4; color: white; }"
@@ -136,6 +145,22 @@ QString formatClock(qint64 ms)
     }
     const qint64 seconds = ms / 1000;
     return QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0'));
+}
+
+void filterTableRows(QTableWidget *table, const QString &query)
+{
+    if (!table) {
+        return;
+    }
+    for (int row = 0; row < table->rowCount(); ++row) {
+        QStringList fields;
+        for (int column = 0; column < table->columnCount(); ++column) {
+            if (const QTableWidgetItem *item = table->item(row, column)) {
+                fields.append(item->text());
+            }
+        }
+        table->setRowHidden(row, !matchesQuery(fields, query));
+    }
 }
 
 QString formatBytes(qint64 bytes)
@@ -486,10 +511,22 @@ void MainWindow::buildUi()
     headerLayout->addSpacing(18);
     headerLayout->addWidget(header_);
     headerLayout->addStretch(1);
-    setWindowIcon(QIcon(zwiegnetMark(64)));
-    search_ = new QLineEdit(this);
-    search_->setPlaceholderText(QStringLiteral("Search library"));
+    searchScope_ = new QComboBox(headerBar);
+    searchScope_->setObjectName(QStringLiteral("searchScope"));
+    searchScope_->addItem(QStringLiteral("This view"));
+    searchScope_->addItem(QStringLiteral("Library"));
+    searchScope_->setFixedWidth(118);
+    searchScope_->setToolTip(QStringLiteral("Search this view, or the whole music library"));
+    search_ = new QLineEdit(headerBar);
+    search_->setObjectName(QStringLiteral("librarySearch"));
+    search_->setPlaceholderText(QStringLiteral("Search"));
     search_->setClearButtonEnabled(true);
+    search_->setFixedWidth(250);
+    search_->setToolTip(QStringLiteral("Filter the current view as you type. Choose Library to search every song."));
+    headerLayout->addWidget(searchScope_);
+    headerLayout->addSpacing(6);
+    headerLayout->addWidget(search_);
+    setWindowIcon(QIcon(zwiegnetMark(64)));
     emptyLabel_ = new QLabel(QStringLiteral("No music in the library. Use File → Add folder to library."), this);
     emptyLabel_->setWordWrap(true);
     emptyLabel_->setStyleSheet(QStringLiteral("color: #d6e4f5; padding: 8px;"));
@@ -525,6 +562,7 @@ void MainWindow::buildUi()
 
     auto *tabs = new QTabWidget(this);
     tabs->setObjectName(QStringLiteral("sideTabs"));
+    sideTabs_ = tabs;
     auto *playPage = new QWidget(this);
     auto *burnPage = new QWidget(this);
     auto *syncPage = new QWidget(this);
@@ -625,7 +663,6 @@ void MainWindow::buildUi()
     auto *libraryPage = new QWidget(this);
     auto *centerLayout = new QVBoxLayout(libraryPage);
     centerLayout->setContentsMargins(0, 0, 0, 0);
-    centerLayout->addWidget(search_);
     centerLayout->addWidget(libraryCover_, 0, Qt::AlignLeft);
     centerLayout->addWidget(emptyLabel_);
     centerLayout->addWidget(tracks_, 1);
@@ -676,6 +713,19 @@ void MainWindow::buildUi()
         }
     });
     connect(search_, &QLineEdit::textChanged, this, &MainWindow::onSearchChanged);
+    connect(searchScope_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        onSearchChanged(search_->text());
+    });
+    connect(sideTabs_, &QTabWidget::currentChanged, this, [this](int) {
+        updateSearchChrome();
+        filterSideLists();
+    });
+    auto *find = new QShortcut(QKeySequence::Find, this);
+    connect(find, &QShortcut::activated, this, [this] {
+        search_->setFocus();
+        search_->selectAll();
+    });
+    updateSearchChrome();
     connect(nav_, &QTreeWidget::itemSelectionChanged, this, &MainWindow::onNavChanged);
     connect(tracks_, &QTableWidget::itemDoubleClicked, this, [this](QTableWidgetItem *item) {
         if (item) {
@@ -1186,10 +1236,10 @@ void MainWindow::showMediaLibrary(bool pictures)
     mediaGrid_->setViewMode(pictures ? QListView::IconMode : QListView::ListMode);
     mediaGrid_->setIconSize(pictures ? QSize(160, 120) : QSize(24, 24));
     const QStringList files = pictures ? pictureFiles_ : videoFiles_;
-    const QString query = search_->text().trimmed();
+    const QString query = librarySearchActive() ? QString() : search_->text().trimmed();
     for (const QString &path : files) {
         const QString name = QFileInfo(path).fileName();
-        if (!query.isEmpty() && !name.contains(query, Qt::CaseInsensitive)) {
+        if (!matchesQuery({name}, query)) {
             continue;
         }
         auto *item = new QListWidgetItem(name, mediaGrid_);
@@ -1283,10 +1333,74 @@ void MainWindow::playVideoPath(const QString &path)
     player_->playVideo(path);
 }
 
+bool MainWindow::librarySearchActive() const
+{
+    return searchScope_ && searchScope_->currentIndex() == 1 && search_ && !search_->text().trimmed().isEmpty();
+}
+
+void MainWindow::updateSearchChrome()
+{
+    if (!search_) {
+        return;
+    }
+    QString hint = QStringLiteral("Search");
+    if (searchScope_ && searchScope_->currentIndex() == 1) {
+        hint = QStringLiteral("Search library");
+    } else if (nowPlayingActive_) {
+        hint = QStringLiteral("Search Now Playing");
+    } else if (sideTabs_ && sideTabs_->currentIndex() == 1) {
+        hint = QStringLiteral("Search burn");
+    } else if (sideTabs_ && sideTabs_->currentIndex() == 2) {
+        hint = QStringLiteral("Search sync");
+    } else if (sideTabs_ && sideTabs_->currentIndex() == 3) {
+        hint = QStringLiteral("Search rip");
+    } else {
+        switch (mode_) {
+        case ViewMode::Artist:
+            hint = QStringLiteral("Search this artist");
+            break;
+        case ViewMode::Album:
+            hint = QStringLiteral("Search this album");
+            break;
+        case ViewMode::Genre:
+            hint = QStringLiteral("Search this genre");
+            break;
+        case ViewMode::Playlist:
+            hint = QStringLiteral("Search this playlist");
+            break;
+        case ViewMode::Pictures:
+            hint = QStringLiteral("Search pictures");
+            break;
+        case ViewMode::Videos:
+            hint = QStringLiteral("Search videos");
+            break;
+        case ViewMode::Device:
+            hint = QStringLiteral("Search this device");
+            break;
+        case ViewMode::All:
+            hint = QStringLiteral("Search");
+            break;
+        }
+    }
+    search_->setPlaceholderText(hint);
+}
+
+void MainWindow::filterSideLists()
+{
+    const QString query = librarySearchActive() ? QString() : (search_ ? search_->text().trimmed() : QString());
+    const int tab = sideTabs_ ? sideTabs_->currentIndex() : 0;
+    filterTableRows(playList_, (tab == 0 || nowPlayingActive_) ? query : QString());
+    filterTableRows(burnList_, tab == 1 ? query : QString());
+    filterTableRows(syncList_, tab == 2 ? query : QString());
+    filterTableRows(ripTable_, tab == 3 ? query : QString());
+}
+
 void MainWindow::reloadTracks()
 {
-    if (mode_ == ViewMode::Pictures || mode_ == ViewMode::Videos) {
+    const bool librarySearch = librarySearchActive();
+    if (!librarySearch && (mode_ == ViewMode::Pictures || mode_ == ViewMode::Videos)) {
         showMediaLibrary(mode_ == ViewMode::Pictures);
+        filterSideLists();
         return;
     }
     if (mediaGrid_) {
@@ -1306,9 +1420,9 @@ void MainWindow::reloadTracks()
     QList<TrackRecord> rows;
     QList<qint64> itemIds;
     const QString query = search_->text().trimmed();
-    if (!query.isEmpty()) {
+    if (librarySearch) {
         rows = db_.searchTracks(query);
-        header_->setText(QStringLiteral("Search"));
+        header_->setText(QStringLiteral("Library"));
     } else if (mode_ == ViewMode::Artist) {
         rows = db_.tracksForArtist(filter_);
         header_->setText(filter_);
@@ -1351,6 +1465,25 @@ void MainWindow::reloadTracks()
         rows = db_.allTracks();
         header_->setText(QStringLiteral("Library"));
     }
+    if (!librarySearch && !query.isEmpty()) {
+        QList<TrackRecord> matched;
+        QList<qint64> matchedIds;
+        for (int i = 0; i < rows.size(); ++i) {
+            const TrackRecord &track = rows.at(i);
+            const QString fileName = QFileInfo(track.path).fileName();
+            if (!matchesQuery({track.title, track.artist, track.albumArtist, track.album, track.genre, track.composer,
+                               fileName},
+                              query)) {
+                continue;
+            }
+            matched.append(track);
+            if (i < itemIds.size()) {
+                matchedIds.append(itemIds.at(i));
+            }
+        }
+        rows = matched;
+        itemIds = matchedIds;
+    }
     tracks_->setRowCount(rows.size());
     for (int i = 0; i < rows.size(); ++i) {
         const TrackRecord &track = rows.at(i);
@@ -1373,8 +1506,13 @@ void MainWindow::reloadTracks()
     }
     refreshCover();
     if (!syncing_) {
-        setStatus(QStringLiteral("%1 tracks in the library").arg(db_.allTracks().size()));
+        if (!query.isEmpty()) {
+            setStatus(QStringLiteral("%1 shown").arg(rows.size()));
+        } else {
+            setStatus(QStringLiteral("%1 tracks in the library").arg(db_.allTracks().size()));
+        }
     }
+    filterSideLists();
 }
 
 void MainWindow::showNowPlaying()
@@ -1385,12 +1523,15 @@ void MainWindow::showNowPlaying()
     nowPlayingActive_ = true;
     centerStack_->setCurrentWidget(nowPlaying_);
     header_->setText(nowPlayingTitle_.isEmpty() ? QStringLiteral("Now Playing") : nowPlayingTitle_);
+    updateSearchChrome();
+    filterSideLists();
 }
 
 void MainWindow::showLibrary()
 {
     nowPlayingActive_ = false;
     centerStack_->setCurrentIndex(0);
+    updateSearchChrome();
     reloadTracks();
 }
 
@@ -1405,9 +1546,6 @@ void MainWindow::onNavChanged()
         return;
     }
     const QString role = item->data(0, Qt::UserRole).toString();
-    search_->blockSignals(true);
-    search_->clear();
-    search_->blockSignals(false);
     if (role == QLatin1String("artist")) {
         mode_ = ViewMode::Artist;
         filter_ = item->data(0, Qt::UserRole + 1).toString();
@@ -1434,12 +1572,18 @@ void MainWindow::onNavChanged()
     } else {
         mode_ = ViewMode::All;
     }
+    updateSearchChrome();
     reloadTracks();
 }
 
 void MainWindow::onSearchChanged(const QString &)
 {
-    reloadTracks();
+    if (librarySearchActive() && nowPlayingActive_) {
+        showLibrary();
+    } else {
+        reloadTracks();
+    }
+    updateSearchChrome();
 }
 
 QList<qint64> MainWindow::selectedTrackIds() const
@@ -1547,6 +1691,7 @@ void MainWindow::refillPlayList()
         playList_->setItem(i, 0, title);
         playList_->setItem(i, 1, new QTableWidgetItem(item.artist));
     }
+    filterSideLists();
 }
 
 void MainWindow::addTracksToQueue(const QList<qint64> &ids, bool startIfIdle)
@@ -1587,6 +1732,7 @@ void MainWindow::addTracksToBurn(const QList<qint64> &ids)
         burnList_->setItem(row, 0, title);
         burnList_->setItem(row, 1, new QTableWidgetItem(track.artist));
     }
+    filterSideLists();
 }
 
 void MainWindow::addTracksToSync(const QList<qint64> &ids, const QString &playlistName)
@@ -1605,6 +1751,7 @@ void MainWindow::addTracksToSync(const QList<qint64> &ids, const QString &playli
         syncList_->setItem(row, 1, new QTableWidgetItem(playlistName.isEmpty() ? QStringLiteral("Files you added") : playlistName));
         syncList_->setItem(row, 2, new QTableWidgetItem(QStringLiteral("Pending")));
     }
+    filterSideLists();
 }
 
 void MainWindow::loadPlaylistsIntoSyncList()
@@ -2589,6 +2736,7 @@ void MainWindow::lookupCd()
         ripTable_->item(row, 3)->setData(Qt::UserRole, track.albumArtist);
         ripTable_->item(row, 3)->setData(Qt::UserRole + 1, track.year);
     }
+    filterSideLists();
     setStatus(QStringLiteral("CD has %1 tracks. Edit the names, then Rip CD.").arg(tracks.size()));
 }
 

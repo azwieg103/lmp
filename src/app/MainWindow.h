@@ -25,6 +25,7 @@ class QMenu;
 class QProgressBar;
 class QPushButton;
 class QStackedWidget;
+class QTabWidget;
 class QTableWidget;
 class QTimer;
 class QTreeWidget;
@@ -87,6 +88,9 @@ private:
     void showNowPlaying();
     void showLibrary();
     void onSearchChanged(const QString &text);
+    void updateSearchChrome();
+    void filterSideLists();
+    bool librarySearchActive() const;
     void playPause();
     void stop();
     void next();
@@ -144,6 +148,8 @@ private:
     QTreeWidget *nav_ = nullptr;
     QTreeWidgetItem *deviceRoot_ = nullptr;
     QLineEdit *search_ = nullptr;
+    QComboBox *searchScope_ = nullptr;
+    QTabWidget *sideTabs_ = nullptr;
     QLabel *header_ = nullptr;
     QLabel *emptyLabel_ = nullptr;
     QLabel *libraryCover_ = nullptr;
