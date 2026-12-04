@@ -69,6 +69,7 @@ private:
     void refreshDevices();
     void reloadTracks();
     void refreshMediaFiles();
+    void scanMediaLibraries(bool pictures, bool videos);
     void showMediaLibrary(bool pictures);
     void showPictureViewer(int index);
     void playVideoPath(const QString &path);
@@ -183,6 +184,9 @@ private:
     QListWidget *mediaGrid_ = nullptr;
     QThreadPool *thumbPool_ = nullptr;
     int mediaGeneration_ = 0;
+    int mediaScanGeneration_ = 0;
+    bool picturesScanStarted_ = false;
+    bool videosScanStarted_ = false;
     QString audioFallback_;
     QStringList pictureFiles_;
     QStringList videoFiles_;

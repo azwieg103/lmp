@@ -94,6 +94,8 @@ fi
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.4-1
+- Scan Pictures and the top level of Videos in the background when LMP starts.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.3-1
 - Add a track and artist info pane under the Play list, and match official-video filenames.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.2-1

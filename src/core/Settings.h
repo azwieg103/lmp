@@ -25,6 +25,8 @@ struct Settings {
     QString outputDevice;
 
     bool rescanOnStartup = true;
+    bool scanPicturesOnStartup = true;
+    bool scanVideosOnStartup = true;
     bool readEmbeddedArt = true;
 
     bool onlineArtLookup = true;

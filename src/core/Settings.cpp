@@ -55,6 +55,8 @@ Settings Settings::load(QSettings &store)
     settings.outputDevice = store.value(QStringLiteral("outputDevice")).toString().trimmed();
 
     settings.rescanOnStartup = store.value(QStringLiteral("rescanOnStartup"), true).toBool();
+    settings.scanPicturesOnStartup = store.value(QStringLiteral("scanPicturesOnStartup"), true).toBool();
+    settings.scanVideosOnStartup = store.value(QStringLiteral("scanVideosOnStartup"), true).toBool();
     settings.readEmbeddedArt = store.value(QStringLiteral("readEmbeddedArt"), true).toBool();
 
     settings.onlineArtLookup = store.value(QStringLiteral("onlineArtLookup"), true).toBool();
@@ -117,6 +119,8 @@ void Settings::save(QSettings &store) const
     store.setValue(QStringLiteral("showVideoWhenAvailable"), settings.showVideoWhenAvailable);
     store.setValue(QStringLiteral("outputDevice"), settings.outputDevice);
     store.setValue(QStringLiteral("rescanOnStartup"), settings.rescanOnStartup);
+    store.setValue(QStringLiteral("scanPicturesOnStartup"), settings.scanPicturesOnStartup);
+    store.setValue(QStringLiteral("scanVideosOnStartup"), settings.scanVideosOnStartup);
     store.setValue(QStringLiteral("readEmbeddedArt"), settings.readEmbeddedArt);
     store.setValue(QStringLiteral("onlineArtLookup"), settings.onlineArtLookup);
     store.setValue(QStringLiteral("updateAlbumInfoAfterScan"), settings.updateAlbumInfoAfterScan);

@@ -99,6 +99,12 @@ void OptionsDialog::load(const Settings &settings)
     }
     output_->setText(settings.outputDevice);
     rescan_->setChecked(settings.rescanOnStartup);
+    if (scanPictures_) {
+        scanPictures_->setChecked(settings.scanPicturesOnStartup);
+    }
+    if (scanVideos_) {
+        scanVideos_->setChecked(settings.scanVideosOnStartup);
+    }
     embeddedArt_->setChecked(settings.readEmbeddedArt);
     picturesFolder_->setText(settings.picturesFolder);
     videosFolder_->setText(settings.videosFolder);
@@ -150,6 +156,12 @@ Settings OptionsDialog::collect() const
     }
     settings.outputDevice = output_->text().trimmed();
     settings.rescanOnStartup = rescan_->isChecked();
+    if (scanPictures_) {
+        settings.scanPicturesOnStartup = scanPictures_->isChecked();
+    }
+    if (scanVideos_) {
+        settings.scanVideosOnStartup = scanVideos_->isChecked();
+    }
     settings.readEmbeddedArt = embeddedArt_->isChecked();
     settings.picturesFolder = picturesFolder_->text().trimmed();
     settings.videosFolder = videosFolder_->text().trimmed();
@@ -248,6 +260,8 @@ void OptionsDialog::addLibrary(QTabWidget *tabs)
     row->addStretch(1);
     layout->addLayout(row);
     rescan_ = new QCheckBox(QStringLiteral("Rescan monitored folders when LMP starts"), this);
+    scanPictures_ = new QCheckBox(QStringLiteral("Scan Pictures when LMP starts"), this);
+    scanVideos_ = new QCheckBox(QStringLiteral("Scan the top level of Videos when LMP starts"), this);
     embeddedArt_ = new QCheckBox(QStringLiteral("Read embedded album art while scanning"), this);
     neverDelete_ = new QCheckBox(QStringLiteral("Never delete or modify music files on this computer"), this);
     neverDelete_->setChecked(true);
@@ -266,6 +280,8 @@ void OptionsDialog::addLibrary(QTabWidget *tabs)
     videoRow->addWidget(videoBrowse);
     videoSubfolders_ = new QCheckBox(QStringLiteral("Include video subfolders"), this);
     layout->addWidget(rescan_);
+    layout->addWidget(scanPictures_);
+    layout->addWidget(scanVideos_);
     layout->addWidget(embeddedArt_);
     layout->addWidget(neverDelete_);
     layout->addWidget(new QLabel(QStringLiteral("Pictures folder"), this));
