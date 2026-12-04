@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QString>
+#include <QStringList>
+
+class QSettings;
+
+namespace lmp {
+
+// Every preference LMP stores in lmp.conf. The player, the options window,
+// and tests all go through this struct so a value has one default and one
+// validation rule.
+struct Settings {
+    int startupView = 0;
+    int visualization = 1;
+    int volume = 80;
+    bool shuffle = false;
+    int repeatMode = 0;
+    bool crossfade = false;
+    int crossfadeMs = 3000;
+    bool volumeLeveling = false;
+    bool gapless = true;
+    QString outputDevice;
+
+    bool rescanOnStartup = true;
+    bool readEmbeddedArt = true;
+
+    bool onlineArtLookup = true;
+    bool updateAlbumInfoAfterScan = true;
+    int artMaxEdge = 500;
+    bool writeFolderJpgOnExplicitUpdate = true;
+
+    QString ripFolder;
+    QString ripPattern = QStringLiteral("%albumartist%/%album%/%track% %title%");
+    QString ripFormat = QStringLiteral("flac");
+    int ripQuality = 5;
+    bool ripAddToLibrary = true;
+    bool ripFetchArt = true;
+    bool ripEject = false;
+
+    int defaultReservedPercent = 0;
+    bool defaultShuffleFill = false;
+    bool defaultAutoSync = false;
+    bool defaultVehicleProfile = false;
+
+    bool streamEnabled = false;
+    QString streamName = QStringLiteral("Zwiegnet LMP");
+    bool streamAllowAllLocal = true;
+    QStringList streamAllowed;
+    QStringList streamDenied;
+    int streamPort = 50555;
+    QString streamUuid;
+
+    QString theme = QStringLiteral("zwiegnet-blue");
+    bool privacyOnlineLookups = true;
+    int logLevel = 1;
+    QString cachePath;
+
+    static Settings defaults();
+    static Settings load(QSettings &store);
+    void save(QSettings &store) const;
+    QStringList validate() const;
+    QString toIni() const;
+    static Settings fromIni(const QString &ini, QStringList *errors);
+
+    bool neverDeletesSourceFiles() const { return true; }
+};
+
+QString settingsKeyStartupView();
+
+} // namespace lmp

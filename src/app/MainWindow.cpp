@@ -3,7 +3,9 @@
 #include "MainWindow.h"
 
 #include "CoverArtService.h"
+#include "CdRip.h"
 #include "NowPlayingView.h"
+#include "OptionsDialog.h"
 #include "StreamServer.h"
 #include "Dialogs.h"
 #include "Manifest.h"
@@ -52,6 +54,7 @@
 #include <QMessageBox>
 #include <QPixmap>
 #include <QPointer>
+#include <QProcess>
 #include <QProcess>
 #include <QMimeData>
 #include <QProgressBar>
@@ -417,7 +420,7 @@ MainWindow::MainWindow(QWidget *parent)
                 startSync(savedSyncTracks(volume.volumeKey), true);
             }
         }
-        if (covers_ && onlineArtEnabled()) {
+        if (covers_ && preferences_.onlineArtLookup && preferences_.updateAlbumInfoAfterScan) {
             covers_->setEnabled(true);
             covers_->updateAfterScan(albumKeysBeforeScan_);
         }
@@ -429,17 +432,17 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
     rebuildLibraryTree();
-    if (qEnvironmentVariable("LMP_NO_RESCAN") != QLatin1String("1")) {
-        QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-        if (settings.value(QStringLiteral("rescanOnStartup"), true).toBool()) {
-            rescan();
-        }
+    if (qEnvironmentVariable("LMP_NO_RESCAN") != QLatin1String("1") && preferences_.rescanOnStartup) {
+        rescan();
     }
     deviceTimer_->start(2000);
     stream_ = new StreamServer(&db_, this);
     connect(stream_, &StreamServer::statusMessage, this, &MainWindow::setStatus);
     connect(stream_, &StreamServer::renderersChanged, this, &MainWindow::refreshPlayTo);
     applyStreamSettings();
+    if (preferences_.startupView == 1) {
+        showNowPlaying();
+    }
 }
 
 MainWindow::~MainWindow() = default;
@@ -568,7 +571,30 @@ void MainWindow::buildUi()
 
     tabs->addTab(playPage, QStringLiteral("Play"));
     tabs->addTab(burnPage, QStringLiteral("Burn"));
+    auto *ripPage = new QWidget(this);
+    auto *ripLayout = new QVBoxLayout(ripPage);
+    ripDevice_ = new QComboBox(ripPage);
+    ripTable_ = new QTableWidget(ripPage);
+    ripTable_->setColumnCount(4);
+    ripTable_->setHorizontalHeaderLabels({QStringLiteral("#"), QStringLiteral("Title"), QStringLiteral("Artist"), QStringLiteral("Album")});
+    auto *ripButtons = new QHBoxLayout;
+    auto *readCd = new QPushButton(QStringLiteral("Read CD"), ripPage);
+    auto *ripNow = new QPushButton(QStringLiteral("Rip CD"), ripPage);
+    ripButtons->addWidget(readCd);
+    ripButtons->addWidget(ripNow);
+    ripButtons->addStretch(1);
+    ripLayout->addWidget(new QLabel(QStringLiteral("Audio CD"), ripPage));
+    ripLayout->addWidget(ripDevice_);
+    ripLayout->addWidget(ripTable_, 1);
+    ripLayout->addLayout(ripButtons);
+    for (const QString &device : audioCdDevices()) {
+        ripDevice_->addItem(device);
+    }
+    if (ripDevice_->count() == 0) {
+        ripDevice_->addItem(QStringLiteral("No CD drive found"));
+    }
     tabs->addTab(syncPage, QStringLiteral("Sync"));
+    tabs->addTab(ripPage, QStringLiteral("Rip"));
     tabs->setMinimumWidth(280);
 
     playlistUp_ = new QPushButton(QStringLiteral("Move up"), this);
@@ -663,6 +689,8 @@ void MainWindow::buildUi()
         refillPlayList();
     });
     connect(clearBurn, &QPushButton::clicked, this, [this] { burnList_->setRowCount(0); });
+    connect(readCd, &QPushButton::clicked, this, &MainWindow::lookupCd);
+    connect(ripNow, &QPushButton::clicked, this, &MainWindow::startRip);
     connect(startBurn, &QPushButton::clicked, this, [this] {
         QMessageBox::information(this, QStringLiteral("Burn"),
                                  QStringLiteral("Optical-disc burning is not implemented. Export the burn list as an M3U "
@@ -896,27 +924,29 @@ void MainWindow::buildMenus()
 void MainWindow::loadSettings()
 {
     ensureDirectory(configDirectory());
-    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    restoreGeometry(settings.value(QStringLiteral("geometry")).toByteArray());
-    const bool onlineArt = settings.value(QStringLiteral("onlineArtLookup"), true).toBool();
+    QSettings store(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
+    restoreGeometry(store.value(QStringLiteral("geometry")).toByteArray());
+    preferences_ = Settings::load(store);
     if (covers_) {
-        covers_->setEnabled(onlineArt);
+        covers_->setEnabled(preferences_.onlineArtLookup);
     }
-    const int volume = settings.value(QStringLiteral("volume"), 80).toInt();
-    shuffle_ = settings.value(QStringLiteral("shuffle"), false).toBool();
-    repeatMode_ = settings.value(QStringLiteral("repeat"), 0).toInt();
-    player_->setVolume(volume);
-    transport_->setVolume(volume);
+    shuffle_ = preferences_.shuffle;
+    repeatMode_ = preferences_.repeatMode;
+    player_->setVolume(preferences_.volume);
+    player_->setGapless(preferences_.gapless);
+    player_->setFadeInMs(preferences_.crossfade ? preferences_.crossfadeMs : 0);
+    player_->setVolumeLeveling(preferences_.volumeLeveling);
+    player_->setOutputDevice(preferences_.outputDevice);
+    transport_->setVolume(preferences_.volume);
     transport_->setShuffle(shuffle_);
     transport_->setRepeatMode(repeatMode_);
     if (shuffleAction_) {
         shuffleAction_->setChecked(shuffle_);
     }
-    const int visualization = settings.value(QStringLiteral("visualization"), 1).toInt();
-    if (visualization == 0) {
+    if (preferences_.visualization == 0) {
         vizAlbumAction_->setChecked(true);
         nowPlaying_->setStyle(NowPlayingView::Style::AlbumArt);
-    } else if (visualization == 2) {
+    } else if (preferences_.visualization == 2) {
         vizAlchemyAction_->setChecked(true);
         nowPlaying_->setStyle(NowPlayingView::Style::Alchemy);
     } else {
@@ -928,25 +958,26 @@ void MainWindow::loadSettings()
 void MainWindow::saveSettings()
 {
     ensureDirectory(configDirectory());
-    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    settings.setValue(QStringLiteral("geometry"), saveGeometry());
-    settings.setValue(QStringLiteral("volume"), player_->volume());
-    settings.setValue(QStringLiteral("shuffle"), shuffle_);
-    settings.setValue(QStringLiteral("repeat"), repeatMode_);
-    int visualization = 1;
+    preferences_.volume = player_->volume();
+    preferences_.shuffle = shuffle_;
+    preferences_.repeatMode = repeatMode_;
     if (vizAlbumAction_ && vizAlbumAction_->isChecked()) {
-        visualization = 0;
+        preferences_.visualization = 0;
     } else if (vizAlchemyAction_ && vizAlchemyAction_->isChecked()) {
-        visualization = 2;
+        preferences_.visualization = 2;
+    } else {
+        preferences_.visualization = 1;
     }
-    settings.setValue(QStringLiteral("visualization"), visualization);
-    settings.setValue(QStringLiteral("streamEnabled"), stream_ && stream_->isRunning());
+    preferences_.streamEnabled = stream_ && stream_->isRunning();
     if (stream_) {
-        settings.setValue(QStringLiteral("streamName"), stream_->friendlyName());
-        settings.setValue(QStringLiteral("streamAllowAllLocal"), stream_->policy().allowAllLocal);
-        settings.setValue(QStringLiteral("streamAllowed"), stream_->policy().allowed);
-        settings.setValue(QStringLiteral("streamDenied"), stream_->policy().denied);
+        preferences_.streamName = stream_->friendlyName();
+        preferences_.streamAllowAllLocal = stream_->policy().allowAllLocal;
+        preferences_.streamAllowed = stream_->policy().allowed;
+        preferences_.streamDenied = stream_->policy().denied;
     }
+    QSettings store(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
+    store.setValue(QStringLiteral("geometry"), saveGeometry());
+    preferences_.save(store);
 }
 
 void MainWindow::openLibrary()
@@ -1768,20 +1799,18 @@ void MainWindow::rescan()
 void MainWindow::options()
 {
     QStringList folders;
-    QList<Database::Folder> rows = db_.folders();
-    for (const Database::Folder &folder : rows) {
+    for (const Database::Folder &folder : db_.folders()) {
         folders.append(folder.path);
     }
-    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    OptionsDialog dialog(folders, settings.value(QStringLiteral("rescanOnStartup"), true).toBool(),
-                         settings.value(QStringLiteral("onlineArtLookup"), true).toBool(), this);
+    OptionsDialog dialog(preferences_, folders, this);
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
-    settings.setValue(QStringLiteral("rescanOnStartup"), dialog.rescanOnStartup());
-    settings.setValue(QStringLiteral("onlineArtLookup"), dialog.onlineArt());
-    if (covers_) {
-        covers_->setEnabled(dialog.onlineArt());
+    preferences_ = dialog.settings();
+    saveSettings();
+    loadSettings();
+    if (stream_) {
+        applyStreamSettings();
     }
     const QStringList chosen = dialog.folders();
     for (const Database::Folder &folder : db_.folders()) {
@@ -1792,7 +1821,9 @@ void MainWindow::options()
     for (const QString &path : chosen) {
         db_.addFolder(path);
     }
-    rescan();
+    if (preferences_.rescanOnStartup) {
+        rescan();
+    }
 }
 
 void MainWindow::setupSync()
@@ -2232,25 +2263,23 @@ void MainWindow::applyStreamSettings()
     if (!stream_ || !streamToggle_) {
         return;
     }
-    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    stream_->setFriendlyName(settings.value(QStringLiteral("streamName"), QStringLiteral("Zwiegnet LMP")).toString());
-    QString uuid = settings.value(QStringLiteral("streamUuid")).toString();
-    if (uuid.isEmpty()) {
-        uuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        settings.setValue(QStringLiteral("streamUuid"), uuid);
+    stream_->setFriendlyName(preferences_.streamName);
+    if (preferences_.streamUuid.isEmpty()) {
+        preferences_.streamUuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
     }
-    stream_->setUuid(uuid);
+    stream_->setUuid(preferences_.streamUuid);
     StreamPolicy policy;
-    policy.allowAllLocal = settings.value(QStringLiteral("streamAllowAllLocal"), true).toBool();
-    policy.allowed = settings.value(QStringLiteral("streamAllowed")).toStringList();
-    policy.denied = settings.value(QStringLiteral("streamDenied")).toStringList();
+    policy.allowAllLocal = preferences_.streamAllowAllLocal;
+    policy.allowed = preferences_.streamAllowed;
+    policy.denied = preferences_.streamDenied;
     stream_->setPolicy(policy);
-    const bool enabled = settings.value(QStringLiteral("streamEnabled"), false).toBool();
     streamToggle_->blockSignals(true);
-    streamToggle_->setChecked(enabled);
+    streamToggle_->setChecked(preferences_.streamEnabled);
     streamToggle_->blockSignals(false);
-    if (enabled) {
-        stream_->start(50555);
+    if (preferences_.streamEnabled) {
+        stream_->start(static_cast<quint16>(preferences_.streamPort));
+    } else if (stream_->isRunning()) {
+        stream_->stop();
     }
 }
 
@@ -2259,14 +2288,13 @@ void MainWindow::toggleStreaming(bool on)
     if (!stream_) {
         return;
     }
-    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    settings.setValue(QStringLiteral("streamEnabled"), on);
+    preferences_.streamEnabled = on;
     if (on) {
-        if (!stream_->start(50555)) {
+        if (!stream_->start(static_cast<quint16>(preferences_.streamPort))) {
             streamToggle_->blockSignals(true);
             streamToggle_->setChecked(false);
             streamToggle_->blockSignals(false);
-            settings.setValue(QStringLiteral("streamEnabled"), false);
+            preferences_.streamEnabled = false;
         }
     } else {
         stream_->stop();
@@ -2287,10 +2315,10 @@ void MainWindow::configureStreamName()
         return;
     }
     stream_->setFriendlyName(name);
-    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    settings.setValue(QStringLiteral("streamName"), stream_->friendlyName());
+    preferences_.streamName = stream_->friendlyName();
+    saveSettings();
     if (stream_->isRunning()) {
-        stream_->start(50555);
+        stream_->start(static_cast<quint16>(preferences_.streamPort));
     }
 }
 
@@ -2336,10 +2364,126 @@ void MainWindow::configureStreamAccess()
     policy.allowed.removeAll(QString());
     policy.denied.removeAll(QString());
     stream_->setPolicy(policy);
-    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    settings.setValue(QStringLiteral("streamAllowAllLocal"), policy.allowAllLocal);
-    settings.setValue(QStringLiteral("streamAllowed"), policy.allowed);
-    settings.setValue(QStringLiteral("streamDenied"), policy.denied);
+    preferences_.streamAllowAllLocal = policy.allowAllLocal;
+    preferences_.streamAllowed = policy.allowed;
+    preferences_.streamDenied = policy.denied;
+    saveSettings();
+}
+
+void MainWindow::lookupCd()
+{
+    if (!ripDevice_ || ripDevice_->currentText().startsWith(QLatin1String("No CD"))) {
+        setStatus(QStringLiteral("No audio CD drive was found. Install cdparanoia and insert a disc."));
+        return;
+    }
+    const QString device = ripDevice_->currentText();
+    setStatus(QStringLiteral("Reading the CD in %1...").arg(device));
+    QString error;
+    const CdToc toc = readCdToc(device, &error);
+    if (!toc.valid()) {
+        setStatus(error.isEmpty() ? QStringLiteral("Could not read the CD.") : error);
+        return;
+    }
+    QList<CdTrack> tracks = toc.tracks;
+    if (preferences_.onlineArtLookup) {
+        QString lookupError;
+        const QList<CdTrack> meta = lookupDiscOnline(toc, &lookupError);
+        for (int i = 0; i < tracks.size() && i < meta.size(); ++i) {
+            tracks[i].title = meta.at(i).title;
+            tracks[i].artist = meta.at(i).artist;
+            tracks[i].album = meta.at(i).album;
+            tracks[i].albumArtist = meta.at(i).albumArtist;
+            tracks[i].year = meta.at(i).year;
+        }
+        if (meta.isEmpty() && !lookupError.isEmpty()) {
+            setStatus(lookupError);
+        }
+    }
+    ripTable_->setRowCount(tracks.size());
+    for (int row = 0; row < tracks.size(); ++row) {
+        const CdTrack &track = tracks.at(row);
+        auto *number = new QTableWidgetItem(QString::number(track.number));
+        number->setData(Qt::UserRole, track.number);
+        number->setFlags(number->flags() & ~Qt::ItemIsEditable);
+        ripTable_->setItem(row, 0, number);
+        ripTable_->setItem(row, 1, new QTableWidgetItem(track.title.isEmpty() ? QStringLiteral("Track %1").arg(track.number) : track.title));
+        ripTable_->setItem(row, 2, new QTableWidgetItem(track.artist));
+        ripTable_->setItem(row, 3, new QTableWidgetItem(track.album));
+        ripTable_->item(row, 3)->setData(Qt::UserRole, track.albumArtist);
+        ripTable_->item(row, 3)->setData(Qt::UserRole + 1, track.year);
+    }
+    setStatus(QStringLiteral("CD has %1 tracks. Edit the names, then Rip CD.").arg(tracks.size()));
+}
+
+void MainWindow::startRip()
+{
+    if (!ripTable_ || ripTable_->rowCount() == 0 || !ripDevice_) {
+        setStatus(QStringLiteral("Read a CD before ripping."));
+        return;
+    }
+    QString folder = preferences_.ripFolder;
+    if (folder.isEmpty()) {
+        folder = QFileDialog::getExistingDirectory(this, QStringLiteral("Rip folder"));
+        if (folder.isEmpty()) {
+            return;
+        }
+        preferences_.ripFolder = folder;
+    }
+    QList<CdTrack> tracks;
+    for (int row = 0; row < ripTable_->rowCount(); ++row) {
+        CdTrack track;
+        track.number = ripTable_->item(row, 0)->data(Qt::UserRole).toInt();
+        track.title = ripTable_->item(row, 1)->text();
+        track.artist = ripTable_->item(row, 2)->text();
+        track.album = ripTable_->item(row, 3)->text();
+        track.albumArtist = ripTable_->item(row, 3)->data(Qt::UserRole).toString();
+        track.year = ripTable_->item(row, 3)->data(Qt::UserRole + 1).toInt();
+        if (track.albumArtist.isEmpty()) {
+            track.albumArtist = track.artist;
+        }
+        tracks.append(track);
+    }
+    const QString device = ripDevice_->currentText();
+    const Settings settings = preferences_;
+    setStatus(QStringLiteral("Ripping %1 tracks...").arg(tracks.size()));
+    auto *watcher = new QFutureWatcher<QStringList>(this);
+    connect(watcher, &QFutureWatcher<QStringList>::finished, this, [this, watcher, settings] {
+        const QStringList messages = watcher->result();
+        watcher->deleteLater();
+        int added = 0;
+        if (settings.ripAddToLibrary && !settings.ripFolder.isEmpty()) {
+            const qint64 folderId = db_.addFolder(settings.ripFolder);
+            for (const QString &message : messages) {
+                if (!message.startsWith(QLatin1Char('/'))) {
+                    continue;
+                }
+                TrackRecord record;
+                record.folderId = folderId;
+                record.path = message;
+                record.title = QFileInfo(message).completeBaseName();
+                db_.upsertTrack(record);
+                ++added;
+            }
+            if (settings.ripFetchArt && preferences_.onlineArtLookup && covers_) {
+                covers_->updateMissing();
+            }
+            rebuildLibraryTree();
+        }
+        setStatus(messages.isEmpty() ? QStringLiteral("Rip finished.") : messages.last());
+        Q_UNUSED(added);
+    });
+    watcher->setFuture(QtConcurrent::run([device, tracks, settings] {
+        QStringList messages;
+        for (const CdTrack &track : tracks) {
+            const RipResult result = ripCdTrack(device, track, settings.ripFolder, settings.ripPattern, settings.ripFormat,
+                                                settings.ripQuality);
+            messages.append(result.ok ? result.outputPath : result.message);
+        }
+        if (settings.ripEject) {
+            QProcess::startDetached(QStringLiteral("eject"), {device});
+        }
+        return messages;
+    }));
 }
 
 void MainWindow::refreshPlayTo()
@@ -2405,8 +2549,7 @@ void MainWindow::setStatus(const QString &text)
 
 bool MainWindow::onlineArtEnabled() const
 {
-    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    return settings.value(QStringLiteral("onlineArtLookup"), true).toBool();
+    return preferences_.onlineArtLookup;
 }
 
 QList<Database::AlbumGroup> MainWindow::groupsNamed(const QString &album) const

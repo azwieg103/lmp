@@ -231,6 +231,23 @@ sudo firewall-cmd --reload
 .PP
 .B "Stream > Play To"
 sends the current song to a DLNA renderer with AVTransport.
+.SH OPTIONS WINDOW
+.B "Tools > Options"
+stores every preference in
+.IR lmp.conf :
+player, library folders and the startup scan, album info, CD ripping, device
+defaults, DLNA, the Zwiegnet blue theme, privacy, performance, and an advanced
+editor that can import, export, or reset the file. LMP does not delete music
+files on the computer.
+.SH RIP
+The Rip tab reads an audio CD with
+.BR cdparanoia ,
+looks the disc up on MusicBrainz, and writes FLAC, Ogg Vorbis, or WAV.
+MP3 encoding needs
+.BR lame ,
+which is not in the AlmaLinux 10 base repositories. The output folder and
+.B "%albumartist%/%album%/%track% %title%"
+pattern are on the Rip Music tab. Ripped files can be added to the library.
 .SH EXIT STATUS
 .TP
 .B 0

@@ -139,6 +139,12 @@ sudo firewall-cmd --reload
 
 The service opens those two ports. Streaming stays off until you turn it on, so installing the package does not publish the library by itself.
 
+## Options and CD ripping
+
+**Tools → Options** is a tabbed window for every preference: player, library, album info, rip music, devices, streaming, appearance, privacy, performance, and an advanced raw editor with import, export, and reset. Settings are stored in `lmp.conf`. Invalid values are refused. LMP never deletes music files on this computer; that checkbox is shown and cannot be turned off.
+
+**Rip** reads an audio CD with `cdparanoia` (AppStream on AlmaLinux 10). MusicBrainz is asked for the disc when online album info is on. You can edit the track list, then rip to FLAC (`flac`), Ogg Vorbis (`oggenc` from `vorbis-tools`), WAV, or MP3 if `lame` is installed. AlmaLinux 10 base and EPEL do not ship an MP3 encoder; FLAC and Ogg are the formats the base repositories provide. The file name pattern defaults to `%albumartist%/%album%/%track% %title%`. Ripped files can be added to the library, album art can be fetched, and the disc can be ejected. Those choices are on the Rip Music tab.
+
 Browse containers are All Music, Artist, Album, Genre, and Playlists.
 
 ## Album artwork

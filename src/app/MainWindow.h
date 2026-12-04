@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Database.h"
+#include "Settings.h"
 #include "DeviceProbe.h"
 #include "Scanner.h"
 #include "SyncExecute.h"
@@ -116,6 +117,8 @@ private:
     void configureStreamName();
     void configureStreamAccess();
     void refreshPlayTo();
+    void lookupCd();
+    void startRip();
     void updateMissingArt();
     void updateAlbumArt(const QString &albumArtist, const QString &album, bool writeBesideFiles);
     void findAlbumInfo(const QString &albumArtist, const QString &album);
@@ -125,6 +128,7 @@ private:
     bool onlineArtEnabled() const;
 
     Database db_;
+    Settings preferences_;
     PlaybackEngine *player_ = nullptr;
     TransportBar *transport_ = nullptr;
     QTreeWidget *nav_ = nullptr;
@@ -143,6 +147,8 @@ private:
     QTableWidget *burnList_ = nullptr;
     QTableWidget *syncList_ = nullptr;
     QComboBox *deviceCombo_ = nullptr;
+    QComboBox *ripDevice_ = nullptr;
+    QTableWidget *ripTable_ = nullptr;
     QLabel *spaceLabel_ = nullptr;
     QProgressBar *syncProgress_ = nullptr;
     QPushButton *playlistUp_ = nullptr;

@@ -24,6 +24,9 @@ Requires:       gstreamer1-plugins-good
 Recommends:     gstreamer1-plugins-ugly-free
 Recommends:     gstreamer1-plugins-bad-free
 Recommends:     udisks2
+Recommends:     cdparanoia
+Recommends:     flac
+Recommends:     vorbis-tools
 
 %description
 Linux Media Player is a Windows Media Player style desktop application for
@@ -89,6 +92,7 @@ fi
 %changelog
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.0-1
 - Share the library read-only with DLNA TVs while LMP is open, including Play To.
+- Add a tabbed Options window and CD ripping with MusicBrainz disc lookup.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.1.0-1
 - Look up missing album covers from MusicBrainz and the Cover Art Archive.
 - Brand the player with the Zwiegnet logo and a cohesive blue chrome.

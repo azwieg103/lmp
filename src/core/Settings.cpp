@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "Settings.h"
+
+#include <QFile>
+#include <QSettings>
+#include <QTemporaryFile>
+
+namespace lmp {
+namespace {
+
+int bounded(const QVariant &value, int fallback, int min, int max)
+{
+    bool ok = false;
+    const int number = value.toInt(&ok);
+    if (!ok) {
+        return fallback;
+    }
+    return qBound(min, number, max);
+}
+
+QStringList lines(const QVariant &value)
+{
+    QStringList list = value.toStringList();
+    if (list.size() == 1 && list.first().contains(QLatin1Char(','))) {
+        list = list.first().split(QLatin1Char(','), Qt::SkipEmptyParts);
+    }
+    for (QString &entry : list) {
+        entry = entry.trimmed();
+    }
+    list.removeAll(QString());
+    return list;
+}
+
+} // namespace
+
+Settings Settings::defaults()
+{
+    return Settings();
+}
+
+Settings Settings::load(QSettings &store)
+{
+    Settings settings;
+    settings.startupView = bounded(store.value(QStringLiteral("startupView"), 0), 0, 0, 1);
+    settings.visualization = bounded(store.value(QStringLiteral("visualization"), 1), 1, 0, 2);
+    settings.volume = bounded(store.value(QStringLiteral("volume"), 80), 80, 0, 100);
+    settings.shuffle = store.value(QStringLiteral("shuffle"), false).toBool();
+    settings.repeatMode = bounded(store.value(QStringLiteral("repeat"), 0), 0, 0, 2);
+    settings.crossfade = store.value(QStringLiteral("crossfade"), false).toBool();
+    settings.crossfadeMs = bounded(store.value(QStringLiteral("crossfadeMs"), 3000), 3000, 0, 15000);
+    settings.volumeLeveling = store.value(QStringLiteral("volumeLeveling"), false).toBool();
+    settings.gapless = store.value(QStringLiteral("gapless"), true).toBool();
+    settings.outputDevice = store.value(QStringLiteral("outputDevice")).toString().trimmed();
+
+    settings.rescanOnStartup = store.value(QStringLiteral("rescanOnStartup"), true).toBool();
+    settings.readEmbeddedArt = store.value(QStringLiteral("readEmbeddedArt"), true).toBool();
+
+    settings.onlineArtLookup = store.value(QStringLiteral("onlineArtLookup"), true).toBool();
+    settings.updateAlbumInfoAfterScan = store.value(QStringLiteral("updateAlbumInfoAfterScan"), true).toBool();
+    settings.artMaxEdge = bounded(store.value(QStringLiteral("artMaxEdge"), 500), 500, 100, 2000);
+    settings.writeFolderJpgOnExplicitUpdate = store.value(QStringLiteral("writeFolderJpg"), true).toBool();
+
+    settings.ripFolder = store.value(QStringLiteral("ripFolder")).toString();
+    settings.ripPattern = store.value(QStringLiteral("ripPattern"), settings.ripPattern).toString();
+    settings.ripFormat = store.value(QStringLiteral("ripFormat"), settings.ripFormat).toString().toLower();
+    settings.ripQuality = bounded(store.value(QStringLiteral("ripQuality"), 5), 5, 0, 10);
+    settings.ripAddToLibrary = store.value(QStringLiteral("ripAddToLibrary"), true).toBool();
+    settings.ripFetchArt = store.value(QStringLiteral("ripFetchArt"), true).toBool();
+    settings.ripEject = store.value(QStringLiteral("ripEject"), false).toBool();
+
+    settings.defaultReservedPercent = bounded(store.value(QStringLiteral("defaultReservedPercent"), 0), 0, 0, 100);
+    settings.defaultShuffleFill = store.value(QStringLiteral("defaultShuffleFill"), false).toBool();
+    settings.defaultAutoSync = store.value(QStringLiteral("defaultAutoSync"), false).toBool();
+    settings.defaultVehicleProfile = store.value(QStringLiteral("defaultVehicleProfile"), false).toBool();
+
+    settings.streamEnabled = store.value(QStringLiteral("streamEnabled"), false).toBool();
+    settings.streamName = store.value(QStringLiteral("streamName"), settings.streamName).toString().trimmed();
+    settings.streamAllowAllLocal = store.value(QStringLiteral("streamAllowAllLocal"), true).toBool();
+    settings.streamAllowed = lines(store.value(QStringLiteral("streamAllowed")));
+    settings.streamDenied = lines(store.value(QStringLiteral("streamDenied")));
+    settings.streamPort = bounded(store.value(QStringLiteral("streamPort"), 50555), 50555, 1024, 65535);
+    settings.streamUuid = store.value(QStringLiteral("streamUuid")).toString().trimmed();
+
+    settings.theme = store.value(QStringLiteral("theme"), settings.theme).toString();
+    settings.privacyOnlineLookups = settings.onlineArtLookup;
+    settings.logLevel = bounded(store.value(QStringLiteral("logLevel"), 1), 1, 0, 2);
+    settings.cachePath = store.value(QStringLiteral("cachePath")).toString().trimmed();
+    if (settings.streamName.isEmpty()) {
+        settings.streamName = QStringLiteral("Zwiegnet LMP");
+    }
+    if (settings.theme != QLatin1String("zwiegnet-blue")) {
+        settings.theme = QStringLiteral("zwiegnet-blue");
+    }
+    return settings;
+}
+
+void Settings::save(QSettings &store) const
+{
+    const Settings &settings = *this;
+    store.setValue(QStringLiteral("startupView"), settings.startupView);
+    store.setValue(QStringLiteral("visualization"), settings.visualization);
+    store.setValue(QStringLiteral("volume"), settings.volume);
+    store.setValue(QStringLiteral("shuffle"), settings.shuffle);
+    store.setValue(QStringLiteral("repeat"), settings.repeatMode);
+    store.setValue(QStringLiteral("crossfade"), settings.crossfade);
+    store.setValue(QStringLiteral("crossfadeMs"), settings.crossfadeMs);
+    store.setValue(QStringLiteral("volumeLeveling"), settings.volumeLeveling);
+    store.setValue(QStringLiteral("gapless"), settings.gapless);
+    store.setValue(QStringLiteral("outputDevice"), settings.outputDevice);
+    store.setValue(QStringLiteral("rescanOnStartup"), settings.rescanOnStartup);
+    store.setValue(QStringLiteral("readEmbeddedArt"), settings.readEmbeddedArt);
+    store.setValue(QStringLiteral("onlineArtLookup"), settings.onlineArtLookup);
+    store.setValue(QStringLiteral("updateAlbumInfoAfterScan"), settings.updateAlbumInfoAfterScan);
+    store.setValue(QStringLiteral("artMaxEdge"), settings.artMaxEdge);
+    store.setValue(QStringLiteral("writeFolderJpg"), settings.writeFolderJpgOnExplicitUpdate);
+    store.setValue(QStringLiteral("ripFolder"), settings.ripFolder);
+    store.setValue(QStringLiteral("ripPattern"), settings.ripPattern);
+    store.setValue(QStringLiteral("ripFormat"), settings.ripFormat);
+    store.setValue(QStringLiteral("ripQuality"), settings.ripQuality);
+    store.setValue(QStringLiteral("ripAddToLibrary"), settings.ripAddToLibrary);
+    store.setValue(QStringLiteral("ripFetchArt"), settings.ripFetchArt);
+    store.setValue(QStringLiteral("ripEject"), settings.ripEject);
+    store.setValue(QStringLiteral("defaultReservedPercent"), settings.defaultReservedPercent);
+    store.setValue(QStringLiteral("defaultShuffleFill"), settings.defaultShuffleFill);
+    store.setValue(QStringLiteral("defaultAutoSync"), settings.defaultAutoSync);
+    store.setValue(QStringLiteral("defaultVehicleProfile"), settings.defaultVehicleProfile);
+    store.setValue(QStringLiteral("streamEnabled"), settings.streamEnabled);
+    store.setValue(QStringLiteral("streamName"), settings.streamName);
+    store.setValue(QStringLiteral("streamAllowAllLocal"), settings.streamAllowAllLocal);
+    store.setValue(QStringLiteral("streamAllowed"), settings.streamAllowed);
+    store.setValue(QStringLiteral("streamDenied"), settings.streamDenied);
+    store.setValue(QStringLiteral("streamPort"), settings.streamPort);
+    store.setValue(QStringLiteral("streamUuid"), settings.streamUuid);
+    store.setValue(QStringLiteral("theme"), QStringLiteral("zwiegnet-blue"));
+    store.setValue(QStringLiteral("logLevel"), settings.logLevel);
+    store.setValue(QStringLiteral("cachePath"), settings.cachePath);
+    store.sync();
+}
+
+QStringList Settings::validate() const
+{
+    QStringList errors;
+    if (startupView < 0 || startupView > 1) {
+        errors.append(QStringLiteral("Startup view must be Library or Now Playing."));
+    }
+    if (visualization < 0 || visualization > 2) {
+        errors.append(QStringLiteral("Visualization must be album art, Bars and Waves, or Alchemy."));
+    }
+    if (volume < 0 || volume > 100) {
+        errors.append(QStringLiteral("Volume must be from 0 to 100."));
+    }
+    if (repeatMode < 0 || repeatMode > 2) {
+        errors.append(QStringLiteral("Repeat mode is off, all, or one."));
+    }
+    if (crossfadeMs < 0 || crossfadeMs > 15000) {
+        errors.append(QStringLiteral("Crossfade must be from 0 to 15000 milliseconds."));
+    }
+    if (artMaxEdge < 100 || artMaxEdge > 2000) {
+        errors.append(QStringLiteral("Album art size must be from 100 to 2000 pixels."));
+    }
+    if (ripFormat != QLatin1String("flac") && ripFormat != QLatin1String("mp3") && ripFormat != QLatin1String("ogg")
+        && ripFormat != QLatin1String("wav")) {
+        errors.append(QStringLiteral("Rip format must be flac, mp3, ogg, or wav."));
+    }
+    if (!ripPattern.contains(QLatin1String("%title%")) && !ripPattern.contains(QLatin1String("%track%"))) {
+        errors.append(QStringLiteral("The rip file name must include %title% or %track%."));
+    }
+    if (ripQuality < 0 || ripQuality > 10) {
+        errors.append(QStringLiteral("Rip quality must be from 0 to 10."));
+    }
+    if (defaultReservedPercent < 0 || defaultReservedPercent > 100) {
+        errors.append(QStringLiteral("Reserved space must be from 0 to 100 percent."));
+    }
+    if (streamName.trimmed().isEmpty() || streamName.size() > 64) {
+        errors.append(QStringLiteral("The streaming name must be 1 to 64 characters."));
+    }
+    if (streamPort < 1024 || streamPort > 65535) {
+        errors.append(QStringLiteral("The streaming port must be from 1024 to 65535."));
+    }
+    if (logLevel < 0 || logLevel > 2) {
+        errors.append(QStringLiteral("Log level must be error, info, or debug."));
+    }
+    if (theme != QLatin1String("zwiegnet-blue")) {
+        errors.append(QStringLiteral("The only theme is the Zwiegnet blue theme."));
+    }
+    return errors;
+}
+
+QString Settings::toIni() const
+{
+    QTemporaryFile file;
+    if (!file.open()) {
+        return {};
+    }
+    const QString path = file.fileName();
+    file.close();
+    QSettings store(path, QSettings::IniFormat);
+    save(store);
+    QFile reader(path);
+    if (!reader.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return QString::fromUtf8(reader.readAll());
+}
+
+Settings Settings::fromIni(const QString &ini, QStringList *errors)
+{
+    QTemporaryFile file;
+    if (!file.open()) {
+        if (errors) {
+            errors->append(QStringLiteral("Could not read the settings text."));
+        }
+        return defaults();
+    }
+    file.write(ini.toUtf8());
+    file.flush();
+    QSettings store(file.fileName(), QSettings::IniFormat);
+    Settings settings = load(store);
+    const QStringList problems = settings.validate();
+    if (errors) {
+        *errors = problems;
+    }
+    return problems.isEmpty() ? settings : defaults();
+}
+
+QString settingsKeyStartupView()
+{
+    return QStringLiteral("startupView");
+}
+
+} // namespace lmp

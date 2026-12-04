@@ -16,6 +16,12 @@ struct PlaybackEngine::Impl {
     bool muted = false;
     int state = 0;
     QString path;
+    bool gapless = true;
+    int fadeInMs = 0;
+    bool volumeLeveling = false;
+    QString outputDevice;
+    QTimer *fadeTimer = nullptr;
+    int fadeStep = 0;
 };
 
 PlaybackEngine::PlaybackEngine(QObject *parent)
@@ -45,11 +51,43 @@ void PlaybackEngine::ensurePipeline()
         emit errorOccurred(QStringLiteral("GStreamer playbin is not available."));
         return;
     }
-    if (GstElement *spectrum = gst_element_factory_make("spectrum", "lmp-spectrum")) {
+    GstElement *spectrum = gst_element_factory_make("spectrum", "lmp-spectrum");
+    GstElement *level = impl_->volumeLeveling ? gst_element_factory_make("rgvolume", "lmp-level") : nullptr;
+    if (level && spectrum) {
+        GstElement *bin = gst_bin_new("lmp-audio");
+        gst_bin_add_many(GST_BIN(bin), level, spectrum, nullptr);
+        gst_element_link(level, spectrum);
+        GstPad *sink = gst_element_get_static_pad(level, "sink");
+        GstPad *src = gst_element_get_static_pad(spectrum, "src");
+        gst_element_add_pad(bin, gst_ghost_pad_new("sink", sink));
+        gst_element_add_pad(bin, gst_ghost_pad_new("src", src));
+        gst_object_unref(sink);
+        gst_object_unref(src);
+        g_object_set(spectrum, "bands", 64, "threshold", -80, "interval", static_cast<guint64>(80 * GST_MSECOND),
+                     "post-messages", TRUE, "message-magnitude", TRUE, nullptr);
+        g_object_set(impl_->playbin, "audio-filter", bin, nullptr);
+        gst_object_unref(bin);
+    } else if (spectrum) {
         g_object_set(spectrum, "bands", 64, "threshold", -80, "interval", static_cast<guint64>(80 * GST_MSECOND),
                      "post-messages", TRUE, "message-magnitude", TRUE, nullptr);
         g_object_set(impl_->playbin, "audio-filter", spectrum, nullptr);
         gst_object_unref(spectrum);
+    }
+    if (level && !spectrum) {
+        gst_object_unref(level);
+    }
+    if (g_object_class_find_property(G_OBJECT_GET_CLASS(impl_->playbin), "gapless")) {
+        g_object_set(impl_->playbin, "gapless", impl_->gapless, nullptr);
+    }
+    if (!impl_->outputDevice.trimmed().isEmpty()) {
+        GError *error = nullptr;
+        GstElement *sink = gst_parse_launch(impl_->outputDevice.toUtf8().constData(), &error);
+        if (sink && !error) {
+            g_object_set(impl_->playbin, "audio-sink", sink, nullptr);
+        } else if (error) {
+            emit errorOccurred(QString::fromUtf8(error->message));
+            g_error_free(error);
+        }
     }
     applyVolume();
     auto *busTimer = new QTimer(this);
@@ -91,6 +129,30 @@ void PlaybackEngine::playFile(const QString &path)
     applyVolume();
     gst_element_set_state(impl_->playbin, GST_STATE_PLAYING);
     setState(1);
+    if (impl_->fadeTimer) {
+        impl_->fadeTimer->stop();
+    }
+    if (impl_->fadeInMs > 0 && !impl_->muted) {
+        const int target = impl_->volume;
+        impl_->fadeStep = 0;
+        const int steps = qMax(1, impl_->fadeInMs / 50);
+        g_object_set(impl_->playbin, "volume", 0.0, nullptr);
+        if (!impl_->fadeTimer) {
+            impl_->fadeTimer = new QTimer(this);
+        }
+        impl_->fadeTimer->disconnect();
+        connect(impl_->fadeTimer, &QTimer::timeout, this, [this, target, steps] {
+            ++impl_->fadeStep;
+            const double value = impl_->fadeStep >= steps ? target / 100.0 : (target / 100.0) * impl_->fadeStep / steps;
+            if (impl_->playbin) {
+                g_object_set(impl_->playbin, "volume", value, nullptr);
+            }
+            if (impl_->fadeStep >= steps && impl_->fadeTimer) {
+                impl_->fadeTimer->stop();
+            }
+        });
+        impl_->fadeTimer->start(50);
+    }
 }
 
 void PlaybackEngine::pause()
@@ -137,6 +199,29 @@ void PlaybackEngine::seek(qint64 positionMs)
     gst_element_seek_simple(impl_->playbin, GST_FORMAT_TIME,
                             static_cast<GstSeekFlags>(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT),
                             positionMs * GST_MSECOND);
+}
+
+void PlaybackEngine::setGapless(bool enabled)
+{
+    impl_->gapless = enabled;
+    if (impl_->playbin && g_object_class_find_property(G_OBJECT_GET_CLASS(impl_->playbin), "gapless")) {
+        g_object_set(impl_->playbin, "gapless", enabled, nullptr);
+    }
+}
+
+void PlaybackEngine::setFadeInMs(int ms)
+{
+    impl_->fadeInMs = qBound(0, ms, 15000);
+}
+
+void PlaybackEngine::setVolumeLeveling(bool enabled)
+{
+    impl_->volumeLeveling = enabled;
+}
+
+void PlaybackEngine::setOutputDevice(const QString &gstreamerSink)
+{
+    impl_->outputDevice = gstreamerSink.trimmed();
 }
 
 void PlaybackEngine::setVolume(int percent)

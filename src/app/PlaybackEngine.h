@@ -22,6 +22,10 @@ public:
     void seek(qint64 positionMs);
     void setVolume(int percent);
     void setMuted(bool muted);
+    void setGapless(bool enabled);
+    void setFadeInMs(int ms);
+    void setVolumeLeveling(bool enabled);
+    void setOutputDevice(const QString &gstreamerSink);
 
     bool isPlaying() const;
     bool isPaused() const;

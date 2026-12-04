@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "CoverArt.h"
+#include "CdRip.h"
 #include "Database.h"
+#include "Settings.h"
 #include "Dlna.h"
 #include "StreamServer.h"
 #include "DeviceProbe.h"
@@ -951,6 +953,59 @@ private slots:
     }
 };
 
+class TestSettings : public QObject {
+    Q_OBJECT
+private slots:
+    void roundTripsAndRejectsBadValues()
+    {
+        lmp::Settings settings = lmp::Settings::defaults();
+        QCOMPARE(settings.streamName, QStringLiteral("Zwiegnet LMP"));
+        QVERIFY(settings.rescanOnStartup);
+        QVERIFY(settings.onlineArtLookup);
+        QVERIFY(settings.updateAlbumInfoAfterScan);
+        QVERIFY(settings.gapless);
+        QVERIFY(settings.neverDeletesSourceFiles());
+        settings.streamPort = 80;
+        QVERIFY(!settings.validate().isEmpty());
+        settings.streamPort = 50555;
+        settings.ripPattern = QStringLiteral("nope");
+        QVERIFY(!settings.validate().isEmpty());
+        settings.ripPattern = QStringLiteral("%albumartist%/%track% %title%");
+        QVERIFY(settings.validate().isEmpty());
+        QStringList errors;
+        const lmp::Settings loaded = lmp::Settings::fromIni(settings.toIni(), &errors);
+        QVERIFY(errors.isEmpty());
+        QCOMPARE(loaded.streamName, settings.streamName);
+        QCOMPARE(loaded.ripPattern, settings.ripPattern);
+        QCOMPARE(loaded.streamPort, 50555);
+        QCOMPARE(loaded.theme, QStringLiteral("zwiegnet-blue"));
+    }
+
+    void discIdAndRipPattern()
+    {
+        lmp::CdToc toc;
+        const int offsets[] = {150, 18901, 39738, 59516, 80977, 104876, 134112};
+        for (int i = 0; i < 7; ++i) {
+            lmp::CdTrack track;
+            track.number = i + 1;
+            track.offsetSectors = offsets[i];
+            toc.tracks.append(track);
+        }
+        toc.leadoutSectors = 201687;
+        QCOMPARE(lmp::musicBrainzDiscId(toc), QStringLiteral("V4AGzz2SSf7rsqQOPxLaJFLP2gk-"));
+        lmp::CdTrack named;
+        named.number = 3;
+        named.title = QStringLiteral("Blue");
+        named.albumArtist = QStringLiteral("Miles");
+        named.album = QStringLiteral("Kind");
+        QCOMPARE(lmp::expandRipPattern(QStringLiteral("%albumartist%/%album%/%track% %title%"), named, QStringLiteral("flac")),
+                 QStringLiteral("Miles/Kind/03 Blue.flac"));
+        const lmp::RipPlan plan = lmp::planRip(QStringLiteral("/music"), QStringLiteral("%title%"), QStringLiteral("wav"), 5, named);
+        QVERIFY(plan.outputPath.endsWith(QStringLiteral("Blue.wav")));
+        QVERIFY(lmp::planRip(QStringLiteral("/music"), QStringLiteral("%title%"), QStringLiteral("nope"), 5, named).error.size() > 0);
+    }
+};
+
 class TestLibrarySafety : public QObject {
     Q_OBJECT
 private slots:
@@ -1403,6 +1458,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&librarySafety, argc, argv);
     TestDlna dlna;
     status |= QTest::qExec(&dlna, argc, argv);
+    TestSettings settingsModel;
+    status |= QTest::qExec(&settingsModel, argc, argv);
     return status;
 }
 

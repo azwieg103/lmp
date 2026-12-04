@@ -37,6 +37,8 @@ set(LMP_CORE_SOURCES
     src/core/Visualizer.cpp
     src/core/Dlna.cpp
     src/core/StreamServer.cpp
+    src/core/Settings.cpp
+    src/core/CdRip.cpp
 )
 
 add_library(lmp-core STATIC ${LMP_CORE_SOURCES})
@@ -49,6 +51,7 @@ set(LMP_APP_SOURCES
     src/app/PlaybackEngine.cpp
     src/app/TransportBar.cpp
     src/app/Dialogs.cpp
+    src/app/OptionsDialog.cpp
     src/app/CoverArtService.cpp
     src/app/NowPlayingView.cpp
     src/app/MainWindow.cpp
