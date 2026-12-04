@@ -18,9 +18,10 @@ public:
     ~PlaybackEngine() override;
 
     void playFile(const QString &path);
-    // Draws video frames into Now Playing. No X11 window handle is used,
-    // so this stays safe on a KDE Wayland session.
+    // Draws video frames into Now Playing. Frames are copied out of an appsink,
+    // so the picture does not need a window handle on Wayland or X11.
     void playVideo(const QString &path);
+    bool hasVideo() const;
     void pause();
     void resume();
     void toggle();
@@ -48,6 +49,7 @@ signals:
     void errorOccurred(const QString &message);
     void spectrumUpdated(const QVector<float> &magnitudeDb);
     void videoFrameReady(const QImage &frame);
+    void videoAvailabilityChanged(bool hasVideo);
 
 private:
     friend int deliverVideoSample(void *sink, void *engine);
@@ -55,7 +57,9 @@ private:
 
     void ensurePipeline();
     void restartAudio();
-    void failOverAudio(const QString &text);
+    void failOverAudio(const QString &text, const QString &source);
+    void noteVideoStreams(bool settled);
+    bool attachVideoSink();
     void pollBus();
     void pollPosition();
     void applyVolume();

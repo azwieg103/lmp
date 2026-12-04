@@ -1,4 +1,4 @@
-.TH LMP 1 "December 2026" "lmp 1.2.9" "Linux Media Player"
+.TH LMP 1 "December 2026" "lmp 1.2.10" "Linux Media Player"
 .SH NAME
 lmp \- play a music library and sync it to a USB drive
 .SH SYNOPSIS
@@ -24,6 +24,12 @@ Playlists, and Devices). Choosing an entry changes only the center. The center
 is either the visualization, the video when a video is playing, or the
 list (album covers, tracks, playlist editing, or picture and video thumbnails).
 Double-click, Enter, or Play on a video thumbnail plays that file in the center.
+When playbin reports a video stream
+.RI ( n-video " > 0),"
+the center switches to the video surface even if it was showing album art, and
+the right pane shows a still from that picture instead of "No art." Frames are
+copied from an appsink, so the picture does not need a window handle on Wayland
+or X11.
 Double-click the picture, or press
 .B F
 or

@@ -4,11 +4,26 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 **No warranty or support is provided.** Packages from this repository are supplied as-is.
 
+Current release **1.2.10** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
+
+```bash
+sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.2.10-ZWIEGNET.1.el10/lmp-1.2.10-ZWIEGNET.1.el10.x86_64.rpm
+```
+
 ![Linux Media Player library](docs/lmp-library.png)
 
 The application icon is the Zwiegnet arch from [zwiegnet.com](https://zwiegnet.com). The path geometry is the one in `azwieg103/zwiegnet` `img/zwiegnet.svg`, which matches `img/zwiegnet-bimi.svg`. The arches are the pixels from `img/zwiegnet.jpg`, recolored in place: black becomes dark navy `#071833` and green becomes theme blue `#5aa2f2`, on the glossy blue tile. The shapes are not redrawn. The header, window icon, and About box use that icon. The widget style is Fusion plus that stylesheet, so GNOME and KDE Plasma look the same. `Icon=lmp` in the desktop file points at the hicolor PNG and SVG installed by the RPM.
 
-The volume slider runs from 0 to 200 percent (100, 125, 150, or 200 in Options). Up to 100 percent the gain is the same linear level as before; above that it rises on a cubic curve and a soft limiter keeps the peaks down. A video chosen in Videos plays in the center, with full-screen on F11, F, or a double-click, and the usual transport including 10-second and 60-second skips. Visualization choices stay available for audio and are turned off while a video is showing.
+The volume slider runs from 0 to 200 percent (100, 125, 150, or 200 in Options). Up to 100 percent the gain is the same linear level as before; above that it rises on a cubic curve and a soft limiter keeps the peaks down. A video chosen in Videos, or any file whose stream has picture (`n-video` greater than 0), plays in the center. The center switches to that picture even if it was showing album art. Full screen is F11, F, or a double-click. Transport, including the 10-second skip buttons, works for video. The right pane shows a still from the video. Frames are copied from a GStreamer appsink into the Qt window, so Wayland and X11 do not need a video window handle. Visualization choices stay available for audio and are turned off while a video is showing.
+
+## Changelog
+
+- **1.2.10** — Video with a picture stream is drawn in the center instead of the album-art panel, with a thumbnail in Now Playing. The 10-second skip buttons fit their labels.
+- **1.2.9** — Volume to 200 percent with a soft limiter, and library video in the center with full-screen transport.
+- **1.2.8** — Fixed three-pane layout: navigation tree, center visualization or list, Now Playing on the right. Current logo in About and notifications.
+- **1.2.7** — Transport, seek bubble, and playlist create/delete/dedupe in the Now Playing pane.
+- **1.2.6** — Now Playing pane while the library fills the center.
+- **1.2.0** — DLNA streaming, CD ripping, Pictures and Videos, album info, header search.
 
 On a Wayland session the package requires `qt6-qtwayland`, so the window is a native Wayland client instead of an XWayland window. On X11 it uses the Xcb platform plugin that comes with Qt. Video frames, when a file has any, are copied out of a GStreamer appsink and painted in Now Playing. `xvimagesink`, `waylandsink`, `glimagesink`, and other windowed sinks are not used. Audio tries PipeWire, then PulseAudio, then ALSA. The spectrum visualizer is optional: if that element is missing, playback continues. A tray icon is shown when the desktop offers one (Plasma does; GNOME often does not). Track changes also send a FreeDesktop notification, which both GNOME and KDE display. These Wayland and X11 sessions were checked with an offscreen and Xvfb build; a full GNOME or Plasma login is still the place to confirm the live compositor.
 
@@ -190,7 +205,7 @@ Corrected titles, artists, album names, numbers, year, and genre are stored in t
 - Optical disc burning. The Burn tab keeps and exports a list; **Start Burn** says burning is not available.
 - MTP / Windows Portable Devices phones and players.
 - Transcoding.
-- CD ripping, auto playlists, the video and picture libraries, skins, and the online media guide. Windows Media Player's goom-style plugins are not embedded; Now Playing is drawn by LMP from spectrum data.
+- Auto playlists, skins, and the online media guide. Windows Media Player's goom-style plugins are not embedded; Now Playing is drawn by LMP from spectrum data. CD ripping and the Pictures and Videos libraries are included.
 - Playback of a format whose GStreamer decoder is not installed. The error from GStreamer is shown in the status bar.
 
 ## Build from source
@@ -233,7 +248,13 @@ The binary RPM is named:
 lmp-<version>-ZWIEGNET.<N>.el10.x86_64.rpm
 ```
 
-For this version that is `lmp-1.2.9-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of 1.2.8 become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
+Current version: **1.2.10**.
+
+```bash
+sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.2.10-ZWIEGNET.1.el10/lmp-1.2.10-ZWIEGNET.1.el10.x86_64.rpm
+```
+
+For this version that is `lmp-1.2.10-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of the same version become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
 
 The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon.
 

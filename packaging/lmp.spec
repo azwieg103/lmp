@@ -94,6 +94,8 @@ fi
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.10-1
+- Draw a video in the center when the file has a picture stream, including on Wayland, and keep a thumbnail in the Now Playing pane.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.9-1
 - Raise the volume slider to 200 percent with a soft limiter, and play library videos in the center.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.8-1

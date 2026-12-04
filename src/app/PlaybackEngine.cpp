@@ -5,6 +5,7 @@
 #include "Session.h"
 #include "Volume.h"
 
+#include <QFileInfo>
 #include <QImage>
 #include <QStringList>
 #include <QTimer>
@@ -96,9 +97,11 @@ GstElement *makeVisualizer(bool leveling)
         return nullptr;
     }
     const bool level = leveling && haveFactory("rgvolume");
+    // Downmix to stereo before the spectrum element. A 5.1 movie otherwise
+    // fails to negotiate, and that error used to tear the video sink down.
     QString description = level
-        ? QStringLiteral("rgvolume name=lmp-level ! audioconvert ! audioresample ! spectrum name=lmp-spectrum")
-        : QStringLiteral("audioconvert ! audioresample ! spectrum name=lmp-spectrum");
+        ? QStringLiteral("rgvolume name=lmp-level ! audioconvert ! audioresample ! audio/x-raw,channels=2 ! spectrum name=lmp-spectrum")
+        : QStringLiteral("audioconvert ! audioresample ! audio/x-raw,channels=2 ! spectrum name=lmp-spectrum");
     if (haveFactory("audiodynamic")) {
         description += QStringLiteral(" ! audiodynamic name=lmp-limit");
     } else if (haveFactory("rglimiter")) {
@@ -155,11 +158,20 @@ int deliverVideoSample(void *sink, void *enginePtr)
             const int height = GST_VIDEO_FRAME_HEIGHT(&frame);
             const int stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
             const auto *source = static_cast<const uchar *>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0));
-            if (width > 0 && height > 0 && source && stride >= width * 4) {
+            const int rowBytes = width * 4;
+            const GstVideoFormat format = GST_VIDEO_INFO_FORMAT(&info);
+            if (width > 0 && height > 0 && source && stride >= rowBytes
+                && (format == GST_VIDEO_FORMAT_BGRA || format == GST_VIDEO_FORMAT_BGRx)) {
                 image = QImage(width, height, QImage::Format_ARGB32);
                 for (int y = 0; y < height; ++y) {
                     std::memcpy(image.scanLine(y), source + static_cast<size_t>(y) * static_cast<size_t>(stride),
-                                static_cast<size_t>(width) * 4);
+                                static_cast<size_t>(rowBytes));
+                    if (format == GST_VIDEO_FORMAT_BGRx) {
+                        uchar *line = image.scanLine(y);
+                        for (int x = 0; x < width; ++x) {
+                            line[x * 4 + 3] = 255;
+                        }
+                    }
                 }
             }
             gst_video_frame_unmap(&frame);
@@ -178,51 +190,45 @@ int deliverVideoSample(void *sink, void *enginePtr)
 
 namespace {
 
+bool audioOnlySuffix(const QString &path)
+{
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    const QStringList audio = {QStringLiteral("mp3"), QStringLiteral("flac"), QStringLiteral("ogg"),
+                               QStringLiteral("oga"), QStringLiteral("opus"), QStringLiteral("wav"),
+                               QStringLiteral("wma"), QStringLiteral("aac"), QStringLiteral("m4a"),
+                               QStringLiteral("aif"), QStringLiteral("aiff"), QStringLiteral("wv"),
+                               QStringLiteral("ape")};
+    return audio.contains(suffix);
+}
+
 GstElement *makeFrameSink(PlaybackEngine *engine)
 {
-    GstElement *convert = gst_element_factory_make("videoconvert", "lmp-vconvert");
-    GstElement *appsink = gst_element_factory_make("appsink", "lmp-frames");
-    if (!convert || !appsink) {
-        qWarning("videoconvert or appsink is missing. Video frames will not be drawn.");
-        if (convert) {
-            gst_object_unref(convert);
+    GError *error = nullptr;
+    // videoscale keeps odd DVD sizes negotiable. The appsink copies BGRA into a
+    // QImage, which is the path that works on both Wayland and X11.
+    GstElement *bin = gst_parse_bin_from_description(
+        "videoconvert name=lmp-vconvert ! videoscale ! appsink name=lmp-frames", TRUE, &error);
+    if (!bin || error) {
+        qWarning("Video frame sink was not built (%s).", error ? error->message : "missing videoconvert or appsink");
+        if (error) {
+            g_error_free(error);
         }
-        if (appsink) {
-            gst_object_unref(appsink);
+        if (bin) {
+            gst_object_unref(bin);
         }
         return nullptr;
     }
-    GstElement *bin = gst_bin_new("lmp-video-frames");
-    if (!bin) {
-        gst_object_unref(convert);
-        gst_object_unref(appsink);
-        return nullptr;
-    }
-    gst_bin_add_many(GST_BIN(bin), convert, appsink, nullptr);
-    if (!gst_element_link(convert, appsink)) {
-        qWarning("Could not link videoconvert to appsink. Showing the visualizer instead.");
-        gst_object_unref(bin);
-        return nullptr;
-    }
-    GstPad *pad = gst_element_get_static_pad(convert, "sink");
-    if (!pad) {
-        gst_object_unref(bin);
-        return nullptr;
-    }
-    GstPad *ghost = gst_ghost_pad_new("sink", pad);
-    gst_object_unref(pad);
-    if (!ghost || !gst_element_add_pad(bin, ghost)) {
-        qWarning("Could not expose the video frame sink. Audio continues without video.");
-        if (ghost) {
-            gst_object_unref(ghost);
-        }
+    gst_element_set_name(bin, "lmp-video-frames");
+    GstElement *appsink = gst_bin_get_by_name(GST_BIN(bin), "lmp-frames");
+    if (!appsink) {
         gst_object_unref(bin);
         return nullptr;
     }
     GstCaps *caps = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "BGRA", nullptr);
-    g_object_set(appsink, "caps", caps, "emit-signals", TRUE, "sync", TRUE, "max-buffers", 1, "drop", TRUE, nullptr);
+    g_object_set(appsink, "caps", caps, "emit-signals", TRUE, "sync", TRUE, "max-buffers", 2, "drop", TRUE, nullptr);
     gst_caps_unref(caps);
     g_signal_connect(appsink, "new-sample", G_CALLBACK(deliverVideoSample), engine);
+    gst_object_unref(appsink);
     return bin;
 }
 
@@ -242,6 +248,9 @@ struct PlaybackEngine::Impl {
     bool visualizerOn = false;
     bool visualizerDropped = false;
     bool wantVideo = false;
+    bool reportedVideo = false;
+    int videoRetries = 0;
+    bool videoGaveUp = false;
     bool recovering = false;
     int sinkCursor = 0;
     int fadeStep = 0;
@@ -297,7 +306,8 @@ void PlaybackEngine::ensurePipeline()
     }
     impl_->sinkNames = preferredAudioSinks();
     const QString device = impl_->outputDevice.trimmed();
-    if (!device.isEmpty() && !videoSinkNeedsNativeWindow(device) && !impl_->sinkNames.contains(device)) {
+    if (!device.isEmpty() && !videoSinkNeedsNativeWindow(device)) {
+        impl_->sinkNames.removeAll(device);
         impl_->sinkNames.prepend(device);
     }
     impl_->sinkCursor = 0;
@@ -390,31 +400,43 @@ void PlaybackEngine::restartAudio()
     impl_->recovering = false;
     if (result == GST_STATE_CHANGE_FAILURE) {
         qWarning("Audio did not start. Trying again without the visualizer or with the next sink.");
-        failOverAudio(QStringLiteral("Could not start playback"));
+        failOverAudio(QStringLiteral("Could not start playback"), QString());
         return;
     }
     setState(1);
 }
 
-void PlaybackEngine::failOverAudio(const QString &text)
+void PlaybackEngine::failOverAudio(const QString &text, const QString &source)
 {
     if (!impl_->playbin || impl_->broken || impl_->recovering) {
         return;
     }
-    const bool pad = text.contains(QLatin1String("pad"), Qt::CaseInsensitive)
-        || text.contains(QLatin1String("not-negotiated"), Qt::CaseInsensitive)
-        || text.contains(QLatin1String("caps"), Qt::CaseInsensitive);
-    if (impl_->wantVideo) {
-        impl_->wantVideo = false;
-        acceptVideo_.store(false);
-        qWarning("Video branch disabled after a GStreamer error. Audio continues.");
+    const bool videoSource = source.contains(QLatin1String("lmp-frame"))
+        || source.contains(QLatin1String("lmp-vconvert"))
+        || source.contains(QLatin1String("lmp-video"))
+        || source.contains(QLatin1String("dec"), Qt::CaseInsensitive);
+    // A spectrum or limiter negotiation error must not replace the picture
+    // with the album-art panel. Drop the audio filter and keep the video sink.
+    if (impl_->visualizerOn && !videoSource) {
+        impl_->visualizerDropped = true;
+        impl_->visualizerOn = false;
+        qWarning("Visualizer disabled after a GStreamer error. Video stays attached.");
         restartAudio();
         return;
     }
-    if (impl_->visualizerOn && (pad || !impl_->visualizerDropped)) {
-        impl_->visualizerDropped = true;
-        impl_->visualizerOn = false;
-        qWarning("Visualizer disabled after a GStreamer error. Audio continues.");
+    if (impl_->wantVideo && videoSource && impl_->videoRetries < 1) {
+        ++impl_->videoRetries;
+        qWarning("Video sink failed (%s). Attaching it again.", qPrintable(text));
+        attachVideoSink();
+        restartAudio();
+        return;
+    }
+    if (impl_->wantVideo && videoSource && !impl_->videoGaveUp) {
+        impl_->videoGaveUp = true;
+        impl_->wantVideo = false;
+        acceptVideo_.store(false);
+        qWarning("Video will not be drawn (%s). Audio continues.", qPrintable(text));
+        silenceVideo(impl_->playbin);
         restartAudio();
         return;
     }
@@ -441,6 +463,8 @@ void PlaybackEngine::playFile(const QString &path)
     }
     impl_->path = path;
     impl_->wantVideo = false;
+    impl_->videoRetries = 0;
+    impl_->videoGaveUp = false;
     impl_->visualizerDropped = false;
     impl_->sinkCursor = 0;
     ensurePipeline();
@@ -452,6 +476,11 @@ void PlaybackEngine::playFile(const QString &path)
         attachAudioSink(impl_->playbin, impl_->sinkNames.at(0));
     }
     acceptVideo_.store(false);
+    if (!audioOnlySuffix(path)) {
+        attachVideoSink();
+    } else {
+        silenceVideo(impl_->playbin);
+    }
     restartAudio();
     if (impl_->fadeTimer) {
         impl_->fadeTimer->stop();
@@ -488,6 +517,8 @@ void PlaybackEngine::playVideo(const QString &path)
         impl_->broken = false;
     }
     impl_->path = path;
+    impl_->videoRetries = 0;
+    impl_->videoGaveUp = false;
     impl_->visualizerDropped = false;
     impl_->sinkCursor = 0;
     ensurePipeline();
@@ -498,20 +529,57 @@ void PlaybackEngine::playVideo(const QString &path)
         impl_->sinkCursor = 0;
         attachAudioSink(impl_->playbin, impl_->sinkNames.at(0));
     }
+    if (!attachVideoSink()) {
+        qWarning("appsink is unavailable, so video is not drawn into Now Playing. Audio continues.");
+    }
+    restartAudio();
+}
+
+bool PlaybackEngine::attachVideoSink()
+{
     acceptVideo_.store(false);
     impl_->wantVideo = false;
+    if (!impl_->playbin) {
+        return false;
+    }
     if (GstElement *frames = makeFrameSink(this)) {
         if (assignElement(impl_->playbin, "video-sink", frames)) {
             setPlayFlags(impl_->playbin, true);
             acceptVideo_.store(true);
             impl_->wantVideo = true;
+            return true;
         }
     }
-    if (!impl_->wantVideo) {
-        qWarning("appsink is unavailable, so video is not drawn into Now Playing. Audio continues.");
-        silenceVideo(impl_->playbin);
+    silenceVideo(impl_->playbin);
+    return false;
+}
+
+bool PlaybackEngine::hasVideo() const
+{
+    return impl_->reportedVideo;
+}
+
+void PlaybackEngine::noteVideoStreams(bool allowClear)
+{
+    if (!impl_->playbin) {
+        return;
     }
-    restartAudio();
+    int nVideo = 0;
+    g_object_get(impl_->playbin, "n-video", &nVideo, nullptr);
+    const bool has = nVideo > 0;
+    if (has) {
+        if (!impl_->reportedVideo) {
+            impl_->reportedVideo = true;
+            impl_->wantVideo = true;
+            acceptVideo_.store(true);
+            emit videoAvailabilityChanged(true);
+        }
+        return;
+    }
+    if (allowClear && impl_->reportedVideo) {
+        impl_->reportedVideo = false;
+        emit videoAvailabilityChanged(false);
+    }
 }
 
 void PlaybackEngine::pause()
@@ -662,19 +730,27 @@ void PlaybackEngine::pollBus()
             if (error) {
                 g_error_free(error);
             }
-            qWarning("%s", qPrintable(text));
+            QString sourceName;
+            if (GST_MESSAGE_SRC(message)) {
+                sourceName = QString::fromUtf8(GST_OBJECT_NAME(GST_MESSAGE_SRC(message)));
+            }
+            qWarning("%s (%s)", qPrintable(text), qPrintable(sourceName));
             if (impl_->recovering || impl_->broken) {
                 break;
             }
             impl_->recovering = true;
-            QTimer::singleShot(0, this, [this, text] {
+            QTimer::singleShot(0, this, [this, text, sourceName] {
                 if (impl_) {
                     impl_->recovering = false;
                 }
-                failOverAudio(text);
+                failOverAudio(text, sourceName);
             });
             break;
         }
+        case GST_MESSAGE_ASYNC_DONE:
+        case GST_MESSAGE_STREAM_COLLECTION:
+            noteVideoStreams(true);
+            break;
         case GST_MESSAGE_EOS:
             emit endOfStream();
             break;
@@ -723,6 +799,7 @@ void PlaybackEngine::pollPosition()
     if (havePosition) {
         emit positionChanged(position / GST_MSECOND, duration > 0 ? duration / GST_MSECOND : 0);
     }
+    noteVideoStreams(false);
 }
 
 } // namespace lmp

@@ -72,8 +72,9 @@ add_executable(lmp ${LMP_APP_SOURCES})
 target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::DBus PkgConfig::GST PkgConfig::GST_VIDEO)
 target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}")
 
-add_executable(lmp-tests tests/test_main.cpp)
-target_link_libraries(lmp-tests PRIVATE lmp-core Qt6::Test Qt6::Gui)
+add_executable(lmp-tests tests/test_main.cpp src/app/PlaybackEngine.cpp)
+target_include_directories(lmp-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/app")
+target_link_libraries(lmp-tests PRIVATE lmp-core Qt6::Test Qt6::Gui PkgConfig::GST PkgConfig::GST_VIDEO)
 target_compile_definitions(lmp-tests PRIVATE LMP_VERSION="${PROJECT_VERSION}")
 
 enable_testing()

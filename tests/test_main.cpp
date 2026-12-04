@@ -16,6 +16,12 @@
 #include "PlaylistResolve.h"
 #include "Playlists.h"
 #include "Volume.h"
+#include "PlaybackEngine.h"
+
+#include <QImage>
+#include <QSignalSpy>
+
+#include <gst/gst.h>
 #include "Scanner.h"
 #include "Search.h"
 #include "SyncExecute.h"
@@ -1978,6 +1984,67 @@ private slots:
     }
 };
 
+class TestVideoFrames : public QObject {
+    Q_OBJECT
+private slots:
+    void generatedPictureReachesTheAppsink()
+    {
+        gst_init(nullptr, nullptr);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("bars.ogg"));
+        const QByteArray pipeline = QByteArray("videotestsrc num-buffers=8 pattern=smpte ! videoconvert ! theoraenc ! oggmux ! filesink location=\"")
+            + QFile::encodeName(path) + '"';
+        GError *error = nullptr;
+        GstElement *bin = gst_parse_launch(pipeline.constData(), &error);
+        if (!bin || error) {
+            if (error) {
+                g_error_free(error);
+            }
+            if (bin) {
+                gst_object_unref(bin);
+            }
+            QSKIP("videotestsrc/theoraenc is not installed");
+        }
+        gst_element_set_state(bin, GST_STATE_PLAYING);
+        GstBus *bus = gst_element_get_bus(bin);
+        GstMessage *message = gst_bus_timed_pop_filtered(
+            bus, 20 * GST_SECOND, static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_EOS));
+        QByteArray failure;
+        if (!message || GST_MESSAGE_TYPE(message) != GST_MESSAGE_EOS) {
+            if (message && GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
+                GError *gstError = nullptr;
+                gst_message_parse_error(message, &gstError, nullptr);
+                failure = gstError ? gstError->message : "encode failed";
+                if (gstError) {
+                    g_error_free(gstError);
+                }
+            } else {
+                failure = "timed out encoding the test video";
+            }
+        }
+        if (message) {
+            gst_message_unref(message);
+        }
+        gst_element_set_state(bin, GST_STATE_NULL);
+        gst_object_unref(bus);
+        gst_object_unref(bin);
+        QVERIFY2(failure.isEmpty(), failure.constData());
+        QVERIFY(QFileInfo::exists(path));
+
+        lmp::PlaybackEngine engine;
+        engine.setOutputDevice(QStringLiteral("fakesink"));
+        QSignalSpy frames(&engine, &lmp::PlaybackEngine::videoFrameReady);
+        engine.playVideo(path);
+        QTRY_VERIFY_WITH_TIMEOUT(frames.count() >= 1, 8000);
+        const QImage image = frames.at(0).at(0).value<QImage>();
+        QVERIFY(!image.isNull());
+        QVERIFY(image.width() >= 16);
+        QVERIFY(image.height() >= 16);
+        QTRY_VERIFY_WITH_TIMEOUT(engine.hasVideo(), 2000);
+    }
+};
+
 class TestVolume : public QObject {
     Q_OBJECT
 private slots:
@@ -2039,6 +2106,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&persistence, argc, argv);
     TestVolume volumeGain;
     status |= QTest::qExec(&volumeGain, argc, argv);
+    TestVideoFrames videoFrames;
+    status |= QTest::qExec(&videoFrames, argc, argv);
     return status;
 }
 
