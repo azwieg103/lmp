@@ -7,6 +7,59 @@
 
 #include <gst/gst.h>
 
+namespace {
+
+// playbin's default video sink is autovideosink. On KDE that picks
+// glimagesink, xvimagesink, or a Qt sink and asks for a window handle.
+// Doing that before the Now Playing widget is realized, or on Wayland
+// when the plugin is missing, aborts the process. The frame is drawn by
+// NowPlayingView, so video is discarded.
+void keepVideoOffTheWindow(GstElement *playbin)
+{
+    gint flags = 0;
+    g_object_get(playbin, "flags", &flags, nullptr);
+    constexpr int kPlayVideo = 1 << 0;
+    constexpr int kPlayAudio = 1 << 1;
+    constexpr int kPlayVis = 1 << 3;
+    constexpr int kPlayNativeVideo = 1 << 6;
+    flags &= ~kPlayVideo;
+    flags &= ~kPlayVis;
+    flags &= ~kPlayNativeVideo;
+    flags |= kPlayAudio;
+    g_object_set(playbin, "flags", flags, nullptr);
+
+    GstElement *sink = gst_element_factory_make("fakesink", "lmp-video-fallback");
+    if (!sink) {
+        qWarning("fakesink is missing. Video flags were cleared so glimagesink, xvimagesink, and Qt sinks are not created.");
+        return;
+    }
+    g_object_set(sink, "sync", FALSE, "silent", TRUE, nullptr);
+    g_object_set(playbin, "video-sink", sink, nullptr);
+    gst_object_unref(sink);
+
+    // autoaudiosink can hand playsink a null element when every device
+    // probe fails, and playsink then trips GStreamer assertions. A real
+    // PulseAudio or ALSA sink reports that failure on the bus instead.
+    GstElement *audio = gst_element_factory_make("pulsesink", "lmp-audio");
+    if (!audio) {
+        audio = gst_element_factory_make("alsasink", "lmp-audio");
+    }
+    if (!audio) {
+        audio = gst_element_factory_make("fakesink", "lmp-audio");
+        if (audio) {
+            g_object_set(audio, "sync", TRUE, "silent", TRUE, nullptr);
+        }
+        qWarning("No PulseAudio or ALSA output is available. Showing the visualizer instead.");
+    }
+    if (audio) {
+        g_object_set(playbin, "audio-sink", audio, nullptr);
+        gst_object_unref(audio);
+    }
+    qWarning("Now Playing is using the visualizer. A windowed video sink was not attached.");
+}
+
+} // namespace
+
 namespace lmp {
 
 struct PlaybackEngine::Impl {
@@ -15,6 +68,7 @@ struct PlaybackEngine::Impl {
     int volume = 80;
     bool muted = false;
     int state = 0;
+    bool broken = false;
     QString path;
 };
 
@@ -26,9 +80,14 @@ PlaybackEngine::PlaybackEngine(QObject *parent)
 
 PlaybackEngine::~PlaybackEngine()
 {
-    if (impl_->playbin) {
+    if (impl_->playbin && !impl_->broken) {
         gst_element_set_state(impl_->playbin, GST_STATE_NULL);
         gst_object_unref(impl_->playbin);
+    } else if (impl_->playbin) {
+        // Activation failed inside playsink, which leaves a null child.
+        // Unreffing that pipeline asserts. Drop the pointer and let process
+        // exit reclaim it; the window stays on the visualizer.
+        impl_->playbin = nullptr;
     }
     delete impl_;
 }
@@ -39,12 +98,24 @@ void PlaybackEngine::ensurePipeline()
         return;
     }
     impl_->ready = true;
-    gst_init(nullptr, nullptr);
-    impl_->playbin = gst_element_factory_make("playbin", "lmp-playbin");
-    if (!impl_->playbin) {
-        emit errorOccurred(QStringLiteral("GStreamer playbin is not available."));
+    GError *gstError = nullptr;
+    if (!gst_init_check(nullptr, nullptr, &gstError)) {
+        const QString text = gstError ? QString::fromUtf8(gstError->message)
+                                      : QStringLiteral("GStreamer failed to initialize.");
+        if (gstError) {
+            g_error_free(gstError);
+        }
+        qWarning("%s Showing the visualizer instead.", qPrintable(text));
+        emit errorOccurred(text + QStringLiteral(" Showing the visualizer instead."));
         return;
     }
+    impl_->playbin = gst_element_factory_make("playbin", "lmp-playbin");
+    if (!impl_->playbin) {
+        qWarning("GStreamer playbin is not available. Showing the visualizer instead.");
+        emit errorOccurred(QStringLiteral("GStreamer playbin is not available. Showing the visualizer instead."));
+        return;
+    }
+    keepVideoOffTheWindow(impl_->playbin);
     if (GstElement *spectrum = gst_element_factory_make("spectrum", "lmp-spectrum")) {
         g_object_set(spectrum, "bands", 64, "threshold", -80, "interval", static_cast<guint64>(80 * GST_MSECOND),
                      "post-messages", TRUE, "message-magnitude", TRUE, nullptr);
@@ -80,6 +151,11 @@ void PlaybackEngine::setState(int state)
 
 void PlaybackEngine::playFile(const QString &path)
 {
+    if (impl_->broken) {
+        impl_->playbin = nullptr;
+        impl_->ready = false;
+        impl_->broken = false;
+    }
     ensurePipeline();
     if (!impl_->playbin) {
         return;
@@ -89,7 +165,14 @@ void PlaybackEngine::playFile(const QString &path)
     const QByteArray uri = QUrl::fromLocalFile(path).toEncoded();
     g_object_set(impl_->playbin, "uri", uri.constData(), nullptr);
     applyVolume();
-    gst_element_set_state(impl_->playbin, GST_STATE_PLAYING);
+    const GstStateChangeReturn result = gst_element_set_state(impl_->playbin, GST_STATE_PLAYING);
+    if (result == GST_STATE_CHANGE_FAILURE) {
+        impl_->broken = true;
+        qWarning("GStreamer could not start %s. Showing the visualizer instead.", qPrintable(path));
+        setState(0);
+        emit errorOccurred(QStringLiteral("Playback could not start. Showing the visualizer instead."));
+        return;
+    }
     setState(1);
 }
 
@@ -122,7 +205,7 @@ void PlaybackEngine::toggle()
 
 void PlaybackEngine::stop()
 {
-    if (impl_->playbin) {
+    if (impl_->playbin && !impl_->broken) {
         gst_element_set_state(impl_->playbin, GST_STATE_NULL);
     }
     setState(0);
@@ -185,11 +268,18 @@ void PlaybackEngine::pollBus()
         case GST_MESSAGE_ERROR: {
             GError *error = nullptr;
             gst_message_parse_error(message, &error, nullptr);
-            const QString text = error ? QString::fromUtf8(error->message) : QStringLiteral("Playback error");
+            QString text = error ? QString::fromUtf8(error->message) : QStringLiteral("Playback error");
             if (error) {
                 g_error_free(error);
             }
-            gst_element_set_state(impl_->playbin, GST_STATE_NULL);
+            if (!text.contains(QStringLiteral("visualizer"), Qt::CaseInsensitive)) {
+                text += QStringLiteral(" Showing the visualizer instead.");
+            }
+            qWarning("%s", qPrintable(text));
+            if (!impl_->broken && impl_->playbin) {
+                gst_element_set_state(impl_->playbin, GST_STATE_NULL);
+            }
+            impl_->broken = true;
             setState(0);
             emit errorOccurred(text);
             break;

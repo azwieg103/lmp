@@ -17,6 +17,10 @@
 
 #include <QActionGroup>
 #include <QApplication>
+#include <QDataStream>
+#include <QGuiApplication>
+#include <QScreen>
+#include <QShowEvent>
 #include <QBuffer>
 #include <QCloseEvent>
 #include <QColor>
@@ -866,11 +870,77 @@ void MainWindow::buildMenus()
     help->addAction(QStringLiteral("&About"), this, &MainWindow::about);
 }
 
+namespace {
+
+bool geometryLooksRestorable(const QByteArray &geometry)
+{
+    if (geometry.size() < 16) {
+        return false;
+    }
+    QDataStream stream(geometry);
+    stream.setVersion(QDataStream::Qt_4_0);
+    quint32 magic = 0;
+    quint16 major = 0;
+    quint16 minor = 0;
+    stream >> magic >> major >> minor;
+    if (stream.status() != QDataStream::Ok || magic != 0x1D9D0CB || major > 8) {
+        return false;
+    }
+    QRect frame;
+    QRect normal;
+    stream >> frame >> normal;
+    if (stream.status() != QDataStream::Ok) {
+        return false;
+    }
+    const auto sane = [](const QRect &rect) {
+        return rect.width() >= 200 && rect.width() <= 10000 && rect.height() >= 150 && rect.height() <= 10000;
+    };
+    return sane(frame) || sane(normal);
+}
+
+} // namespace
+
+void MainWindow::showEvent(QShowEvent *event)
+{
+    QMainWindow::showEvent(event);
+    if (pendingGeometry_.isEmpty()) {
+        return;
+    }
+    const QByteArray geometry = pendingGeometry_;
+    pendingGeometry_.clear();
+    if (QGuiApplication::screens().isEmpty() || !QGuiApplication::primaryScreen()) {
+        qWarning("Saved window geometry was not restored because no screen is available.");
+        return;
+    }
+    if (!geometryLooksRestorable(geometry)) {
+        qWarning("Saved window geometry was ignored because it is incomplete.");
+        return;
+    }
+    restoreGeometry(geometry);
+}
+
 void MainWindow::loadSettings()
 {
     ensureDirectory(configDirectory());
-    QSettings settings(configDirectory() + QStringLiteral("/lmp.conf"), QSettings::IniFormat);
-    restoreGeometry(settings.value(QStringLiteral("geometry")).toByteArray());
+    const QString settingsPath = configDirectory() + QStringLiteral("/lmp.conf");
+    QFile settingsFile(settingsPath);
+    if (settingsFile.open(QIODevice::ReadOnly)) {
+        const QByteArray raw = settingsFile.read(8192);
+        settingsFile.close();
+        if (raw.contains('\0')) {
+            const QString aside = settingsPath + QStringLiteral(".broken");
+            QFile::remove(aside);
+            QFile::rename(settingsPath, aside);
+            qWarning("Settings file %s is not text. Moved it aside and using defaults.", qPrintable(settingsPath));
+            return;
+        }
+    }
+    QSettings settings(settingsPath, QSettings::IniFormat);
+    if (settings.status() != QSettings::NoError) {
+        qWarning("Settings file %s could not be read. Using defaults.", qPrintable(settingsPath));
+        return;
+    }
+    pendingGeometry_ = settings.value(QStringLiteral("geometry")).toByteArray();
     const bool onlineArt = settings.value(QStringLiteral("onlineArtLookup"), true).toBool();
     if (covers_) {
         covers_->setEnabled(onlineArt);
@@ -921,6 +991,7 @@ void MainWindow::openLibrary()
     ensureDirectory(cacheDirectory());
     QString error;
     if (!db_.open(libraryDatabasePath(), &error)) {
+        qWarning("Library database could not be opened: %s", qPrintable(error));
         QMessageBox::critical(this, QStringLiteral("Library"), error);
     }
 }
@@ -1460,7 +1531,22 @@ void MainWindow::onPlaybackEnded()
 
 void MainWindow::onPlayerError(const QString &message)
 {
+    qWarning("%s", qPrintable(message));
     setStatus(message);
+    showNowPlaying();
+}
+
+void MainWindow::playLocalFile(const QString &path)
+{
+    queue_.clear();
+    QueueItem entry;
+    entry.path = path;
+    entry.title = QFileInfo(path).completeBaseName();
+    queue_.append(entry);
+    order_.clear();
+    order_.append(0);
+    queuePos_ = 0;
+    playCurrent();
 }
 
 void MainWindow::onPosition(qint64 position, qint64 duration)

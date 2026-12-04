@@ -15,10 +15,12 @@
 #include "Visualizer.h"
 
 #include <QCoreApplication>
+#include <QDataStream>
 #include <QDir>
 #include <QFile>
 #include <QDateTime>
 #include <QFileInfo>
+#include <QProcess>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -1268,6 +1270,118 @@ private:
     }
 };
 
+class TestSecondLaunch : public QObject {
+    Q_OBJECT
+private slots:
+    void corruptDatabaseIsReplaced()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.path() + QStringLiteral("/library.db");
+        QFile garbage(path);
+        QVERIFY(garbage.open(QIODevice::WriteOnly));
+        garbage.write("this is not sqlite");
+        garbage.close();
+
+        lmp::Database db;
+        QString error;
+        QVERIFY2(db.open(path, &error), qPrintable(error));
+        QVERIFY(db.isOpen());
+        QVERIFY(db.addFolder(dir.path()) > 0);
+        QVERIFY(QFile::exists(path + QStringLiteral(".broken")));
+    }
+
+    void startsTwiceAndPlaysWithoutAWindowedVideoSink()
+    {
+        const QString lmp = QCoreApplication::applicationDirPath() + QStringLiteral("/lmp");
+        if (!QFileInfo::exists(lmp)) {
+            QSKIP("lmp is not beside lmp-tests");
+        }
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        const QString data = home.path() + QStringLiteral("/data");
+        const QString config = home.path() + QStringLiteral("/config");
+        const QString cache = home.path() + QStringLiteral("/cache");
+        QVERIFY(QDir().mkpath(data));
+        QVERIFY(QDir().mkpath(config));
+        QVERIFY(QDir().mkpath(cache));
+        const QString wav = home.path() + QStringLiteral("/song.wav");
+        QFile audio(wav);
+        QVERIFY(audio.open(QIODevice::WriteOnly));
+        audio.write(wavFile());
+        audio.close();
+        const QString shot = home.path() + QStringLiteral("/shot.png");
+
+        QVERIFY2(runLmp(lmp, {QStringLiteral("--screenshot"), shot}, data, config, cache) == 0, "first launch failed");
+        QVERIFY(QFile::exists(shot));
+        QVERIFY2(runLmp(lmp, {QStringLiteral("--play"), wav}, data, config, cache) == 0, "playback launch failed");
+        QVERIFY2(runLmp(lmp, {QStringLiteral("--play"), wav}, data, config, cache) == 0, "second playback launch failed");
+
+        QFile library(data + QStringLiteral("/library.db"));
+        QVERIFY(library.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        library.write("not a database");
+        library.close();
+        QFile settings(config + QStringLiteral("/lmp.conf"));
+        QVERIFY(settings.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        settings.write(QByteArray("\0broken-settings", 16));
+        settings.close();
+        QVERIFY2(runLmp(lmp, {QStringLiteral("--play"), wav}, data, config, cache) == 0,
+                 "launch with corrupt library and settings failed");
+
+        lmp::Database recovered;
+        QString error;
+        QVERIFY2(recovered.open(data + QStringLiteral("/library.db"), &error), qPrintable(error));
+        QVERIFY(QFile::exists(data + QStringLiteral("/library.db.broken"))
+                || QDir(data).entryList({QStringLiteral("library.db.broken*")}).size() > 0);
+    }
+
+private:
+    static QByteArray wavFile()
+    {
+        const int rate = 8000;
+        const QByteArray pcm(rate * 2, '\0');
+        QByteArray file;
+        QDataStream stream(&file, QIODevice::WriteOnly);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        stream.writeRawData("RIFF", 4);
+        stream << quint32(36 + pcm.size());
+        stream.writeRawData("WAVE", 4);
+        stream.writeRawData("fmt ", 4);
+        stream << quint32(16) << quint16(1) << quint16(1) << quint32(rate) << quint32(rate * 2) << quint16(2) << quint16(16);
+        stream.writeRawData("data", 4);
+        stream << quint32(pcm.size());
+        file.append(pcm);
+        return file;
+    }
+
+    static int runLmp(const QString &program, const QStringList &args, const QString &data, const QString &config,
+                      const QString &cache)
+    {
+        QProcess process;
+        process.setProcessChannelMode(QProcess::SeparateChannels);
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
+        env.insert(QStringLiteral("LMP_DATA_DIR"), data);
+        env.insert(QStringLiteral("LMP_CONFIG_DIR"), config);
+        env.insert(QStringLiteral("LMP_CACHE_DIR"), cache);
+        env.insert(QStringLiteral("LMP_NO_RESCAN"), QStringLiteral("1"));
+        env.insert(QStringLiteral("ASAN_OPTIONS"), QStringLiteral("detect_leaks=0:halt_on_error=1:abort_on_error=1"));
+        process.setProcessEnvironment(env);
+        process.start(program, args);
+        if (!process.waitForStarted(5000) || !process.waitForFinished(20000)) {
+            process.kill();
+            process.waitForFinished(2000);
+            qWarning("%s", process.readAllStandardError().constData());
+            return -1;
+        }
+        if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+            qWarning("%s", process.readAllStandardError().constData());
+            return process.exitStatus() == QProcess::NormalExit ? process.exitCode() : 128;
+        }
+        return 0;
+    }
+};
+
 int main(int argc, char **argv)
 {
     // Qt 6.10 refuses QSqlDatabase unless a QCoreApplication already exists.
@@ -1293,6 +1407,8 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&visualizer, argc, argv);
     TestLibrarySafety librarySafety;
     status |= QTest::qExec(&librarySafety, argc, argv);
+    TestSecondLaunch secondLaunch;
+    status |= QTest::qExec(&secondLaunch, argc, argv);
     return status;
 }
 

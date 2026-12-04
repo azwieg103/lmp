@@ -4,7 +4,9 @@
 
 #include "Paths.h"
 
+#include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QSet>
 #include <QSqlError>
@@ -50,7 +52,51 @@ bool Database::exec(QSqlQuery &query, QString *error) const
     return false;
 }
 
+namespace {
+
+bool databaseErrorIsCorrupt(const QString &error)
+{
+    const QString text = error.toLower();
+    return text.contains(QStringLiteral("not a database"))
+        || text.contains(QStringLiteral("malformed"))
+        || text.contains(QStringLiteral("corrupt"))
+        || text.contains(QStringLiteral("disk image"))
+        || text.contains(QStringLiteral("no such"))
+        || text.contains(QStringLiteral("syntax error"));
+}
+
+} // namespace
+
 bool Database::open(const QString &filePath, QString *error)
+{
+    QString firstError;
+    if (openFresh(filePath, &firstError)) {
+        return true;
+    }
+    // A missing driver or a directory we cannot create is not a bad file.
+    // Only a corrupt or incompatible database is moved aside.
+    if (!QFile::exists(filePath) || !databaseErrorIsCorrupt(firstError)) {
+        if (error) {
+            *error = firstError;
+        }
+        return false;
+    }
+    QString aside = filePath + QStringLiteral(".broken");
+    if (QFile::exists(aside)) {
+        aside += QStringLiteral("-") + QString::number(QDateTime::currentSecsSinceEpoch());
+    }
+    if (!QFile::rename(filePath, aside)) {
+        if (error) {
+            *error = firstError;
+        }
+        return false;
+    }
+    qWarning("Library database %s could not be opened (%s). Moved it to %s and started a new library.",
+             qPrintable(filePath), qPrintable(firstError), qPrintable(aside));
+    return openFresh(filePath, error);
+}
+
+bool Database::openFresh(const QString &filePath, QString *error)
 {
     close();
     if (!ensureDirectory(QFileInfo(filePath).absolutePath())) {

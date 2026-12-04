@@ -86,6 +86,9 @@ fi
 %{_datadir}/icons/hicolor/256x256/apps/lmp.png
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.1.1-1
+- Keep Now Playing on the visualizer when a windowed GStreamer video sink cannot be created.
+- Recover from a corrupt library database or settings file instead of crashing on the next launch.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.1.0-1
 - Look up missing album covers from MusicBrainz and the Cover Art Archive.
 - Brand the player with the Zwiegnet logo and a cohesive blue chrome.

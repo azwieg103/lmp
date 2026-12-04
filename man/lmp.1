@@ -1,4 +1,4 @@
-.TH LMP 1 "December 2026" "lmp 1.1.0" "Linux Media Player"
+.TH LMP 1 "December 2026" "lmp 1.1.1" "Linux Media Player"
 .SH NAME
 lmp \- play a music library and sync it to a USB drive
 .SH SYNOPSIS
@@ -32,6 +32,10 @@ Print the version and exit.
 .BR \-\-screenshot " \fIfile\fR"
 Show the window, save a PNG of it to \fIfile\fR, and exit. This is intended for
 documentation screenshots.
+.TP
+.BR \-\-play " \fIfile\fR"
+Play one file in Now Playing and exit. If GStreamer cannot create a video
+sink, playback stays on the album art visualizer and the process keeps running.
 .SH USAGE
 Use
 .B "File > Add folder to library"

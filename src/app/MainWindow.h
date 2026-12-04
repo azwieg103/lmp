@@ -6,6 +6,7 @@
 #include "Scanner.h"
 #include "SyncExecute.h"
 
+#include <QByteArray>
 #include <QFutureWatcher>
 #include <QMainWindow>
 #include <QList>
@@ -20,6 +21,7 @@ class QLabel;
 class QLineEdit;
 class QProgressBar;
 class QPushButton;
+class QShowEvent;
 class QStackedWidget;
 class QTableWidget;
 class QTimer;
@@ -38,9 +40,11 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
+    void playLocalFile(const QString &path);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private:
     enum class ViewMode { All, Artist, Album, Genre, Playlist, Device };
@@ -152,6 +156,7 @@ private:
     QAction *vizAlchemyAction_ = nullptr;
     bool nowPlayingActive_ = false;
     QString nowPlayingTitle_;
+    QByteArray pendingGeometry_;
     QStringList albumKeysBeforeScan_;
 
     ViewMode mode_ = ViewMode::All;
