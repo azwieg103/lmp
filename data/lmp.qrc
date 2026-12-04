@@ -5,4 +5,7 @@
     <qresource prefix="/youtube">
         <file alias="player.html">youtube-player.html</file>
     </qresource>
+    <qresource prefix="/">
+        <file alias="qt/etc/qt.conf">qt/etc/qt.conf</file>
+    </qresource>
 </RCC>
