@@ -94,6 +94,8 @@ fi
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.5-1
+- Crop the Zwiegnet arches tight and center them on a smaller header tile.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.4-1
 - Scan Pictures and the top level of Videos in the background when LMP starts.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.3-1

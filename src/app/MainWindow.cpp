@@ -671,9 +671,11 @@ void MainWindow::buildUi()
     auto *headerBar = new QWidget(this);
     headerBar->setObjectName(QStringLiteral("header"));
     auto *headerLayout = new QHBoxLayout(headerBar);
-    headerLayout->setContentsMargins(10, 6, 12, 6);
+    headerLayout->setContentsMargins(8, 3, 12, 3);
     auto *logo = new QLabel(headerBar);
-    logo->setPixmap(zwiegnetMark(48));
+    logo->setPixmap(zwiegnetMark(26));
+    logo->setFixedSize(26, 26);
+    logo->setAlignment(Qt::AlignCenter);
     logo->setStyleSheet(QStringLiteral("background: transparent;"));
     auto *brand = new QLabel(QStringLiteral("ZWIEGNET"), headerBar);
     brand->setObjectName(QStringLiteral("brand"));
