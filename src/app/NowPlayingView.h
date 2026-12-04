@@ -40,6 +40,9 @@ public:
     void setMagnitudes(const QVector<float> &magnitudeDb);
     void setVideoMode(bool on);
     void setVideoFrame(const QImage &frame);
+    // Edge-to-edge picture with no caption, for the narrow right-hand tab.
+    void setCompact(bool on);
+    QSize videoFrameSize() const;
 
 signals:
     void stepVisualization(int delta);
@@ -89,6 +92,7 @@ private:
     QTimer *timer_ = nullptr;
     QImage videoFrame_;
     bool videoMode_ = false;
+    bool compact_ = false;
 };
 
 } // namespace lmp

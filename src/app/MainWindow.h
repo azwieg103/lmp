@@ -27,7 +27,9 @@ class QListWidget;
 class QMenu;
 class QProgressBar;
 class QPushButton;
+class QResizeEvent;
 class QShowEvent;
+class QSlider;
 class QSplitter;
 class QStackedWidget;
 class QVBoxLayout;
@@ -60,6 +62,7 @@ public:
 protected:
     void closeEvent(QCloseEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
@@ -108,6 +111,8 @@ private:
     void noteUserScrolled();
     bool followPlayback() const;
     void ensureDefaultFolders();
+    void fitMiniPlayer();
+    void syncSideControls();
     void importPlaylistFiles(const QStringList &paths, bool interactive);
     void importDiscoveredPlaylists();
     void fixPlaylists(qint64 onlyPlaylistId);
@@ -208,7 +213,17 @@ private:
     QLabel *nowTitle_ = nullptr;
     QLabel *nowArtist_ = nullptr;
     QLabel *nowAlbum_ = nullptr;
-    QProgressBar *miniProgress_ = nullptr;
+    QLabel *nowDetails_ = nullptr;
+    QLabel *sideElapsed_ = nullptr;
+    QLabel *sideDuration_ = nullptr;
+    QSlider *sideSeek_ = nullptr;
+    QWidget *sideControls_ = nullptr;
+    QPushButton *sideShuffle_ = nullptr;
+    QPushButton *sideRepeat_ = nullptr;
+    QPushButton *sideMute_ = nullptr;
+    QSlider *sideVolume_ = nullptr;
+    bool sideSeekHeld_ = false;
+    qint64 sideDurationMs_ = 0;
     QPushButton *fullNowPlaying_ = nullptr;
     QToolButton *filterChip_ = nullptr;
     QWidget *infoScroll_ = nullptr;

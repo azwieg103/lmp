@@ -230,6 +230,17 @@ void TransportBar::setShuffle(bool on)
     shuffle_->blockSignals(false);
 }
 
+void TransportBar::setAuxiliaryVisible(bool visible)
+{
+    elapsed_->setVisible(visible);
+    seek_->setVisible(visible);
+    duration_->setVisible(visible);
+    shuffle_->setVisible(visible);
+    repeat_->setVisible(visible);
+    mute_->setVisible(visible);
+    volume_->setVisible(visible);
+}
+
 void TransportBar::setRepeatMode(int mode)
 {
     const QString label = mode == 1 ? QStringLiteral("Repeat: all")

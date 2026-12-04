@@ -87,7 +87,9 @@
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QSettings>
+#include <QResizeEvent>
 #include <QShortcut>
+#include <QSlider>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QDBusConnection>
@@ -144,6 +146,11 @@ QString theme()
         "#transport QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f4f8ff, stop:0.22 #7eb6ff, stop:0.5 #1e6fd4, stop:1 #0a2754);"
         " color: white; border: 1px solid #d6e8ff; border-radius: 6px; padding: 2px 8px; }"
         "#transport QPushButton:hover, #transport QPushButton:checked { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:0.3 #9ec7ff, stop:1 #1e6fd4); }"
+        "#sideTransport { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3d86e0, stop:0.12 #12386e, stop:1 #061833);"
+        " border-top: 1px solid #d6e8ff; }"
+        "#sideTransport QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f4f8ff, stop:0.22 #7eb6ff, stop:0.5 #1e6fd4, stop:1 #0a2754);"
+        " color: white; border: 1px solid #d6e8ff; border-radius: 6px; padding: 2px 8px; }"
+        "#sideTransport QPushButton:hover, #sideTransport QPushButton:checked { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:0.3 #9ec7ff, stop:1 #1e6fd4); }"
         "QTreeWidget, QTableWidget { background: #12386e; color: #f4f7fb; alternate-background-color: #16407a;"
         " gridline-color: #1d4d8c; selection-background-color: #1e6fd4; selection-color: white; }"
         "QHeaderView::section { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1e6fd4, stop:1 #0e3a78);"
@@ -545,6 +552,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(player_, &PlaybackEngine::errorOccurred, this, &MainWindow::onPlayerError);
     connect(player_, &PlaybackEngine::spectrumUpdated, nowPlaying_, &NowPlayingView::setMagnitudes, Qt::QueuedConnection);
     connect(player_, &PlaybackEngine::videoFrameReady, nowPlaying_, &NowPlayingView::setVideoFrame, Qt::QueuedConnection);
+    connect(player_, &PlaybackEngine::videoFrameReady, this, [this](const QImage &) { fitMiniPlayer(); });
     connect(&scanWatcher_, &QFutureWatcher<QList<ScanResult>>::finished, this, [this] {
         if (closing_) {
             return;
@@ -763,36 +771,64 @@ void MainWindow::buildUi()
     nowPlayingCover_->setAlignment(Qt::AlignCenter);
     nowPlayingCover_->setText(QStringLiteral("No art"));
     auto *playLayout = new QVBoxLayout(playPage);
-    playLayout->setContentsMargins(6, 6, 6, 6);
+    playLayout->setContentsMargins(0, 0, 0, 0);
+    playLayout->setSpacing(0);
     miniSlot_ = new QWidget(playPage);
+    miniSlot_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     miniLayout_ = new QVBoxLayout(miniSlot_);
     miniLayout_->setContentsMargins(0, 0, 0, 0);
+    miniLayout_->setSpacing(0);
     nowTitle_ = new QLabel(playPage);
     nowArtist_ = new QLabel(playPage);
     nowAlbum_ = new QLabel(playPage);
+    nowDetails_ = new QLabel(playPage);
     nowTitle_->setStyleSheet(QStringLiteral("color: #EAF2FF; font-weight: 700;"));
     nowArtist_->setStyleSheet(QStringLiteral("color: #EAF2FF;"));
     nowAlbum_->setStyleSheet(QStringLiteral("color: #C5D4EE;"));
-    miniProgress_ = new QProgressBar(playPage);
-    miniProgress_->setRange(0, 1000);
-    miniProgress_->setTextVisible(false);
+    nowDetails_->setStyleSheet(QStringLiteral("color: #C5D4EE;"));
+    sideElapsed_ = new QLabel(QStringLiteral("0:00"), playPage);
+    sideDuration_ = new QLabel(QStringLiteral("0:00"), playPage);
+    sideSeek_ = new QSlider(Qt::Horizontal, playPage);
+    sideSeek_->setObjectName(QStringLiteral("seekSlider"));
+    sideSeek_->setRange(0, 1000);
+    auto *seekRow = new QHBoxLayout;
+    seekRow->setContentsMargins(8, 4, 8, 4);
+    seekRow->addWidget(sideElapsed_);
+    seekRow->addWidget(sideSeek_, 1);
+    seekRow->addWidget(sideDuration_);
     fullNowPlaying_ = new QPushButton(QStringLiteral("Full Now Playing"), playPage);
     nowTitle_->hide();
     nowArtist_->hide();
     nowAlbum_->hide();
-    miniProgress_->hide();
+    nowDetails_->hide();
+    sideElapsed_->hide();
+    sideDuration_->hide();
+    sideSeek_->hide();
     fullNowPlaying_->hide();
     miniSlot_->hide();
     playLayout->addWidget(miniSlot_);
-    playLayout->addWidget(nowTitle_);
-    playLayout->addWidget(nowArtist_);
-    playLayout->addWidget(nowAlbum_);
-    playLayout->addWidget(miniProgress_);
-    playLayout->addWidget(fullNowPlaying_);
+    auto *meta = new QVBoxLayout;
+    meta->setContentsMargins(8, 6, 8, 0);
+    meta->setSpacing(1);
+    meta->addWidget(nowTitle_);
+    meta->addWidget(nowArtist_);
+    meta->addWidget(nowAlbum_);
+    meta->addWidget(nowDetails_);
+    playLayout->addLayout(meta);
+    playLayout->addLayout(seekRow);
     playLayout->addWidget(nowPlayingCover_, 0, Qt::AlignHCenter);
+    connect(sideSeek_, &QSlider::sliderPressed, this, [this] { sideSeekHeld_ = true; });
+    connect(sideSeek_, &QSlider::sliderReleased, this, [this] {
+        sideSeekHeld_ = false;
+        if (sideDurationMs_ <= 0) {
+            return;
+        }
+        seekTo((sideSeek_->value() * sideDurationMs_) / 1000);
+    });
     connect(fullNowPlaying_, &QPushButton::clicked, this, &MainWindow::showNowPlaying);
-    playList_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    playLayout->addWidget(playList_, 0);
+    playList_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    playLayout->addWidget(playList_, 1);
+    playLayout->addWidget(fullNowPlaying_);
     trackInfoToggle_ = new QToolButton(playPage);
     trackInfoToggle_->setText(QStringLiteral("Track info"));
     trackInfoToggle_->setCheckable(true);
@@ -851,10 +887,34 @@ void MainWindow::buildUi()
         covers_->requestArtist(item.artist.isEmpty() ? artist : item.artist, true);
     });
     auto *playButtons = new QHBoxLayout;
+    playButtons->setContentsMargins(8, 4, 8, 4);
     auto *clearPlay = new QPushButton(QStringLiteral("Clear"), playPage);
     playButtons->addWidget(clearPlay);
     playButtons->addStretch(1);
     playLayout->addLayout(playButtons);
+    sideControls_ = new QWidget(playPage);
+    sideControls_->setObjectName(QStringLiteral("sideTransport"));
+    auto *sideRow = new QHBoxLayout(sideControls_);
+    sideRow->setContentsMargins(8, 6, 8, 6);
+    sideShuffle_ = new QPushButton(QStringLiteral("Shuffle"), sideControls_);
+    sideRepeat_ = new QPushButton(QStringLiteral("Repeat"), sideControls_);
+    sideMute_ = new QPushButton(QStringLiteral("Mute"), sideControls_);
+    sideVolume_ = new QSlider(Qt::Horizontal, sideControls_);
+    sideShuffle_->setCheckable(true);
+    sideVolume_->setObjectName(QStringLiteral("volumeSlider"));
+    sideVolume_->setRange(0, 100);
+    sideVolume_->setValue(80);
+    sideMute_->setFixedSize(36, 32);
+    sideRow->addWidget(sideShuffle_);
+    sideRow->addWidget(sideRepeat_);
+    sideRow->addStretch(1);
+    sideRow->addWidget(sideMute_);
+    sideRow->addWidget(sideVolume_);
+    sideControls_->hide();
+    playLayout->addWidget(sideControls_);
+    connect(sideShuffle_, &QPushButton::toggled, this, &MainWindow::toggleShuffle);
+    connect(sideRepeat_, &QPushButton::clicked, this, &MainWindow::cycleRepeat);
+    connect(sideVolume_, &QSlider::valueChanged, this, &MainWindow::setVolume);
 
     auto *burnLayout = new QVBoxLayout(burnPage);
     burnLayout->setContentsMargins(6, 6, 6, 6);
@@ -1078,7 +1138,11 @@ void MainWindow::buildUi()
     connect(transport_, &TransportBar::muteToggled, this, [this] {
         player_->setMuted(!player_->isMuted());
         transport_->setMuted(player_->isMuted());
+        if (sideMute_) {
+            sideMute_->setText(player_->isMuted() ? QStringLiteral("Unmute") : QStringLiteral("Mute"));
+        }
     });
+    connect(sideMute_, &QPushButton::clicked, transport_, &TransportBar::muteToggled);
     connect(transport_, &TransportBar::shuffleToggled, this, &MainWindow::toggleShuffle);
     connect(transport_, &TransportBar::repeatClicked, this, &MainWindow::cycleRepeat);
     connect(clearPlay, &QPushButton::clicked, this, [this] {
@@ -1426,6 +1490,7 @@ void MainWindow::loadSettings()
         shuffleAction_->setChecked(shuffle_);
     }
     applyVisualization(preferences_.visualization);
+    syncSideControls();
 }
 
 void MainWindow::saveSettings()
@@ -1755,12 +1820,20 @@ void MainWindow::playVideoPath(const QString &path)
         return;
     }
     nowPlayingTitle_ = QFileInfo(path).completeBaseName();
-    header_->setText(nowPlayingTitle_);
+    if (!libraryFillsCenter_) {
+        header_->setText(nowPlayingTitle_);
+    } else if (nowTitle_) {
+        nowTitle_->setText(nowPlayingTitle_);
+        nowArtist_->clear();
+        nowAlbum_->clear();
+        nowDetails_->clear();
+    }
     if (nowPlaying_) {
         nowPlaying_->setTrack(nowPlayingTitle_, QString());
         nowPlaying_->setVideoMode(true);
     }
     player_->playVideo(path);
+    fitMiniPlayer();
 }
 
 bool MainWindow::librarySearchActive() const
@@ -2009,6 +2082,52 @@ void MainWindow::reloadTracks()
     filterSideLists();
 }
 
+void MainWindow::fitMiniPlayer()
+{
+    if (!libraryFillsCenter_ || !nowPlaying_ || !miniSlot_) {
+        return;
+    }
+    const int width = qMax(160, miniSlot_->width() > 0 ? miniSlot_->width() : sideTabs_->width());
+    const QSize frame = nowPlaying_->videoFrameSize();
+    const double ratio = frame.width() > 0 && frame.height() > 0
+        ? static_cast<double>(frame.width()) / static_cast<double>(frame.height())
+        : 16.0 / 9.0;
+    const int height = qBound(96, static_cast<int>(width / ratio), 320);
+    if (nowPlaying_->height() == height && miniSlot_->height() == height) {
+        return;
+    }
+    nowPlaying_->setFixedHeight(height);
+    miniSlot_->setFixedHeight(height);
+}
+
+void MainWindow::syncSideControls()
+{
+    if (sideVolume_ && transport_) {
+        sideVolume_->blockSignals(true);
+        sideVolume_->setValue(player_ ? player_->volume() : sideVolume_->value());
+        sideVolume_->blockSignals(false);
+    }
+    if (sideShuffle_) {
+        sideShuffle_->blockSignals(true);
+        sideShuffle_->setChecked(shuffle_);
+        sideShuffle_->blockSignals(false);
+    }
+    if (sideRepeat_) {
+        sideRepeat_->setText(repeatMode_ == 1 ? QStringLiteral("Repeat all")
+                             : repeatMode_ == 2 ? QStringLiteral("Repeat 1")
+                                                : QStringLiteral("Repeat"));
+    }
+    if (sideMute_ && player_) {
+        sideMute_->setText(player_->isMuted() ? QStringLiteral("Unmute") : QStringLiteral("Mute"));
+    }
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+    QMainWindow::resizeEvent(event);
+    fitMiniPlayer();
+}
+
 void MainWindow::ensureDefaultFolders()
 {
     if (!db_.isOpen() || !db_.folders().isEmpty()) {
@@ -2059,7 +2178,7 @@ void MainWindow::placePlayer(bool inCenter)
     if (inCenter && nowPlayingLayout_) {
         nowPlayingLayout_->insertWidget(0, nowPlaying_, 1);
     } else if (miniLayout_) {
-        miniLayout_->insertWidget(0, nowPlaying_, 1);
+        miniLayout_->insertWidget(0, nowPlaying_, 0);
     }
 }
 
@@ -2506,7 +2625,16 @@ void MainWindow::showNowPlaying()
         nowTitle_->hide();
         nowArtist_->hide();
         nowAlbum_->hide();
-        miniProgress_->hide();
+        nowDetails_->hide();
+        sideElapsed_->hide();
+        sideSeek_->hide();
+        sideDuration_->hide();
+    }
+    if (sideControls_) {
+        sideControls_->hide();
+    }
+    if (transport_) {
+        transport_->setAuxiliaryVisible(true);
     }
     if (nowPlayingCover_) {
         nowPlayingCover_->show();
@@ -2518,8 +2646,10 @@ void MainWindow::showNowPlaying()
         trackInfoToggle_->show();
     }
     if (nowPlaying_) {
-        nowPlaying_->setMinimumHeight(120);
+        nowPlaying_->setCompact(false);
+        nowPlaying_->setMinimumHeight(0);
         nowPlaying_->setMaximumHeight(QWIDGETSIZE_MAX);
+        nowPlaying_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
     header_->setText(nowPlayingTitle_.isEmpty() ? QStringLiteral("Now Playing") : nowPlayingTitle_);
     updateSearchChrome();
@@ -2550,7 +2680,16 @@ void MainWindow::showLibrary()
         nowTitle_->show();
         nowArtist_->show();
         nowAlbum_->show();
-        miniProgress_->show();
+        nowDetails_->show();
+        sideElapsed_->show();
+        sideSeek_->show();
+        sideDuration_->show();
+    }
+    if (sideControls_) {
+        sideControls_->show();
+    }
+    if (transport_) {
+        transport_->setAuxiliaryVisible(false);
     }
     if (nowPlayingCover_) {
         nowPlayingCover_->hide();
@@ -2562,9 +2701,11 @@ void MainWindow::showLibrary()
         trackInfoToggle_->hide();
     }
     if (nowPlaying_) {
-        nowPlaying_->setMinimumHeight(140);
-        nowPlaying_->setMaximumHeight(200);
+        nowPlaying_->setCompact(true);
+        nowPlaying_->setMaximumHeight(QWIDGETSIZE_MAX);
+        fitMiniPlayer();
     }
+    syncSideControls();
     header_->setText(QStringLiteral("Library"));
     updateSearchChrome();
     reloadTracks();
@@ -2735,7 +2876,9 @@ void MainWindow::playCurrent()
     }
     nowPlayingTitle_ = item.artist.isEmpty() ? item.title : item.artist + QStringLiteral(" — ") + item.title;
     desktopNotification(QStringLiteral("Now playing"), nowPlayingTitle_);
-    header_->setText(nowPlayingTitle_);
+    if (!libraryFillsCenter_) {
+        header_->setText(nowPlayingTitle_);
+    }
     if (nowPlaying_) {
         nowPlaying_->setTrack(item.title, item.artist);
         QPixmap cover;
@@ -2762,10 +2905,21 @@ void MainWindow::playCurrent()
     refillPlayList();
     if (nowTitle_) {
         const TrackRecord track = item.trackId > 0 ? db_.track(item.trackId) : TrackRecord{};
-        nowTitle_->setText(item.title);
-        nowArtist_->setText(item.artist);
+        nowTitle_->setText(track.title.isEmpty() ? item.title : track.title);
+        nowArtist_->setText(track.artist.isEmpty() ? item.artist : track.artist);
         nowAlbum_->setText(track.album);
+        QStringList details;
+        if (track.year > 0) {
+            details.append(QString::number(track.year));
+        }
+        if (!track.genre.isEmpty()) {
+            details.append(track.genre);
+        }
+        if (nowDetails_) {
+            nowDetails_->setText(details.join(QStringLiteral(" · ")));
+        }
     }
+    fitMiniPlayer();
     refreshAlbumStrips();
     highlightPlayingRow();
 }
@@ -2784,9 +2938,13 @@ void MainWindow::refillPlayList()
         playList_->setItem(i, 1, new QTableWidgetItem(item.artist));
     }
     filterSideLists();
-    const int rows = qMax(1, playList_->rowCount());
-    const int rowHeight = qMax(22, playList_->verticalHeader()->defaultSectionSize());
-    playList_->setMaximumHeight(playList_->horizontalHeader()->height() + rowHeight * qMin(rows, 5) + 8);
+    if (libraryFillsCenter_) {
+        playList_->setMaximumHeight(QWIDGETSIZE_MAX);
+    } else {
+        const int rows = qMax(1, playList_->rowCount());
+        const int rowHeight = qMax(22, playList_->verticalHeader()->defaultSectionSize());
+        playList_->setMaximumHeight(playList_->horizontalHeader()->height() + rowHeight * qMin(rows, 5) + 8);
+    }
 }
 
 void MainWindow::refreshTrackInfo()
@@ -3014,9 +3172,21 @@ void MainWindow::playLocalFile(const QString &path)
 void MainWindow::onPosition(qint64 position, qint64 duration)
 {
     positionMs_ = position;
+    sideDurationMs_ = duration;
     transport_->setPosition(position, duration);
-    if (miniProgress_) {
-        miniProgress_->setValue(duration > 0 ? static_cast<int>(position * 1000 / duration) : 0);
+    if (sideElapsed_) {
+        const auto clock = [](qint64 ms) {
+            if (ms < 0) {
+                ms = 0;
+            }
+            const qint64 seconds = ms / 1000;
+            return QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0'));
+        };
+        sideElapsed_->setText(clock(position));
+        sideDuration_->setText(clock(duration));
+        if (sideSeek_ && !sideSeekHeld_) {
+            sideSeek_->setValue(duration > 0 ? static_cast<int>(qBound(qint64(0), position * 1000 / duration, qint64(1000))) : 0);
+        }
     }
 }
 
@@ -3033,6 +3203,14 @@ void MainWindow::seekTo(qint64 position)
 void MainWindow::setVolume(int volume)
 {
     player_->setVolume(volume);
+    if (transport_) {
+        transport_->setVolume(volume);
+    }
+    if (sideVolume_ && sideVolume_->value() != volume) {
+        sideVolume_->blockSignals(true);
+        sideVolume_->setValue(volume);
+        sideVolume_->blockSignals(false);
+    }
 }
 
 void MainWindow::toggleShuffle(bool on)
@@ -3044,6 +3222,11 @@ void MainWindow::toggleShuffle(bool on)
         shuffleAction_->setChecked(on);
         shuffleAction_->blockSignals(false);
     }
+    if (sideShuffle_ && sideShuffle_->isChecked() != on) {
+        sideShuffle_->blockSignals(true);
+        sideShuffle_->setChecked(on);
+        sideShuffle_->blockSignals(false);
+    }
 }
 
 void MainWindow::cycleRepeat()
@@ -3053,6 +3236,11 @@ void MainWindow::cycleRepeat()
     QAction *action = repeatMode_ == 1 ? repeatAllAction_ : repeatMode_ == 2 ? repeatOneAction_ : repeatOffAction_;
     if (action) {
         action->setChecked(true);
+    }
+    if (sideRepeat_) {
+        sideRepeat_->setText(repeatMode_ == 1 ? QStringLiteral("Repeat all")
+                             : repeatMode_ == 2 ? QStringLiteral("Repeat 1")
+                                                : QStringLiteral("Repeat"));
     }
 }
 

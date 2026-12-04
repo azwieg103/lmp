@@ -94,6 +94,8 @@ fi
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.6-1
+- Anchor the right Now Playing video at the top and move shuffle, repeat, and volume to that pane.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.5-1
 - Crop the Zwiegnet arches tight and center them on a smaller header tile.
 - Keep the music library across restarts, and start with ~/Music plus /data/Music when that folder exists.
