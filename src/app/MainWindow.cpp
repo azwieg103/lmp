@@ -3876,7 +3876,11 @@ void MainWindow::rescan()
     std::atomic<bool> *cancel = &cancelScan_;
     QPointer<MainWindow> self(this);
     const int folderCount = folders.size();
-    scanWatcher_.setFuture(QtConcurrent::run([folders, cancel, self, folderCount] {
+    const QString databasePath = libraryDatabasePath();
+    scanWatcher_.setFuture(QtConcurrent::run([folders, cancel, self, folderCount, databasePath] {
+        Database indexDb;
+        QString indexError;
+        const bool indexed = indexDb.open(databasePath, &indexError);
         QList<ScanResult> results;
         for (int index = 0; index < folders.size(); ++index) {
             if (cancel && cancel->load()) {
@@ -3899,11 +3903,17 @@ void MainWindow::rescan()
                 }, Qt::QueuedConnection);
             };
             report(0);
+            QHash<QString, QPair<qint64, qint64>> cached;
+            if (indexed) {
+                for (const auto &track : indexDb.tracksForFolder(folders.at(index).id)) {
+                    cached.insert(track.path, qMakePair(track.mtimeSecs, track.sizeBytes));
+                }
+            }
             results.append(scanTree(folderPath, cancel, [report](int seen) {
                 if (seen % 20 == 0) {
                     report(seen);
                 }
-            }));
+            }, cached));
         }
         return results;
     }));

@@ -7,6 +7,8 @@
 #include <functional>
 
 #include <QList>
+#include <QHash>
+#include <QPair>
 #include <QString>
 #include <QStringList>
 
@@ -25,6 +27,7 @@ struct ScanResult {
     bool cancelled = false;
 };
 
-ScanResult scanTree(const QString &root, std::atomic<bool> *cancel, const std::function<void(int)> &progress);
+ScanResult scanTree(const QString &root, std::atomic<bool> *cancel, const std::function<void(int)> &progress,
+                    const QHash<QString, QPair<qint64, qint64>> &indexed = {});
 
 } // namespace lmp

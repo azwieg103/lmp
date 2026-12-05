@@ -7,7 +7,8 @@
 
 namespace lmp {
 
-ScanResult scanTree(const QString &root, std::atomic<bool> *cancel, const std::function<void(int)> &progress)
+ScanResult scanTree(const QString &root, std::atomic<bool> *cancel, const std::function<void(int)> &progress,
+                    const QHash<QString, QPair<qint64, qint64>> &indexed)
 {
     ScanResult result;
     QDirIterator directories(root, QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
@@ -36,9 +37,14 @@ ScanResult scanTree(const QString &root, std::atomic<bool> *cancel, const std::f
         }
         ScannedTrack track;
         track.path = info.absoluteFilePath();
-        track.tags = readTags(track.path);
         track.sizeBytes = info.size();
         track.mtimeSecs = info.lastModified().toSecsSinceEpoch();
+        const auto cached = indexed.constFind(track.path);
+        if (cached != indexed.cend() && cached->first == track.mtimeSecs && cached->second == track.sizeBytes) {
+            result.tracks.append(track);
+            continue;
+        }
+        track.tags = readTags(track.path);
         if (track.tags.title.isEmpty()) {
             track.tags.title = info.completeBaseName();
         }

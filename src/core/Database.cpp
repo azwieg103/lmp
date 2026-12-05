@@ -787,10 +787,10 @@ bool Database::syncFolder(qint64 folderId, const QList<TrackRecord> &tracks)
     if (!db_.transaction()) {
         return false;
     }
-    QStringList keep;
+    QSet<QString> keep;
     for (TrackRecord track : tracks) {
         track.folderId = folderId;
-        keep.append(track.path);
+        keep.insert(track.path);
         const auto found = unchanged.constFind(track.path);
         if (found != unchanged.cend() && found->first == track.mtimeSecs && found->second == track.sizeBytes) {
             continue;
