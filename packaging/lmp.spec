@@ -100,6 +100,9 @@ update-desktop-database %{_datadir}/applications || :
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Sat Dec 05 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.13-1
+- Expose per-device entire music library sync in Set Up Sync while retaining playlist priority.
+
 * Sat Dec 05 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.11-1
 - Require EPEL and dav1d runtime; report missing codecs and clear stale movie artwork.
 

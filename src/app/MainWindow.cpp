@@ -1762,7 +1762,7 @@ void MainWindow::updateSpaceLabel()
     spaceLabel_->setText(QStringLiteral("%1 — %2 free of %3, %4% reserved")
                              .arg(device.displayName.isEmpty() ? volume.label : device.displayName)
                              .arg(formatBytes(free), formatBytes(volume.capacityBytes))
-                             .arg(reserved));
+                             .arg(reserved) + (device.syncEntireLibrary ? QStringLiteral(" — All music") : QString()));
 }
 
 void MainWindow::refreshMediaFiles()
@@ -3919,6 +3919,7 @@ void MainWindow::setupSync()
     device.reservedPercent = setup.reservedPercent;
     device.shuffleWhatSyncs = setup.shuffleWhatSyncs;
     device.autoSync = setup.autoSync;
+    device.syncEntireLibrary = setup.syncEntireLibrary;
     storeVehicleProfile(device, setup.vehicle);
     device.mountHint = volume.mountPoint;
     db_.saveDevice(device);
@@ -3984,7 +3985,7 @@ QList<TrackMeta> MainWindow::savedSyncTracks(const QString &volumeKey) const
     if (device.syncEntireLibrary) {
         int index = 0;
         for (const TrackRecord &track : db_.allTracks()) {
-            append(track, QStringLiteral("Library"), priority, index++);
+            append(track, QString(), priority, index++);
         }
         return tracks;
     }
@@ -4099,7 +4100,7 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty)
     }
     if (tracks.isEmpty() && !allowEmpty) {
         QMessageBox::information(this, QStringLiteral("Sync"),
-                                 QStringLiteral("Add songs or playlists to the sync list, or set up playlists to sync."));
+                                 QStringLiteral("Add songs or playlists to the sync list, or enable all music in Set Up Sync."));
         return;
     }
     const ManifestLoad loaded = readManifest(volume.mountPoint);

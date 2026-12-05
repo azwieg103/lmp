@@ -140,6 +140,10 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     connect(vehicle_, &QCheckBox::toggled, this, refreshVehicle);
     refreshVehicle(vehicle_->isChecked());
 
+    syncEntireLibrary_ = new QCheckBox(QStringLiteral("Sync all music in my library"), this);
+    syncEntireLibrary_->setChecked(device.syncEntireLibrary);
+    syncEntireLibrary_->setToolTip(QStringLiteral("Include every music track, even if it is not in a playlist. Selected playlists retain priority."));
+    layout->addWidget(syncEntireLibrary_);
     layout->addWidget(new QLabel(QStringLiteral("Playlists to sync, highest priority first"), this));
     auto *lists = new QHBoxLayout;
     available_ = new QListWidget(this);
@@ -270,6 +274,7 @@ DeviceSetupResult DeviceSetupDialog::result() const
     setup.reservedPercent = reserve_->value();
     setup.shuffleWhatSyncs = shuffle_->isChecked();
     setup.autoSync = autoSync_->isChecked();
+    setup.syncEntireLibrary = syncEntireLibrary_->isChecked();
     for (int i = 0; i < chosen_->count(); ++i) {
         setup.playlistIds.append(chosen_->item(i)->data(Qt::UserRole).toLongLong());
     }
