@@ -632,7 +632,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (!volume.volumeKey.isEmpty() && !syncing_) {
             const DeviceRecord device = db_.device(volume.volumeKey);
             if (device.syncEntireLibrary || !db_.deviceSyncFolders(volume.volumeKey).isEmpty()) {
-                startSync(savedSyncTracks(volume.volumeKey), true);
+                startSync({}, true, true);
             }
         }
         if (covers_ && preferences_.onlineArtLookup && preferences_.updateAlbumInfoAfterScan) {
@@ -1246,7 +1246,7 @@ void MainWindow::buildUi()
                                    DeviceRecord device = db_.device(current.volumeKey);
                                    device.syncEntireLibrary = false;
                                    db_.saveDevice(device);
-                                   startSync(savedSyncTracks(current.volumeKey), true);
+                                   startSync({}, true, true);
                                    return;
                                }
                                syncEntireLibrary();
@@ -1267,7 +1267,7 @@ void MainWindow::buildUi()
                 }
                 deviceCombo_->setCurrentIndex(index);
                 loadPlaylistsIntoSyncList();
-                startSync(savedSyncTracks(key), false);
+                startSync({}, false, true);
             });
             sync->setEnabled(configured && !syncing_);
             menu.addSeparator();
@@ -1758,11 +1758,10 @@ void MainWindow::refreshDevices()
             && !autoSynced_.contains(volume.volumeKey) && !syncing_) {
             const DeviceRecord device = db_.device(volume.volumeKey);
             if (device.autoSync) {
-                const QList<TrackMeta> tracks = savedSyncTracks(volume.volumeKey);
-                if (!tracks.isEmpty()) {
+                if (device.syncEntireLibrary || !db_.devicePlaylists(volume.volumeKey).isEmpty() || !db_.deviceSyncFolders(volume.volumeKey).isEmpty()) {
                     autoSynced_.insert(volume.volumeKey);
                     deviceCombo_->setCurrentIndex(deviceCombo_->count() - 1);
-                    startSync(tracks);
+                    startSync({}, false, true);
                 }
             }
         }
@@ -4010,7 +4009,7 @@ void MainWindow::syncToFolder()
     deviceCombo_->setCurrentIndex(deviceCombo_->findData(volume.volumeKey));
 }
 
-QList<TrackMeta> MainWindow::savedSyncTracks(const QString &volumeKey) const
+static QList<TrackMeta> collectSavedSyncTracks(Database &db_, const QString &volumeKey)
 {
     QList<TrackMeta> tracks;
     QSet<QString> seen;
@@ -4085,7 +4084,7 @@ void MainWindow::syncEntireLibrary()
     DeviceRecord device = db_.device(volume.volumeKey);
     device.syncEntireLibrary = true;
     db_.saveDevice(device);
-    startSync(savedSyncTracks(volume.volumeKey), true);
+    startSync({}, true, true);
 }
 
 void MainWindow::syncFolder(qint64 folderId, bool enabled)
@@ -4102,45 +4101,15 @@ void MainWindow::syncFolder(qint64 folderId, bool enabled)
         folders.append(folderId);
     }
     db_.setDeviceSyncFolders(volume.volumeKey, folders);
-    startSync(savedSyncTracks(volume.volumeKey), true);
+    startSync({}, true, true);
 }
 
 void MainWindow::startSync()
 {
-    if (syncList_->rowCount() == 0) {
-        loadPlaylistsIntoSyncList();
-    }
-    QList<TrackMeta> tracks;
-    QSet<QString> seen;
-    for (int row = 0; row < syncList_->rowCount(); ++row) {
-        QTableWidgetItem *item = syncList_->item(row, 0);
-        if (!item) {
-            continue;
-        }
-        const TrackRecord record = db_.track(item->data(Qt::UserRole).toLongLong());
-        if (record.id <= 0) {
-            continue;
-        }
-        TrackMeta meta = toMeta(record);
-        meta.playlistName = item->data(Qt::UserRole + 1).toString();
-        meta.playlistPriority = 0;
-        meta.orderInPlaylist = row;
-        tracks.append(meta);
-        seen.insert(meta.libraryKey);
-    }
-    const VolumeInfo volume = currentVolume();
-    if (!volume.volumeKey.isEmpty()) {
-        for (const TrackMeta &meta : savedSyncTracks(volume.volumeKey)) {
-            if (!seen.contains(meta.libraryKey)) {
-                tracks.append(meta);
-                seen.insert(meta.libraryKey);
-            }
-        }
-    }
-    startSync(tracks);
+    startSync({}, false, true);
 }
 
-void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty)
+void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool collectSaved)
 {
     if (syncing_) {
         return;
@@ -4150,10 +4119,17 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty)
         QMessageBox::information(this, QStringLiteral("Sync"), QStringLiteral("Choose a device or folder to sync to."));
         return;
     }
-    if (tracks.isEmpty() && !allowEmpty) {
+    if (tracks.isEmpty() && !allowEmpty && !collectSaved) {
         QMessageBox::information(this, QStringLiteral("Sync"),
                                  QStringLiteral("Add songs or playlists to the sync list, or enable all music in Set Up Sync."));
         return;
+    }
+    QList<QPair<qint64, QString>> requestedRows;
+    if (collectSaved) {
+        for (int row = 0; row < syncList_->rowCount(); ++row) {
+            const auto *item = syncList_->item(row, 0);
+            if (item) requestedRows.append({item->data(Qt::UserRole).toLongLong(), item->data(Qt::UserRole + 1).toString()});
+        }
     }
     const ManifestLoad loaded = readManifest(volume.mountPoint);
     if (!loaded.error.isEmpty()) {
@@ -4203,7 +4179,7 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty)
     syncing_ = true;
     cancelSync_.store(false);
     syncProgress_->setStyleSheet(QString());
-    syncProgress_->setFormat(QStringLiteral("Syncing — %p%"));
+    syncProgress_->setFormat(QStringLiteral("Preparing sync..."));
     syncProgress_->setValue(0);
     setStatus(QStringLiteral("Syncing..."));
     QPointer<MainWindow> self(this);
@@ -4211,10 +4187,45 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty)
     const Manifest manifest = loaded.manifest;
     const qint64 used = volume.usedBytes;
     std::atomic<bool> *cancel = &cancelSync_;
-    syncWatcher_.setFuture(QtConcurrent::run([root, tracks, manifest, options, used, cancel, self] {
+    const QString databasePath = libraryDatabasePath();
+    const QString volumeKey = volume.volumeKey;
+    syncWatcher_.setFuture(QtConcurrent::run([root, tracks, manifest, options, used, cancel, self, databasePath, volumeKey, collectSaved, allowEmpty, requestedRows] {
+        QList<TrackMeta> prepared = tracks;
+        if (collectSaved) {
+            Database workerDb;
+            QString error;
+            if (!workerDb.open(databasePath, &error)) {
+                SyncReport report;
+                report.fatalError = error;
+                return report;
+            }
+            QSet<QString> seen;
+            for (const auto &row : requestedRows) {
+                if (cancel->load()) { SyncReport report; report.cancelled = true; return report; }
+                const auto record = workerDb.track(row.first);
+                if (record.id <= 0 || seen.contains(record.path)) continue;
+                auto meta = toMeta(record);
+                meta.playlistName = row.second;
+                meta.orderInPlaylist = prepared.size();
+                prepared.append(meta);
+                seen.insert(record.path);
+            }
+            for (const auto &meta : collectSavedSyncTracks(workerDb, volumeKey)) {
+                if (!seen.contains(meta.libraryKey)) {
+                    prepared.append(meta);
+                    seen.insert(meta.libraryKey);
+                }
+            }
+        }
+        if (cancel->load()) { SyncReport report; report.cancelled = true; return report; }
+        if (prepared.isEmpty() && !allowEmpty) {
+            SyncReport report;
+            report.fatalError = QStringLiteral("No music selected for synchronization.");
+            return report;
+        }
         QElapsedTimer throttle;
         throttle.start();
-        return runSyncJob(root, tracks, manifest, options, used, [self, &throttle](const SyncProgress &progress) {
+        return runSyncJob(root, prepared, manifest, options, used, [self, &throttle](const SyncProgress &progress) {
             if (progress.percent < 100 && throttle.elapsed() < 250) {
                 return;
             }
@@ -4229,6 +4240,7 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty)
                     return;
                 }
                 self->syncProgress_->setValue(qMin(percent, 99));
+                if (percent < 100) self->syncProgress_->setFormat(QStringLiteral("Syncing — %p%"));
                 if (percent >= 100) {
                     self->syncProgress_->setFormat(QStringLiteral("Finalizing sync..."));
                 }

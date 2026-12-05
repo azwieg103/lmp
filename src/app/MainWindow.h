@@ -91,8 +91,7 @@ private:
     void addTracksToSync(const QList<qint64> &ids, const QString &playlistName);
     void loadPlaylistsIntoSyncList();
     QList<qint64> selectedTrackIds() const;
-    void startSync(const QList<TrackMeta> &tracks, bool allowEmpty = false);
-    QList<TrackMeta> savedSyncTracks(const QString &volumeKey) const;
+    void startSync(const QList<TrackMeta> &tracks, bool allowEmpty = false, bool collectSaved = false);
     void rememberDevice(const VolumeInfo &volume);
     void syncEntireLibrary();
     void syncFolder(qint64 folderId, bool enabled);
