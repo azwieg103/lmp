@@ -156,6 +156,7 @@ struct SyncPlan {
     QString relationshipFile;
     QStringList notices;
     bool orderDirectories = false;
+    bool simplifyMp3Tags = false;
 };
 
 struct SyncProgress {

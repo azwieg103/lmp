@@ -578,6 +578,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
     plan.bytesToCopy = bytes;
     plan.relationshipFile = profile.hideRelationship ? QStringLiteral(".LMPSync.xml") : QStringLiteral("WMPInfo.xml");
     plan.orderDirectories = profile.sortForPlayback;
+    plan.simplifyMp3Tags = profile.skipArtwork && profile.maxTracks == 14500 && profile.maxDepth == 5;
 
     if (dropped > 0) {
         plan.notices.append(QStringLiteral(

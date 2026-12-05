@@ -14,6 +14,9 @@
 #include <QHash>
 
 #include <algorithm>
+#include <mpegfile.h>
+#include <id3v2tag.h>
+#include <tpropertymap.h>
 
 namespace lmp {
 namespace {
@@ -38,7 +41,7 @@ void cleanupPartials(const QString &root)
     }
 }
 
-bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error)
+bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags)
 {
     QFile in(source);
     if (!in.open(QIODevice::ReadOnly)) {
@@ -85,8 +88,37 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
             *copied += chunk.size();
         }
     }
-    out.flush();
+    if (!out.flush()) {
+        if (error) *error = out.errorString();
+        out.close(); QFile::remove(temporary); return false;
+    }
     out.close();
+    if (simplifyMp3Tags && QFileInfo(source).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) {
+        bool ok = false;
+        {
+            const QByteArray name = QFile::encodeName(temporary);
+            TagLib::MPEG::File file(name.constData(), false);
+            if (file.isValid()) {
+                const auto original = file.properties();
+                TagLib::PropertyMap basic;
+                for (const char *key : {"TITLE", "ARTIST", "ALBUMARTIST", "ALBUM", "GENRE", "DATE", "TRACKNUMBER", "DISCNUMBER"}) {
+                    const auto values = original[key];
+                    if (!values.isEmpty()) {
+                        const QString value = QString::fromUtf8(values.front().toCString(true)).simplified();
+                        if (!value.isEmpty()) basic.replace(key, TagLib::String(value.toUtf8().constData(), TagLib::String::UTF8));
+                    }
+                }
+                file.strip(TagLib::MPEG::File::AllTags);
+                file.setProperties(basic);
+                ok = file.save(TagLib::MPEG::File::ID3v2, TagLib::File::StripOthers, TagLib::ID3v2::v3);
+            }
+        }
+        if (!ok) {
+            QFile::remove(temporary);
+            if (error) *error = QStringLiteral("Could not optimize MP3 metadata for the vehicle.");
+            return false;
+        }
+    }
     if (QFile::exists(destination)) {
         QFile::remove(destination);
     }
@@ -280,7 +312,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         } else {
             QDir().mkpath(QFileInfo(full).absolutePath());
             QString copyError;
-            if (copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError)) {
+            if (copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags)) {
                 item.status = SyncStatus::Copied;
                 item.message = syncStatusText(SyncStatus::Copied);
                 report.copied++;
