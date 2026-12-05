@@ -171,11 +171,11 @@ QString theme()
         " selection-background-color: #1e6fd4; selection-color: white; }"
         "QComboBox QAbstractItemView, QSpinBox, QAbstractSpinBox { background: #0a2754; color: #EAF2FF; }"
         "#librarySearch { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #8ec2ff, stop:0.14 #3d8eef, stop:0.48 #1456a8, stop:1 #0a2754);"
-        " color: #f4f7fb; border: 1px solid #d6e8ff; border-radius: 13px; padding: 4px 12px; min-height: 20px;"
+        " color: #f4f7fb; border: 1px solid #d6e8ff; border-radius: 9px; padding: 2px 10px;"
         " selection-background-color: #11E365; selection-color: #071833; }"
         "#librarySearch:focus { border: 1px solid #11E365; }"
         "#searchScope { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4b97ef, stop:0.45 #1456a8, stop:1 #0a2754);"
-        " color: white; border: 1px solid #d6e8ff; border-radius: 11px; padding: 4px 8px; min-height: 20px; }"
+        " color: white; border: 1px solid #d6e8ff; border-radius: 9px; padding: 2px 8px; }"
         "#searchScope::drop-down { border: none; width: 16px; }"
         "#searchScope QAbstractItemView { background: #0e3a78; color: white; selection-background-color: #1e6fd4; selection-color: white; }"
         "QTabWidget::pane { background: #12386e; border: 1px solid #1d4d8c; }"
@@ -561,7 +561,6 @@ MainWindow::MainWindow(QWidget *parent)
     connect(player_, &PlaybackEngine::videoAvailabilityChanged, this, [this](bool hasVideo) {
         if (hasVideo) {
             centerVideo_ = true;
-            showNowPlaying();
             if (nowPlaying_) {
                 nowPlaying_->setVideoMode(true);
             }
@@ -580,14 +579,11 @@ MainWindow::MainWindow(QWidget *parent)
             return;
         }
         centerVideo_ = true;
-        if (!nowPlayingActive_) {
-            showNowPlaying();
-        }
         if (nowPlaying_) {
             nowPlaying_->setVideoMode(true);
         }
-        if (sideVideo_.isNull()) {
-            sideVideo_ = frame;
+        sideVideo_ = frame;
+        if (!nowPlayingActive_ && !videoFullscreen_) {
             fitMiniPlayer();
         }
     });
@@ -724,7 +720,8 @@ void MainWindow::buildUi()
     auto *headerBar = new QWidget(this);
     headerBar->setObjectName(QStringLiteral("header"));
     auto *headerLayout = new QHBoxLayout(headerBar);
-    headerLayout->setContentsMargins(8, 3, 12, 3);
+    headerLayout->setContentsMargins(12, 7, 12, 7);
+    headerLayout->setSpacing(8);
     auto *logo = new QLabel(headerBar);
     logo->setPixmap(zwiegnetMark(26));
     logo->setFixedSize(26, 26);
@@ -744,20 +741,21 @@ void MainWindow::buildUi()
     searchScope_->addItem(QStringLiteral("This view"));
     searchScope_->addItem(QStringLiteral("Library"));
     searchScope_->setFixedWidth(118);
+    searchScope_->setFixedHeight(28);
     searchScope_->setToolTip(QStringLiteral("Search this view, or the whole music library"));
     search_ = new QLineEdit(headerBar);
     search_->setObjectName(QStringLiteral("librarySearch"));
     search_->setPlaceholderText(QStringLiteral("Search"));
     search_->setClearButtonEnabled(true);
     search_->setFixedWidth(250);
+    search_->setFixedHeight(28);
     search_->setToolTip(QStringLiteral("Filter the current view as you type. Choose Library to search every song."));
     filterChip_ = new QToolButton(headerBar);
     filterChip_->setObjectName(QStringLiteral("filterChip"));
     filterChip_->setVisible(false);
     filterChip_->setToolTip(QStringLiteral("Clear the view filter"));
-    headerLayout->addWidget(searchScope_);
-    headerLayout->addSpacing(6);
-    headerLayout->addWidget(search_);
+    headerLayout->addWidget(searchScope_, 0, Qt::AlignVCenter);
+    headerLayout->addWidget(search_, 0, Qt::AlignVCenter);
     headerLayout->addWidget(filterChip_);
     connect(filterChip_, &QToolButton::clicked, this, [this] { search_->clear(); });
     setWindowIcon(QIcon(zwiegnetMark(64)));
@@ -2177,20 +2175,15 @@ void MainWindow::fitMiniPlayer()
         return;
     }
     const int width = qMax(160, miniSlot_->width() > 0 ? miniSlot_->width() : (sideTabs_ ? sideTabs_->width() : 220));
-    QSize frame = sideVideo_.size();
-    if (frame.isEmpty() && nowPlaying_) {
-        frame = nowPlaying_->videoFrameSize();
-    }
-    const double ratio = frame.width() > 0 && frame.height() > 0
-        ? static_cast<double>(frame.width()) / static_cast<double>(frame.height())
-        : 16.0 / 9.0;
+    const bool miniVideo = !nowPlayingActive_ && !videoFullscreen_ && (centerVideo_ || playingVideo_) && !sideVideo_.isNull();
+    const double ratio = miniVideo ? static_cast<double>(sideVideo_.width()) / sideVideo_.height() : 1.0;
     const int height = qBound(96, static_cast<int>(width / ratio), 280);
     if (miniSlot_->height() != height) {
         miniSlot_->setFixedHeight(height);
     }
     const QSize box(width, height);
     QPixmap picture;
-    if (!sideVideo_.isNull()) {
+    if (miniVideo) {
         picture = QPixmap::fromImage(sideVideo_);
     } else if (!sideArtPath_.isEmpty()) {
         picture.load(sideArtPath_);
@@ -2761,6 +2754,7 @@ void MainWindow::showNowPlaying()
 {
     libraryFillsCenter_ = false;
     nowPlayingActive_ = true;
+    fitMiniPlayer();
     if (centerStack_ && nowPlayingPage_) {
         centerStack_->setCurrentWidget(nowPlayingPage_);
     }
@@ -2781,6 +2775,7 @@ void MainWindow::showLibrary()
 {
     libraryFillsCenter_ = true;
     nowPlayingActive_ = false;
+    fitMiniPlayer();
     if (centerStack_ && libraryPage_) {
         centerStack_->setCurrentWidget(libraryPage_);
     }
