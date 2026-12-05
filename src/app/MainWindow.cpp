@@ -1,3 +1,4 @@
+#include <QTreeWidgetItemIterator>
 #include <QElapsedTimer>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -3693,6 +3694,19 @@ void MainWindow::createPlaylist()
         db_.addToPlaylist(id, trackId);
     }
     savePlaylistFile(id);
+    // Only insert the new playlist; rebuilding the navigation tree resets the view.
+    QTreeWidgetItemIterator it(nav_);
+    while (*it) {
+        auto *parent = *it;
+        if (parent->data(0, Qt::UserRole).toString() == QLatin1String("playlists")) {
+            auto *item = new QTreeWidgetItem(parent, {name});
+            item->setData(0, Qt::UserRole, QStringLiteral("playlist"));
+            item->setData(0, Qt::UserRole + 1, id);
+            parent->sortChildren(0, Qt::AscendingOrder);
+            return;
+        }
+        ++it;
+    }
     rebuildLibraryTree();
 }
 
