@@ -262,9 +262,23 @@ VehicleProfile largeVehicleProfile()
     return profile;
 }
 
+VehicleProfile buickRegal2017Profile()
+{
+    VehicleProfile profile = typicalVehicleProfile();
+    profile.maxTracks = 14500;
+    profile.maxFolders = 0;
+    profile.maxDepth = 5;
+    profile.skipPlaylists = false;
+    profile.skipArtwork = true;
+    profile.sortForPlayback = false;
+    return profile;
+}
+
 VehicleProfile vehicleProfileForPreset(VehiclePreset preset)
 {
     switch (preset) {
+    case VehiclePreset::BuickRegal2017:
+        return buickRegal2017Profile();
     case VehiclePreset::Strict:
         return strictVehicleProfile();
     case VehiclePreset::Large:

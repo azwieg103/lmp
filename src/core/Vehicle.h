@@ -6,11 +6,12 @@
 
 namespace lmp {
 
-enum class VehiclePreset { Strict, Typical, Large };
+enum class VehiclePreset { Strict, Typical, Large, BuickRegal2017 };
 
 VehicleProfile strictVehicleProfile();
 VehicleProfile typicalVehicleProfile();
 VehicleProfile largeVehicleProfile();
+VehicleProfile buickRegal2017Profile();
 VehicleProfile vehicleProfileForPreset(VehiclePreset preset);
 
 VehicleProfile vehicleProfileFromDevice(const DeviceRecord &device);
