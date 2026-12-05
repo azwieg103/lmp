@@ -409,7 +409,7 @@ protected:
     }
 };
 
-TrackMeta toMeta(const TrackRecord &track)
+TrackMeta toMeta(const TrackRecord &track, bool includeArtwork = true)
 {
     TrackMeta meta;
     meta.libraryKey = track.path;
@@ -425,7 +425,7 @@ TrackMeta toMeta(const TrackRecord &track)
     const QFileInfo info(track.path);
     meta.sizeBytes = info.exists() ? info.size() : track.sizeBytes;
     meta.sourceMtime = info.exists() ? info.lastModified().toSecsSinceEpoch() : track.mtimeSecs;
-    if (!track.artworkPath.isEmpty()) {
+    if (includeArtwork && !track.artworkPath.isEmpty()) {
         QImage image(track.artworkPath);
         if (!image.isNull()) {
             QByteArray jpeg;
@@ -1478,7 +1478,7 @@ void MainWindow::buildMenus()
     connect(streamToggle_, &QAction::toggled, this, &MainWindow::toggleStreaming);
     streamMenu->addAction(QStringLiteral("Server &name..."), this, &MainWindow::configureStreamName);
     streamMenu->addAction(QStringLiteral("&Allowed devices..."), this, &MainWindow::configureStreamAccess);
-    playToMenu_ = streamMenu->addMenu(QStringLiteral("&Play To"));
+    playToMenu_ = streamMenu->addMenu(QStringLiteral("&Cast to Device"));
     connect(playToMenu_, &QMenu::aboutToShow, this, [this] {
         refreshPlayTo();
         if (stream_ && stream_->isRunning()) {
@@ -2117,6 +2117,8 @@ void MainWindow::reloadTracks()
         const VolumeInfo volume = currentVolume();
         header_->setText(volume.label.isEmpty() ? QStringLiteral("Device") : volume.label);
         const Manifest manifest = readManifest(volume.mountPoint).manifest;
+        QHash<QString, TrackRecord> localByPath;
+        for (const auto &local : db_.allTracks()) localByPath.insert(local.path, local);
         for (const ManifestTrack &track : manifest.tracks) {
             if (track.libraryKey.startsWith(QLatin1String("lmp:art:"))) {
                 continue;
@@ -2125,8 +2127,17 @@ void MainWindow::reloadTracks()
             record.path = volume.mountPoint + QLatin1Char('/') + track.relativePath;
             record.title = track.title.isEmpty() ? QFileInfo(track.relativePath).completeBaseName() : track.title;
             record.sizeBytes = track.sizeBytes;
+            const auto local = localByPath.value(track.libraryKey);
+            if (local.id > 0) {
+                const QString devicePath = record.path;
+                record = local;
+                record.path = devicePath;
+            }
             rows.append(record);
         }
+    } else if (navRole_ == QLatin1String("folder")) {
+        rows = db_.tracksForFolder(filter_.toLongLong());
+        header_->setText(nav_->currentItem() ? nav_->currentItem()->text(0) : QStringLiteral("Folder"));
     } else {
         rows = db_.allTracks();
         header_->setText(QStringLiteral("Library"));
@@ -2870,6 +2881,9 @@ void MainWindow::onNavChanged()
         filter_ = item->data(0, Qt::UserRole + 1).toString();
     } else if (role == QLatin1String("genre")) {
         mode_ = ViewMode::Genre;
+        filter_ = item->data(0, Qt::UserRole + 1).toString();
+    } else if (role == QLatin1String("folder")) {
+        mode_ = ViewMode::All;
         filter_ = item->data(0, Qt::UserRole + 1).toString();
     } else if (role == QLatin1String("playlist")) {
         mode_ = ViewMode::Playlist;
@@ -4052,12 +4066,14 @@ static QList<TrackMeta> collectSavedSyncTracks(Database &db_, const QString &vol
     QList<TrackMeta> tracks;
     QSet<QString> seen;
     int priority = 0;
+    const DeviceRecord device = db_.device(volumeKey);
+    const bool includeArtwork = !(device.vehicleEnabled && device.vehicleSkipArtwork);
     auto append = [&](const TrackRecord &record, const QString &playlist, int playlistPriority, int order) {
         if (record.id <= 0 || record.path.isEmpty() || seen.contains(record.path)) {
             return;
         }
         seen.insert(record.path);
-        TrackMeta meta = toMeta(record);
+        TrackMeta meta = toMeta(record, includeArtwork);
         meta.playlistName = playlist;
         meta.playlistPriority = playlistPriority;
         meta.orderInPlaylist = order;
@@ -4070,7 +4086,6 @@ static QList<TrackMeta> collectSavedSyncTracks(Database &db_, const QString &vol
         }
         ++priority;
     }
-    const DeviceRecord device = db_.device(volumeKey);
     if (device.syncEntireLibrary) {
         int index = 0;
         for (const TrackRecord &track : db_.allTracks()) {
@@ -4242,7 +4257,7 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool
                 if (cancel->load()) { SyncReport report; report.cancelled = true; return report; }
                 const auto record = workerDb.track(row.first);
                 if (record.id <= 0 || seen.contains(record.path)) continue;
-                auto meta = toMeta(record);
+                auto meta = toMeta(record, !(options.vehicle.enabled && options.vehicle.skipArtwork));
                 meta.playlistName = row.second;
                 meta.orderInPlaylist = prepared.size();
                 prepared.append(meta);

@@ -409,11 +409,22 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
         items.append(slot);
     }
 
+    int unsupported = 0;
+    if (profile.maxTracks == 14500 && profile.maxDepth == 5) {
+        const QSet<QString> supported = {QStringLiteral("mp3"), QStringLiteral("wma"), QStringLiteral("aac"), QStringLiteral("m4a"), QStringLiteral("aif"), QStringLiteral("aiff")};
+        for (auto &slot : items) {
+            if (!supported.contains(QFileInfo(slot.sourcePath).suffix().toLower())) {
+                slot.drop = true;
+                ++unsupported;
+            }
+        }
+        if (unsupported) plan.notices.append(QStringLiteral("Buick compatibility: %1 tracks with unsupported file extensions skipped.").arg(unsupported));
+    }
     int foldersSplit = 0;
     if (profile.maxFilesPerFolder > 0) {
         QHash<QString, QList<int>> groups;
         for (int i = 0; i < items.size(); ++i) {
-            groups[parentOf(items.at(i).newPath).toLower()].append(i);
+            if (!items.at(i).drop) groups[parentOf(items.at(i).newPath).toLower()].append(i);
         }
         for (QList<int> indices : groups) {
             if (indices.size() <= profile.maxFilesPerFolder) {
