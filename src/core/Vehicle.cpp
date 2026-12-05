@@ -325,6 +325,11 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
         return plan;
     }
 
+    const bool simplifyMp3 = profile.skipArtwork && profile.maxTracks == 14500 && profile.maxDepth == 5;
+    QHash<QString, int> revisions;
+    if (simplifyMp3) {
+        for (const auto &track : plan.baseline.tracks) revisions.insert(track.libraryKey, track.metadataRevision);
+    }
     QSet<QString> removing;
     for (const PlannedRemoval &removal : plan.removals) {
         removing.insert(removal.relativePath.toLower());
@@ -550,7 +555,8 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
         if (slot.onDevice && slot.newPath.compare(slot.oldPath, Qt::CaseInsensitive) != 0) {
             addRemoval(plan, removing, slot.libraryKey, slot.oldPath, slot.title);
         }
-        const bool stay = slot.wasUnchanged && slot.newPath == slot.oldPath;
+        const bool needsOptimization = simplifyMp3 && QFileInfo(slot.sourcePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0 && revisions.value(slot.libraryKey) < 1;
+        const bool stay = slot.wasUnchanged && slot.newPath == slot.oldPath && !needsOptimization;
         if (stay) {
             SyncItemResult item;
             item.libraryKey = slot.libraryKey;

@@ -79,6 +79,7 @@ ManifestLoad readManifestFile(const QString &path)
             track.relativePath = attrs.value(QLatin1String("relativePath")).toString();
             track.sizeBytes = attrs.value(QLatin1String("size")).toLongLong();
             track.sourceMtime = attrs.value(QLatin1String("mtime")).toLongLong();
+            track.metadataRevision = attrs.value(QLatin1String("metadataRevision")).toInt();
             track.playlistName = attrs.value(QLatin1String("playlist")).toString();
             track.title = attrs.value(QLatin1String("title")).toString();
             if (!track.libraryKey.isEmpty() && !track.relativePath.isEmpty()) {
@@ -150,6 +151,7 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
         xml.writeAttribute(QStringLiteral("relativePath"), track.relativePath);
         xml.writeAttribute(QStringLiteral("size"), QString::number(track.sizeBytes));
         xml.writeAttribute(QStringLiteral("mtime"), QString::number(track.sourceMtime));
+        if (track.metadataRevision > 0) xml.writeAttribute(QStringLiteral("metadataRevision"), QString::number(track.metadataRevision));
         xml.writeAttribute(QStringLiteral("playlist"), track.playlistName);
         xml.writeAttribute(QStringLiteral("title"), track.title);
     }

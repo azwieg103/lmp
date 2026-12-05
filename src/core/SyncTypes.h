@@ -29,6 +29,7 @@ struct TrackMeta {
 };
 
 struct ManifestTrack {
+    int metadataRevision = 0;
     QString libraryKey;
     QString relativePath;
     qint64 sizeBytes = 0;

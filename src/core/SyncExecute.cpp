@@ -321,6 +321,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 track.relativePath = copy.relativePath;
                 track.sizeBytes = QFileInfo(copy.sourcePath).size();
                 track.sourceMtime = copy.sourceMtime;
+                if (plan.simplifyMp3Tags && QFileInfo(copy.sourcePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 1;
                 track.playlistName = copy.playlistName;
                 track.title = copy.title;
                 saved.insert(track.libraryKey, track);
