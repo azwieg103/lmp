@@ -1024,19 +1024,6 @@ void MainWindow::buildUi()
     libraryLayout_->addWidget(tracks_, 1);
     libraryLayout_->addWidget(mediaGrid_, 1);
     libraryLayout_->addWidget(libraryButtonBar_, 0);
-    connect(mediaGrid_, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
-        if (!item || mode_ != ViewMode::Videos) {
-            return;
-        }
-        const QString path = item->data(Qt::UserRole).toString();
-        if (!QFileInfo::exists(path)) {
-            return;
-        }
-        if (!playingVideo_ || videoPath_ != path) {
-            playVideoPath(path);
-        }
-        showLibrary();
-    });
     connect(mediaGrid_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
         if (!item) {
             return;
