@@ -582,7 +582,6 @@ MainWindow::MainWindow(QWidget *parent)
     connect(player_, &PlaybackEngine::videoAvailabilityChanged, this, [this](bool hasVideo) {
         if (hasVideo) {
             centerVideo_ = true;
-            showNowPlaying();
             if (nowPlaying_) {
                 nowPlaying_->setVideoMode(true);
             }
@@ -600,13 +599,13 @@ MainWindow::MainWindow(QWidget *parent)
             return;
         }
         centerVideo_ = true;
-        if (!nowPlayingActive_) {
-            showNowPlaying();
-        }
         if (nowPlaying_) {
             nowPlaying_->setVideoMode(true);
         }
-        // The center owns video playback; the right pane retains album artwork.
+        sideVideo_ = frame;
+        if (!nowPlayingActive_ && !videoFullscreen_) {
+            fitMiniPlayer();
+        }
     });
     connect(&scanWatcher_, &QFutureWatcher<QList<ScanResult>>::finished, this, [this] {
         if (closing_) {
@@ -2377,7 +2376,10 @@ void MainWindow::fitMiniPlayer()
         return;
     }
     const int width = qMax(160, miniSlot_->width() > 0 ? miniSlot_->width() : (sideTabs_ ? sideTabs_->width() : 220));
-    const double ratio = youtubeActive_ ? 16.0 / 9.0 : 1.0;
+    const bool miniVideo = !youtubeActive_ && !nowPlayingActive_ && !videoFullscreen_
+        && (centerVideo_ || playingVideo_) && !sideVideo_.isNull();
+    const double ratio = miniVideo ? static_cast<double>(sideVideo_.width()) / sideVideo_.height()
+                                   : (youtubeActive_ ? 16.0 / 9.0 : 1.0);
     const int height = qBound(96, static_cast<int>(width / ratio), 280);
     if (miniSlot_->height() != height) {
         miniSlot_->setFixedHeight(height);
@@ -2387,7 +2389,9 @@ void MainWindow::fitMiniPlayer()
     }
     const QSize box(width, height);
     QPixmap picture;
-    if (!sideArtPath_.isEmpty()) {
+    if (miniVideo) {
+        picture = QPixmap::fromImage(sideVideo_);
+    } else if (!sideArtPath_.isEmpty()) {
         picture.load(sideArtPath_);
     }
     if (picture.isNull()) {
@@ -2956,6 +2960,7 @@ void MainWindow::showNowPlaying()
 {
     libraryFillsCenter_ = false;
     nowPlayingActive_ = true;
+    fitMiniPlayer();
     if (centerStack_ && nowPlayingPage_) {
         centerStack_->setCurrentWidget(nowPlayingPage_);
     }
@@ -2976,6 +2981,7 @@ void MainWindow::showLibrary()
 {
     libraryFillsCenter_ = true;
     nowPlayingActive_ = false;
+    fitMiniPlayer();
     if (centerStack_ && libraryPage_) {
         centerStack_->setCurrentWidget(libraryPage_);
     }
