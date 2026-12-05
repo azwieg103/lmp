@@ -16,8 +16,6 @@
 #include "PlaylistResolve.h"
 #include "Playlists.h"
 #include "Volume.h"
-#include "YouTubeSync.h"
-#include "GoogleClient.h"
 #include "PlaybackEngine.h"
 
 #include <QImage>
@@ -33,7 +31,6 @@
 #include "Visualizer.h"
 
 #include <QCoreApplication>
-#include <QUrlQuery>
 #include <QDataStream>
 #include <QHostAddress>
 #include <QTcpSocket>
@@ -976,7 +973,7 @@ private slots:
     void roundTripsAndRejectsBadValues()
     {
         lmp::Settings settings = lmp::Settings::defaults();
-        QCOMPARE(settings.streamName, QStringLiteral("Linux Media Player"));
+        QCOMPARE(settings.streamName, QStringLiteral("Zwiegnet LMP"));
         QVERIFY(settings.rescanOnStartup);
         QVERIFY(settings.scanPicturesOnStartup);
         QVERIFY(settings.scanVideosOnStartup);
@@ -1812,10 +1809,6 @@ private:
         process.setProcessChannelMode(QProcess::SeparateChannels);
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
-        // The package check runs these launches as root. Chromium refuses that
-        // unless its sandbox is off. The installed player never sets this.
-        env.insert(QStringLiteral("QTWEBENGINE_DISABLE_SANDBOX"), QStringLiteral("1"));
-        env.insert(QStringLiteral("QTWEBENGINE_CHROMIUM_FLAGS"), QStringLiteral("--no-sandbox"));
         env.insert(QStringLiteral("LMP_DATA_DIR"), data);
         env.insert(QStringLiteral("LMP_CONFIG_DIR"), config);
         env.insert(QStringLiteral("LMP_CACHE_DIR"), cache);
@@ -1918,7 +1911,7 @@ private slots:
         QVERIFY(lmp::libraryFileErrorIsCorrupt(QStringLiteral("file is not a database")));
     }
 
-    void wplResolvesWithoutAHardCodedHome()
+    void windowsWplResolvesWithoutAHardCodedHome()
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -2068,133 +2061,6 @@ private slots:
     }
 };
 
-class ScriptedGoogle final : public lmp::HttpTransport {
-public:
-    QList<lmp::HttpReply> script;
-    int index = 0;
-    lmp::HttpReply send(const QString &, const QUrl &, const QByteArray &, const QByteArray &, const QByteArray &,
-                        const QList<QPair<QByteArray, QByteArray>> &) override
-    {
-        if (index >= script.size()) {
-            lmp::HttpReply miss;
-            miss.status = 0;
-            miss.error = QStringLiteral("no scripted reply");
-            return miss;
-        }
-        return script.at(index++);
-    }
-};
-
-class TestGoogle : public QObject {
-    Q_OBJECT
-private slots:
-    void youtubeConflictKeepsTheUnion()
-    {
-        lmp::YoutubeSyncInput input;
-        lmp::YoutubeSong base;
-        base.videoId = QStringLiteral("aaa");
-        base.localTrackId = 1;
-        input.snapshot = {base};
-        lmp::YoutubeSong local = base;
-        lmp::YoutubeSong added;
-        added.localTrackId = 2;
-        added.title = QStringLiteral("So What");
-        input.localNow = {local, added};
-        lmp::YoutubeSong remoteOnly;
-        remoteOnly.videoId = QStringLiteral("bbb");
-        remoteOnly.title = QStringLiteral("Blue Train");
-        input.remoteNow = {base, remoteOnly};
-        const lmp::YoutubeSyncPlan plan = lmp::planYoutubeSync(input);
-        QVERIFY(plan.conflict);
-        QCOMPARE(plan.push.size(), 1);
-        QCOMPARE(plan.pull.size(), 1);
-        QCOMPARE(plan.dropLocal.size(), 0);
-        QCOMPARE(plan.dropRemote.size(), 0);
-    }
-
-    void quotaAndSearchUseTheMockedApi()
-    {
-        const lmp::ApiStatus quota = lmp::parseGoogleStatus(403, R"({"error":{"errors":[{"reason":"quotaExceeded"}]}})");
-        QVERIFY(quota.quotaReached);
-        QCOMPARE(quota.error, QStringLiteral("YouTube quota reached, resume tomorrow."));
-        const QUrl auth = lmp::googleAuthorizationUrl(QStringLiteral("client"), QStringLiteral("http://127.0.0.1:9/"),
-                                                      QStringLiteral("state"), QByteArray("challenge"),
-                                                      lmp::googleAccountScopes(true));
-        const QStringList scopes = QUrlQuery(auth).queryItemValue(QStringLiteral("scope")).split(QLatin1Char(' '));
-        QCOMPARE(lmp::expectedGoogleScopes(),
-                 QStringLiteral("openid email https://www.googleapis.com/auth/youtube.readonly"));
-        QCOMPARE(scopes, lmp::googleAccountScopes(true));
-        QVERIFY(!scopes.contains(QStringLiteral("https://www.googleapis.com/auth/youtube")));
-        QVERIFY(!auth.toString().contains(QStringLiteral("photospicker")));
-        QVERIFY(!auth.toString().contains(QStringLiteral("photoslibrary")));
-        QCOMPARE(lmp::googleAccountScopes(false).size(), 0);
-
-        ScriptedGoogle http;
-        lmp::HttpReply videos;
-        videos.status = 200;
-        videos.body = R"({"items":[{"id":"v1","snippet":{"title":"So What","channelTitle":"Miles Davis"},"contentDetails":{"duration":"PT9M22S"}}]})";
-        http.script = {videos};
-        lmp::GoogleClient client(&http);
-        client.setAccessToken("token");
-        const QList<lmp::YtVideoInfo> details = client.youtubeVideoDetails({QStringLiteral("v1")});
-        QCOMPARE(details.size(), 1);
-        QCOMPARE(details.first().title, QStringLiteral("So What"));
-        QCOMPARE(details.first().durationMs, 9 * 60 * 1000 + 22 * 1000);
-        QCOMPARE(client.unitsSpent(), lmp::YoutubeQuota::kListCost);
-        QVERIFY(http.script.isEmpty() || true);
-        QVERIFY(!QString::fromUtf8(videos.body).contains(QStringLiteral("search")));
-    }
-
-    void youtubeImportFollowsRemoteOrder()
-    {
-        lmp::YoutubeImportItem first;
-        first.videoId = QStringLiteral("aaa");
-        first.title = QStringLiteral("So What");
-        first.channel = QStringLiteral("Miles Davis");
-        lmp::YoutubeImportItem second;
-        second.videoId = QStringLiteral("bbb");
-        second.title = QStringLiteral("Blue Train");
-        const lmp::YoutubeImportPlan plan = lmp::planYoutubeImport({QStringLiteral("bbb"), QStringLiteral("ccc")}, {first, second});
-        QCOMPARE(plan.ordered.size(), 2);
-        QCOMPARE(plan.ordered.first().videoId, QStringLiteral("aaa"));
-        QCOMPARE(plan.ordered.last().videoId, QStringLiteral("bbb"));
-        QCOMPARE(plan.added, 1);
-        QCOMPARE(plan.removed, 1);
-        QCOMPARE(lmp::youtubeVideoIdFromUrl(lmp::youtubeWatchUrl(QStringLiteral("abc_123"))), QStringLiteral("abc_123"));
-        QCOMPARE(lmp::youtubeThumbnailUrl(QStringLiteral("abc_123")),
-                 QStringLiteral("https://i.ytimg.com/vi/abc_123/hqdefault.jpg"));
-
-        const lmp::GoogleOAuthClient custom = lmp::resolveGoogleOAuthClient(QStringLiteral(" custom-id "), QStringLiteral("custom-secret"),
-                                                                             QStringLiteral("embedded-id"), QStringLiteral("embedded-secret"));
-        QCOMPARE(custom.clientId, QStringLiteral("custom-id"));
-        QCOMPARE(custom.clientSecret, QStringLiteral("custom-secret"));
-        const lmp::GoogleOAuthClient builtIn = lmp::resolveGoogleOAuthClient(QStringLiteral("custom-id"), QString(),
-                                                                              QStringLiteral(" embedded-id "), QStringLiteral("embedded-secret"));
-        QCOMPARE(builtIn.clientId, QStringLiteral("embedded-id"));
-        QCOMPARE(builtIn.clientSecret, QStringLiteral("embedded-secret"));
-        const lmp::GoogleOAuthClient missing = lmp::resolveGoogleOAuthClient(QString(), QString(), QString(), QString());
-        QVERIFY(missing.clientId.isEmpty());
-        QVERIFY(missing.clientSecret.isEmpty());
-        QVERIFY(lmp::googleSignInUnavailableMessage().contains(QStringLiteral("no Google sign-in client")));
-        QCOMPARE(lmp::parseGoogleAccountEmail(R"({"email":"listener@example.com","email_verified":true})"),
-                 QStringLiteral("listener@example.com"));
-
-        ScriptedGoogle http;
-        lmp::HttpReply items;
-        items.status = 200;
-        items.body = R"({"items":[{"snippet":{"title":"So What","videoOwnerChannelTitle":"Miles Davis","position":0,"resourceId":{"videoId":"abc_123"},"thumbnails":{"high":{"url":"https://i.ytimg.com/vi/abc_123/hqdefault.jpg"}}}}]})";
-        http.script = {items};
-        lmp::GoogleClient client(&http);
-        client.setAccessToken("token");
-        const QList<lmp::YtPlaylistItem> remote = client.youtubeItems(QStringLiteral("PL1"));
-        QCOMPARE(remote.size(), 1);
-        QCOMPARE(remote.first().videoId, QStringLiteral("abc_123"));
-        QCOMPARE(remote.first().channel, QStringLiteral("Miles Davis"));
-        QCOMPARE(remote.first().thumbnail, QStringLiteral("https://i.ytimg.com/vi/abc_123/hqdefault.jpg"));
-        QCOMPARE(client.unitsSpent(), lmp::YoutubeQuota::kListCost);
-    }
-};
-
 int main(int argc, char **argv)
 {
     // Qt 6.10 refuses QSqlDatabase unless a QCoreApplication already exists.
@@ -2242,8 +2108,6 @@ int main(int argc, char **argv)
     status |= QTest::qExec(&volumeGain, argc, argv);
     TestVideoFrames videoFrames;
     status |= QTest::qExec(&videoFrames, argc, argv);
-    TestGoogle google;
-    status |= QTest::qExec(&google, argc, argv);
     return status;
 }
 

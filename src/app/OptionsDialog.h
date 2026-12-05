@@ -8,7 +8,6 @@
 
 class QCheckBox;
 class QComboBox;
-class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
@@ -38,7 +37,6 @@ private:
     void addPrivacy(QTabWidget *tabs);
     void addPerformance(QTabWidget *tabs);
     void addAdvanced(QTabWidget *tabs);
-    void addGoogle(QTabWidget *tabs);
 
     QComboBox *startup_ = nullptr;
     QComboBox *visualization_ = nullptr;
@@ -89,23 +87,7 @@ private:
     QComboBox *logLevel_ = nullptr;
     QLineEdit *cachePath_ = nullptr;
     QPlainTextEdit *raw_ = nullptr;
-    QLineEdit *googleClientId_ = nullptr;
-    QLineEdit *googleSecret_ = nullptr;
-    QCheckBox *googleYouTube_ = nullptr;
-    QCheckBox *googleAuto_ = nullptr;
-    QSpinBox *googleMinutes_ = nullptr;
-    QCheckBox *googleLiked_ = nullptr;
-    QLabel *googleAccount_ = nullptr;
-    bool googleSecretEdited_ = false;
     Settings original_;
-public:
-    QString googleClientSecret() const;
-    bool googleSecretEdited() const { return googleSecretEdited_; }
-    void setGoogleAccount(const QString &label);
-
-signals:
-    void googleSignInRequested();
-    void googleSignOutRequested();
 };
 
 } // namespace lmp

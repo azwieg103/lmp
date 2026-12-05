@@ -13,7 +13,7 @@ class QToolButton;
 
 namespace lmp {
 
-// The Now Playing graphics window. Album art is the
+// Windows Media Player's Now Playing graphics window. Album art is the
 // "visualization off" state. The other styles are drawn from spectrum levels
 // in the same blue and green as the rest of the window. The numeric values
 // are stored in settings, so Album art, Bars and Waves, and Ambience stay 0, 1, and 2.

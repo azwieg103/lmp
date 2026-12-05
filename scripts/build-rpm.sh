@@ -44,32 +44,10 @@ tar -C "$ROOT" -czf "$RPMBUILD/SOURCES/lmp-$VERSION.tar.gz" \
   --transform 's,^\./,lmp/,' \
   .
 
-rpm_args=(
-  -ba "$ROOT/packaging/lmp.spec"
-  --define "_topdir $RPMBUILD"
-  --define "lmp_version $VERSION"
+rpmbuild -ba "$ROOT/packaging/lmp.spec" \
+  --define "_topdir $RPMBUILD" \
+  --define "lmp_version $VERSION" \
   --define "lmp_release $RPM_RELEASE"
-)
-pass_google_define() {
-  local macro="$1"
-  local value="$2"
-  if [[ -z "$value" ]]; then
-    return
-  fi
-  if [[ "$value" == *[%$'\n''"'"'"' ']* ]]; then
-    echo "ERROR: $macro contains a character that cannot be passed into the RPM build." >&2
-    exit 1
-  fi
-  rpm_args+=(--define "$macro $value")
-}
-pass_google_define lmp_google_client_id "${LMP_GOOGLE_CLIENT_ID:-}"
-pass_google_define lmp_google_client_secret "${LMP_GOOGLE_CLIENT_SECRET:-}"
-if [[ -n "${LMP_GOOGLE_CLIENT_ID:-}" && -n "${LMP_GOOGLE_CLIENT_SECRET:-}" ]]; then
-  echo "Google sign-in client: provided to the build (value hidden)."
-else
-  echo "Google sign-in client: not provided. This package will show Advanced setup."
-fi
-rpmbuild "${rpm_args[@]}"
 
 find "$RPMBUILD/RPMS" -type f -name '*.rpm' -exec cp -v {} "$DIST/" \;
 find "$RPMBUILD/SRPMS" -type f -name '*.src.rpm' -exec cp -v {} "$DIST/" \;

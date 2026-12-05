@@ -1,4 +1,4 @@
-.TH LMP 1 "December 2026" "lmp 1.4.1" "Linux Media Player"
+.TH LMP 1 "December 2026" "lmp 1.2.10" "Linux Media Player"
 .SH NAME
 lmp \- play a music library and sync it to a USB drive
 .SH SYNOPSIS
@@ -12,10 +12,10 @@ lmp \- play a music library and sync it to a USB drive
 \fB\-\-version\fR
 .SH DESCRIPTION
 .B lmp
-is Linux Media Player, a classic-style desktop music and video player.
-It scans folders of audio files, stores the library in SQLite,
-plays common audio and video formats through GStreamer, and copies music to a USB mass-storage
-device using album folders and a sync relationship.
+is Linux Media Player, a desktop music player with a Windows Media Player
+library layout. It scans folders of audio files, stores the library in SQLite,
+plays common audio formats through GStreamer, and copies music to a USB mass-storage
+device using Windows Media Player's folder layout and sync relationship rules.
 .PP
 The window carries the Zwiegnet arch logo and a blue library chrome. The left
 pane is always the full-height navigation tree (Library, Recently Played,
@@ -76,7 +76,7 @@ and is not discarded because a column is missing. File > Import playlist reads
 .BR .pls ,
 and
 .B .zpl
-files, including drive-letter and backslash paths. Tools > Fix playlists rewrites those paths
+files, including Windows paths. Tools > Fix playlists rewrites those paths
 after a folder is chosen in the desktop file dialog. Music files are not deleted.
 .PP
 The header has a search box at the right, beside the view title. It is visible
@@ -214,47 +214,7 @@ are already mounted somewhere other than the usual removable path.
 The Burn tab keeps a list of tracks. Optical burning is not implemented;
 .B Export M3U
 writes the list as a playlist.
-.SH GOOGLE
-.B "Tools > Options > Google Account"
-is a browser sign-in. Turn on YouTube playlists and click
-.B "Sign in with Google" .
-The refresh token goes to the desktop keyring (KWallet or GNOME Keyring), not
-to
-.IR lmp.conf .
-The signed-in account is shown by its email. A package built with the project
-client does not ask for a client ID. A build without one says so.
-.B Advanced
-can hold a different desktop OAuth client. The permission is read-only.
-A sign-in saved by an older release is dropped, and LMP asks you to sign in once.
-.PP
-.B "Tools > Sync from YouTube now"
-copies the YouTube playlists you tick into this library. Each one is stored as
-.I "YouTube - <name>.m3u8"
-with
-.B https://www.youtube.com/watch?v=
-entries. The next sync adds new videos, removes videos deleted on YouTube, and
-keeps YouTube's order. Playlists you made here are not changed, and nothing is
-uploaded. Optional automatic sync runs at startup.
-.PP
-A YouTube row plays in the center with the official YouTube player. The player
-runtime is installed with
-.B lmp
-under
-.IR /usr/lib64/lmp .
-Play, pause,
-stop, previous, next, the 10-second skips, the seek bar, and volume control that
-player. Volume for those videos stops at 100 percent. The Now Playing pane shows
-the thumbnail, title, and channel. If the owner blocked playback in another app,
-the center offers
-.B "Open on YouTube" .
-The video is not downloaded.
 .SH FILES
-.TP
-.I /usr/lib64/lmp
-Private Qt WebEngine runtime used when a YouTube entry plays in the window.
-It contains the WebEngine libraries,
-.BR QtWebEngineProcess ,
-resources, and locales.
 .TP
 .I $XDG_DATA_HOME/lmp/library.db
 SQLite library. When
@@ -276,7 +236,7 @@ On-device audio layout. See
 for the naming rules.
 .TP
 .I <device>/Playlists/<name>.wpl
-Playlist files written for each synced playlist.
+Windows Media Playlist files written for each synced playlist.
 .TP
 .I <device>/WMPInfo.xml
 Sync relationship. LMP deletes only files recorded here.
@@ -312,19 +272,22 @@ When set to
 .BR 1 ,
 startup does not rescan folders and does not auto-sync a newly seen device.
 .SH SYNC
-Device sync lays files out from tags, writes a playlist for each synced list,
-and a later sync copies only what changed and removes managed files that are
-no longer in the sync set. Space reserved for other files is a percentage of
-device capacity. Shuffle-what-syncs fills the device with a random subset only
-when the selection does not fit. Files LMP did not sync are left in place.
+Device sync follows Windows Media Player's mass-storage behavior: files are
+laid out from tags, playlists are written as WPL, and a later sync copies only
+what changed and removes managed files that are no longer in the sync set.
+Space reserved for other files is a percentage of device capacity
+(WMP's PercentSpaceReserved). Shuffle-what-syncs fills the device with a
+random subset only when the selection does not fit. Files LMP did not sync
+are left in place.
 .PP
-The full mapping, including the deliberate differences, is in the project
+The full mapping, including deliberate differences from Windows Media Player,
+is in the project
 .BR README.md .
 .SH VEHICLE
 .B Set Up Sync
 has a
 .B Vehicle / car stereo compatibility
-profile for head units that reject a full music stick with a max-index or too-many-files error. It is off until enabled, and it is stored with the device.
+profile for head units that reject a Windows Media Player stick with a max-index or too-many-files error. It is off until enabled, and it is stored with the device.
 .PP
 The
 .B Typical

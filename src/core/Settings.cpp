@@ -101,16 +101,6 @@ Settings Settings::load(QSettings &store)
     settings.recordPlayHistory = store.value(QStringLiteral("recordPlayHistory"), true).toBool();
     settings.logLevel = bounded(store.value(QStringLiteral("logLevel"), 1), 1, 0, 2);
     settings.cachePath = store.value(QStringLiteral("cachePath")).toString().trimmed();
-    settings.googleClientId = store.value(QStringLiteral("googleClientId")).toString().trimmed();
-    settings.googleYouTube = store.value(QStringLiteral("googleYouTube"), false).toBool();
-    settings.googleYouTubeAuto = store.value(QStringLiteral("googleYouTubeAuto"), false).toBool();
-    settings.googleYouTubeMinutes = bounded(store.value(QStringLiteral("googleYouTubeMinutes"), 0), 0, 0, 1440);
-    settings.googleIncludeLiked = store.value(QStringLiteral("googleIncludeLiked"), false).toBool();
-    settings.googleAccountLabel = store.value(QStringLiteral("googleAccountLabel")).toString();
-    settings.googleAuthScopes = store.value(QStringLiteral("googleAuthScopes")).toString();
-    settings.googleYoutubePlaylistIds = store.value(QStringLiteral("googleYoutubePlaylistIds")).toStringList();
-    store.remove(QStringLiteral("googlePhotos"));
-    store.remove(QStringLiteral("googlePhotosFolder"));
     const int maps = store.beginReadArray(QStringLiteral("pathMaps"));
     for (int i = 0; i < maps; ++i) {
         store.setArrayIndex(i);
@@ -123,7 +113,7 @@ Settings Settings::load(QSettings &store)
     }
     store.endArray();
     if (settings.streamName.isEmpty()) {
-        settings.streamName = QStringLiteral("Linux Media Player");
+        settings.streamName = QStringLiteral("Zwiegnet LMP");
     }
     if (settings.theme != QLatin1String("zwiegnet-blue")) {
         settings.theme = QStringLiteral("zwiegnet-blue");
@@ -181,16 +171,6 @@ void Settings::save(QSettings &store) const
     store.setValue(QStringLiteral("theme"), QStringLiteral("zwiegnet-blue"));
     store.setValue(QStringLiteral("logLevel"), settings.logLevel);
     store.setValue(QStringLiteral("cachePath"), settings.cachePath);
-    store.setValue(QStringLiteral("googleClientId"), settings.googleClientId);
-    store.setValue(QStringLiteral("googleYouTube"), settings.googleYouTube);
-    store.setValue(QStringLiteral("googleYouTubeAuto"), settings.googleYouTubeAuto);
-    store.setValue(QStringLiteral("googleYouTubeMinutes"), settings.googleYouTubeMinutes);
-    store.setValue(QStringLiteral("googleIncludeLiked"), settings.googleIncludeLiked);
-    store.setValue(QStringLiteral("googleAccountLabel"), settings.googleAccountLabel);
-    store.setValue(QStringLiteral("googleAuthScopes"), settings.googleAuthScopes);
-    store.setValue(QStringLiteral("googleYoutubePlaylistIds"), settings.googleYoutubePlaylistIds);
-    store.remove(QStringLiteral("googlePhotos"));
-    store.remove(QStringLiteral("googlePhotosFolder"));
     store.beginWriteArray(QStringLiteral("pathMaps"));
     const int maps = qMin(settings.pathMapOld.size(), settings.pathMapNew.size());
     for (int i = 0; i < maps; ++i) {

@@ -389,7 +389,7 @@ StreamServer::StreamServer(Database *database, QObject *parent)
 
 void StreamServer::setFriendlyName(const QString &name)
 {
-    friendlyName_ = name.trimmed().isEmpty() ? QStringLiteral("Linux Media Player") : name.trimmed();
+    friendlyName_ = name.trimmed().isEmpty() ? QStringLiteral("Zwiegnet LMP") : name.trimmed();
 }
 
 void StreamServer::setUuid(const QString &uuid)

@@ -54,7 +54,7 @@ struct Settings {
     bool defaultVehicleProfile = false;
 
     bool streamEnabled = false;
-    QString streamName = QStringLiteral("Linux Media Player");
+    QString streamName = QStringLiteral("Zwiegnet LMP");
     bool streamAllowAllLocal = true;
     QStringList streamAllowed;
     QStringList streamDenied;
@@ -68,15 +68,6 @@ struct Settings {
     QString cachePath;
     QStringList pathMapOld;
     QStringList pathMapNew;
-
-    QString googleClientId;
-    bool googleYouTube = false;
-    bool googleYouTubeAuto = false;
-    int googleYouTubeMinutes = 0;
-    bool googleIncludeLiked = false;
-    QString googleAccountLabel;
-    QString googleAuthScopes;
-    QStringList googleYoutubePlaylistIds;
 
     static Settings defaults();
     static Settings load(QSettings &store);

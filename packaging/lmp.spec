@@ -1,13 +1,8 @@
-%global _missing_build_ids_terminate_build 0
-%global __provides_exclude_from ^%{_libdir}/lmp/.*$
-# Sonames of the private runtime. Keep this in sync with scripts/bundle-webengine.py.
-%global __requires_exclude ^(libabsl_|libaribb24\\.so\\.|libaribcaption\\.so\\.|libcjson\\.so\\.|libcodec2\\.so\\.|libcpuinfo\\.so\\.|libgme\\.so\\.|libhwy\\.so\\.|libilbc\\.so\\.|libaom\\.so\\.|libavcodec\\.so\\.|libavformat\\.so\\.|libavutil\\.so\\.|libbluray\\.so\\.|libdav1d\\.so\\.|libjxl|libmodplug\\.so\\.|libopenmpt\\.so\\.|librist\\.so\\.|libsodium\\.so\\.|libswresample\\.so\\.|libudfread\\.so\\.|libunwind\\.so\\.|libvmaf\\.so\\.|libvpl\\.so\\.|libmbedcrypto\\.so\\.|libopenh264\\.so\\.|libopencore-amr|libpgm-|libQt6Positioning\\.so\\.|libQt6WebChannel\\.so\\.|libQt6WebEngine|librav1e\\.so\\.|libre2\\.so\\.|libsoxr\\.so\\.|libsrt\\.so\\.|libSvtAv1Enc\\.so\\.|libvo-amrwbenc\\.so\\.|libxvidcore\\.so\\.|libzmq\\.so\\.|libzvbi\\.so\\.|libqt6keychain\\.so\\.)
-
 Name:           lmp
 Version:        %{lmp_version}
 Release:        %{?lmp_release}%{!?lmp_release:ZWIEGNET.1.el10}
 Summary:        Linux Media Player
-License:        GPL-3.0-or-later AND LGPL-2.1-or-later AND LGPL-3.0-only AND BSD-2-Clause AND BSD-3-Clause AND MIT AND Apache-2.0
+License:        GPL-3.0-or-later
 URL:            https://github.com/azwieg103/lmp
 Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  gcc-c++
@@ -19,19 +14,10 @@ BuildRequires:  gstreamer1-devel
 BuildRequires:  gstreamer1-plugins-base-devel
 BuildRequires:  taglib-devel
 BuildRequires:  desktop-file-utils
-BuildRequires:  qtkeychain-qt6-devel
-BuildRequires:  qtkeychain-qt6
-BuildRequires:  qt6-qtwebengine-devel
-BuildRequires:  qt6-qtwebengine
-BuildRequires:  python3
-BuildRequires:  patchelf
-BuildRequires:  cpio
-BuildRequires:  binutils
 
 Requires:       qt6-qtbase
 Requires:       qt6-qtbase-gui
 Requires:       qt6-qtwayland
-Requires:       libsecret
 Requires:       taglib
 Requires:       gstreamer1
 Requires:       gstreamer1-plugins-base
@@ -44,11 +30,10 @@ Recommends:     flac
 Recommends:     vorbis-tools
 
 %description
-Linux Media Player is a classic-style desktop music and video player for
-Enterprise Linux 10. It keeps a music library, plays common audio and video
-files, and syncs that library to a USB mass-storage device using album folders
-and a sync relationship. YouTube entries play in the window through a private
-Qt WebEngine runtime shipped in this package.
+Linux Media Player is a Windows Media Player style desktop application for
+Enterprise Linux 10. It keeps a music library, plays common audio formats, and
+syncs that library to a USB mass-storage device using Windows Media Player's
+folder layout and sync relationship.
 
 %prep
 %setup -q -n lmp
@@ -64,48 +49,15 @@ cmake -S . -B build -G "Unix Makefiles" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=%{_prefix} \
     -DCMAKE_INSTALL_LIBDIR=%{_libdir} \
-    -DLMP_GOOGLE_CLIENT_ID="%{?lmp_google_client_id}" \
-    -DLMP_GOOGLE_CLIENT_SECRET="%{?lmp_google_client_secret}"
+    -DCMAKE_SKIP_INSTALL_RPATH=ON
 cmake --build build -j"$(nproc)"
 
 %check
-# rpmbuild runs this as root. The launches below must be allowed to start
-# Chromium if a test plays a YouTube entry. The installed player does not
-# set these variables.
-cd build && QT_QPA_PLATFORM=offscreen \
-    QTWEBENGINE_DISABLE_SANDBOX=1 \
-    QTWEBENGINE_CHROMIUM_FLAGS=--no-sandbox \
-    ctest --output-on-failure
+cd build && QT_QPA_PLATFORM=offscreen ctest --output-on-failure
 
 %install
 DESTDIR=%{buildroot} cmake --install build
-python3 scripts/bundle-webengine.py \
-    --dest %{buildroot}%{_libdir}/lmp \
-    --license-dest %{buildroot}%{_datadir}/licenses/lmp/third-party \
-    --buildroot %{buildroot} \
-    --filelist %{_builddir}/lmp/bundle-files.txt \
-    --exclude-regex '%{__requires_exclude}' \
-    --binary %{buildroot}%{_bindir}/lmp
 desktop-file-validate %{buildroot}%{_datadir}/applications/lmp.desktop
-cat >> %{_builddir}/lmp/bundle-files.txt <<'EOF'
-%%license LICENSE
-%%doc README.md
-%{_bindir}/lmp
-%{_mandir}/man1/lmp.1*
-%{_datadir}/applications/lmp.desktop
-%{_datadir}/icons/hicolor/scalable/apps/com.zwiegnet.lmp.svg
-%{_datadir}/icons/hicolor/16x16/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/22x22/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/24x24/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/32x32/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/48x48/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/64x64/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/128x128/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/256x256/apps/com.zwiegnet.lmp.png
-%{_datadir}/icons/hicolor/512x512/apps/com.zwiegnet.lmp.png
-%{_prefix}/lib/firewalld/services/lmp.xml
-%{_datadir}/metainfo/lmp.metainfo.xml
-EOF
 
 %post
 touch --no-create %{_datadir}/icons/hicolor || :
@@ -122,24 +74,26 @@ touch --no-create %{_datadir}/icons/hicolor || :
 gtk-update-icon-cache -q %{_datadir}/icons/hicolor || :
 update-desktop-database %{_datadir}/applications || :
 
-%files -f %{_builddir}/lmp/bundle-files.txt
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/lmp
+%{_mandir}/man1/lmp.1*
+%{_datadir}/applications/lmp.desktop
+%{_datadir}/icons/hicolor/scalable/apps/com.zwiegnet.lmp.svg
+%{_datadir}/icons/hicolor/16x16/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/22x22/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/24x24/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/32x32/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/48x48/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/64x64/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/128x128/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/256x256/apps/com.zwiegnet.lmp.png
+%{_datadir}/icons/hicolor/512x512/apps/com.zwiegnet.lmp.png
+%{_prefix}/lib/firewalld/services/lmp.xml
+%{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
-* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.4.1-1
-- Ship a private Qt WebEngine runtime in the package so YouTube playback does not need EPEL.
-- Keep spelling dictionaries out of the package, and leave the browser sandbox on outside the test suite.
-* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.4.0-1
-- Copy YouTube playlists into the library, read-only. Local playlists are left alone.
-- Play those videos in the window with the official YouTube player, and show the thumbnail beside the title and channel.
-- Drop Google Photos and any saved sign-in that could change YouTube or open Photos.
-- Start the YouTube player when a video plays, so opening the window does not start it.
-* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.3.1-1
-- Sign in with Google from the browser. The package can carry a desktop OAuth client injected at build time.
-- Show the playing video in the center and in the Now Playing pane from the same frames.
-- Keep the About window wide enough to show its title and text.
-* Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.3.0-1
-- Sync YouTube playlist membership both ways. Videos stay on YouTube and are not downloaded.
-- View Google Photos chosen in the Photos Picker. Pictures and videos are streamed in memory and are not saved.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.10-1
 - Draw a video in the center when the file has a picture stream, including on Wayland, and keep a thumbnail in the Now Playing pane.
 - Install the launcher icon as com.zwiegnet.lmp so KDE does not keep the old green tile cached under the name lmp.
@@ -157,7 +111,7 @@ update-desktop-database %{_datadir}/applications || :
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.5-1
 - Crop the Zwiegnet arches tight and center them on a smaller header tile.
 - Keep the music library across restarts, and start with ~/Music plus /data/Music when that folder exists.
-- Import playlists from other computers and repair their paths from a folder the user picks.
+- Import Windows playlists and repair their paths from a folder the user picks.
 - Keep Now Playing in the center, with the library and a mini player available beside it.
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.4-1
 - Scan Pictures and the top level of Videos in the background when LMP starts.

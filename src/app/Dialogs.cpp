@@ -62,14 +62,9 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     shuffle_ = new QCheckBox(QStringLiteral("Shuffle what syncs when the selection does not fit"), this);
     shuffle_->setChecked(device.shuffleWhatSyncs);
     autoSync_ = new QCheckBox(QStringLiteral("Start sync automatically when this device connects"), this);
-    autoSync_->setChecked(true);
-    autoSync_->setEnabled(false);
-    autoSync_->setToolTip(QStringLiteral("Configured devices automatically sync when reconnected."));
+    autoSync_->setChecked(device.autoSync);
     layout->addWidget(shuffle_);
     layout->addWidget(autoSync_);
-    allSongs_ = new QCheckBox(QStringLiteral("Sync all songs in the local music library"), this);
-    allSongs_->setChecked(device.syncEntireLibrary);
-    layout->addWidget(allSongs_);
 
     auto *vehicleBox = new QGroupBox(QStringLiteral("Vehicle / car stereo compatibility"), this);
     auto *vehicleLayout = new QVBoxLayout(vehicleBox);
@@ -263,7 +258,7 @@ void DeviceSetupDialog::updateReserveLabel()
     const qint64 reserved = capacityBytes_ > 0 ? (capacityBytes_ * percent) / 100 : 0;
     const QString amount = capacityBytes_ > 0 ? formatBytes(reserved) : QStringLiteral("unknown size");
     reserveLabel_->setText(QStringLiteral("Reserve space for other files: %1% (%2). "
-                                          "This percentage of the drive is left free for other files.")
+                                          "This is Windows Media Player's PercentSpaceReserved.")
                                .arg(percent)
                                .arg(amount));
 }
@@ -275,7 +270,6 @@ DeviceSetupResult DeviceSetupDialog::result() const
     setup.reservedPercent = reserve_->value();
     setup.shuffleWhatSyncs = shuffle_->isChecked();
     setup.autoSync = autoSync_->isChecked();
-    setup.syncEntireLibrary = allSongs_->isChecked();
     for (int i = 0; i < chosen_->count(); ++i) {
         setup.playlistIds.append(chosen_->item(i)->data(Qt::UserRole).toLongLong());
     }

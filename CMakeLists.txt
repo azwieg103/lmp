@@ -14,8 +14,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql Concurrent DBus WebEngineWidgets Test)
-find_package(Qt6Keychain REQUIRED)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Sql Concurrent DBus Test)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
 pkg_check_modules(GST_VIDEO REQUIRED IMPORTED_TARGET gstreamer-video-1.0 gstreamer-app-1.0 gstreamer-pbutils-1.0)
@@ -45,24 +44,12 @@ set(LMP_CORE_SOURCES
     src/core/CdRip.cpp
     src/core/MediaLibrary.cpp
     src/core/Session.cpp
-    src/core/YouTubeSync.cpp
-    src/core/GoogleClient.cpp
-    src/core/GoogleStore.cpp
 )
 
 add_library(lmp-core STATIC ${LMP_CORE_SOURCES})
 target_include_directories(lmp-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/core")
 target_link_libraries(lmp-core PUBLIC Qt6::Core Qt6::Network Qt6::Sql PkgConfig::TAGLIB)
 target_compile_definitions(lmp-core PUBLIC LMP_VERSION="${PROJECT_VERSION}")
-
-set(LMP_GOOGLE_CLIENT_ID "" CACHE STRING "Built-in Google OAuth desktop client id, injected at build time")
-set(LMP_GOOGLE_CLIENT_SECRET "" CACHE STRING "Built-in Google OAuth desktop client secret, injected at build time")
-mark_as_advanced(LMP_GOOGLE_CLIENT_ID LMP_GOOGLE_CLIENT_SECRET)
-string(REPLACE "\\" "\\\\" LMP_GOOGLE_CLIENT_ID_ESCAPED "${LMP_GOOGLE_CLIENT_ID}")
-string(REPLACE "\"" "\\\"" LMP_GOOGLE_CLIENT_ID_ESCAPED "${LMP_GOOGLE_CLIENT_ID_ESCAPED}")
-string(REPLACE "\\" "\\\\" LMP_GOOGLE_CLIENT_SECRET_ESCAPED "${LMP_GOOGLE_CLIENT_SECRET}")
-string(REPLACE "\"" "\\\"" LMP_GOOGLE_CLIENT_SECRET_ESCAPED "${LMP_GOOGLE_CLIENT_SECRET_ESCAPED}")
-configure_file(src/app/GoogleCredentials.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/GoogleCredentials.h" @ONLY)
 
 set(LMP_APP_SOURCES
     src/app/main.cpp
@@ -78,22 +65,12 @@ set(LMP_APP_SOURCES
     src/app/Thumbnails.cpp
     src/app/MainWindow.cpp
     src/app/Mpris.cpp
-    src/app/GoogleSession.cpp
-    src/app/YouTubeView.cpp
-    src/app/KeychainStore.cpp
     data/lmp.qrc
 )
 
 add_executable(lmp ${LMP_APP_SOURCES})
-target_include_directories(lmp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::WebEngineWidgets Qt6::Concurrent Qt6::DBus Qt6Keychain::Qt6Keychain PkgConfig::GST PkgConfig::GST_VIDEO)
-file(RELATIVE_PATH LMP_BIN_TO_PRIVATE "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}/lmp")
-set_target_properties(lmp PROPERTIES
-    INSTALL_RPATH "\$ORIGIN/${LMP_BIN_TO_PRIVATE}"
-    INSTALL_RPATH_USE_LINK_PATH FALSE
-    BUILD_WITH_INSTALL_RPATH FALSE)
-target_link_options(lmp PRIVATE "LINKER:--enable-new-dtags")
-target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}" "LMP_PRIVATE_RUNTIME=\"${CMAKE_INSTALL_FULL_LIBDIR}/lmp\"")
+target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::DBus PkgConfig::GST PkgConfig::GST_VIDEO)
+target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}")
 
 add_executable(lmp-tests tests/test_main.cpp src/app/PlaybackEngine.cpp)
 target_include_directories(lmp-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/app")

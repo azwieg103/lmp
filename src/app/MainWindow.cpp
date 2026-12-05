@@ -2,9 +2,6 @@
 
 #include "MainWindow.h"
 
-#include "GoogleSession.h"
-#include "YouTubeView.h"
-
 #include "Mpris.h"
 
 #include "Session.h"
@@ -51,12 +48,10 @@
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDesktopServices>
-#include "KeychainStore.h"
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileDialog>
-#include <QFont>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QEvent>
@@ -64,7 +59,6 @@
 #include <QHash>
 #include <QStyle>
 #include <QUrl>
-#include <QFont>
 #include <QHeaderView>
 #include <QScrollArea>
 #include <QSizePolicy>
@@ -88,9 +82,6 @@
 #include <QPixmap>
 #include <QPointer>
 #include <QMessageBox>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QPixmap>
 #include <QPointer>
 #include <QProcess>
@@ -180,11 +171,11 @@ QString theme()
         " selection-background-color: #1e6fd4; selection-color: white; }"
         "QComboBox QAbstractItemView, QSpinBox, QAbstractSpinBox { background: #0a2754; color: #EAF2FF; }"
         "#librarySearch { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #8ec2ff, stop:0.14 #3d8eef, stop:0.48 #1456a8, stop:1 #0a2754);"
-        " color: #f4f7fb; border: 1px solid #d6e8ff; border-radius: 9px; padding: 2px 10px;"
+        " color: #f4f7fb; border: 1px solid #d6e8ff; border-radius: 13px; padding: 4px 12px; min-height: 20px;"
         " selection-background-color: #11E365; selection-color: #071833; }"
         "#librarySearch:focus { border: 1px solid #11E365; }"
         "#searchScope { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4b97ef, stop:0.45 #1456a8, stop:1 #0a2754);"
-        " color: white; border: 1px solid #d6e8ff; border-radius: 9px; padding: 2px 8px; }"
+        " color: white; border: 1px solid #d6e8ff; border-radius: 11px; padding: 4px 8px; min-height: 20px; }"
         "#searchScope::drop-down { border: none; width: 16px; }"
         "#searchScope QAbstractItemView { background: #0e3a78; color: white; selection-background-color: #1e6fd4; selection-color: white; }"
         "QTabWidget::pane { background: #12386e; border: 1px solid #1d4d8c; }"
@@ -519,19 +510,6 @@ MainWindow::MainWindow(QWidget *parent)
     setWindowTitle(QStringLiteral("Linux Media Player"));
     resize(1180, 740);
     player_ = new PlaybackEngine(this);
-    google_ = new GoogleSession(&db_, this);
-    googleTimer_ = new QTimer(this);
-    connect(google_, &GoogleSession::statusMessage, this, &MainWindow::setStatus);
-    connect(google_, &GoogleSession::libraryChanged, this, [this] { rebuildLibraryTree(); });
-    connect(google_, &GoogleSession::playlistSaved, this, &MainWindow::savePlaylistFile);
-    connect(googleTimer_, &QTimer::timeout, this, [this] {
-        if (preferences_.googleYouTube && preferences_.googleYouTubeAuto) {
-            const QString note = google_->syncFromYoutube(nullptr, false);
-            preferences_.googleYoutubePlaylistIds = google_->selectedYoutubePlaylists();
-            saveSettings();
-            setStatus(note);
-        }
-    });
     mpris_ = new MprisService(this);
     connect(mpris_, &MprisService::volumeRequested, this, &MainWindow::setVolume);
     covers_ = new CoverArtService(&db_, this);
@@ -570,6 +548,7 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
     buildUi();
+    connect(player_, &PlaybackEngine::videoFrameReady, nowPlaying_, &NowPlayingView::setVideoFrame);
     buildMenus();
     loadSettings();
     openLibrary();
@@ -582,28 +561,33 @@ MainWindow::MainWindow(QWidget *parent)
     connect(player_, &PlaybackEngine::videoAvailabilityChanged, this, [this](bool hasVideo) {
         if (hasVideo) {
             centerVideo_ = true;
+            showNowPlaying();
             if (nowPlaying_) {
                 nowPlaying_->setVideoMode(true);
             }
+            if (nowPlayingCover_ && sideVideo_.isNull()) {
+                nowPlayingCover_->setText(QStringLiteral("Video"));
+            }
             return;
         }
-        sideVideo_ = QImage();
         centerVideo_ = false;
         if (!playingVideo_ && nowPlaying_) {
             nowPlaying_->setVideoMode(false);
         }
-        fitMiniPlayer();
     });
     connect(player_, &PlaybackEngine::videoFrameReady, this, [this](const QImage &frame) {
         if (frame.isNull()) {
             return;
         }
         centerVideo_ = true;
+        if (!nowPlayingActive_) {
+            showNowPlaying();
+        }
         if (nowPlaying_) {
             nowPlaying_->setVideoMode(true);
         }
-        sideVideo_ = frame;
-        if (!nowPlayingActive_ && !videoFullscreen_) {
+        if (sideVideo_.isNull()) {
+            sideVideo_ = frame;
             fitMiniPlayer();
         }
     });
@@ -740,8 +724,7 @@ void MainWindow::buildUi()
     auto *headerBar = new QWidget(this);
     headerBar->setObjectName(QStringLiteral("header"));
     auto *headerLayout = new QHBoxLayout(headerBar);
-    headerLayout->setContentsMargins(12, 7, 12, 7);
-    headerLayout->setSpacing(8);
+    headerLayout->setContentsMargins(8, 3, 12, 3);
     auto *logo = new QLabel(headerBar);
     logo->setPixmap(zwiegnetMark(26));
     logo->setFixedSize(26, 26);
@@ -761,21 +744,20 @@ void MainWindow::buildUi()
     searchScope_->addItem(QStringLiteral("This view"));
     searchScope_->addItem(QStringLiteral("Library"));
     searchScope_->setFixedWidth(118);
-    searchScope_->setFixedHeight(28);
     searchScope_->setToolTip(QStringLiteral("Search this view, or the whole music library"));
     search_ = new QLineEdit(headerBar);
     search_->setObjectName(QStringLiteral("librarySearch"));
     search_->setPlaceholderText(QStringLiteral("Search"));
     search_->setClearButtonEnabled(true);
     search_->setFixedWidth(250);
-    search_->setFixedHeight(28);
     search_->setToolTip(QStringLiteral("Filter the current view as you type. Choose Library to search every song."));
     filterChip_ = new QToolButton(headerBar);
     filterChip_->setObjectName(QStringLiteral("filterChip"));
     filterChip_->setVisible(false);
     filterChip_->setToolTip(QStringLiteral("Clear the view filter"));
-    headerLayout->addWidget(searchScope_, 0, Qt::AlignVCenter);
-    headerLayout->addWidget(search_, 0, Qt::AlignVCenter);
+    headerLayout->addWidget(searchScope_);
+    headerLayout->addSpacing(6);
+    headerLayout->addWidget(search_);
     headerLayout->addWidget(filterChip_);
     connect(filterChip_, &QToolButton::clicked, this, [this] { search_->clear(); });
     setWindowIcon(QIcon(zwiegnetMark(64)));
@@ -811,10 +793,6 @@ void MainWindow::buildUi()
     syncList_ = sync;
     playList_->setColumnCount(2);
     playList_->setHorizontalHeaderLabels({QStringLiteral("Title"), QStringLiteral("Artist")});
-    playList_->horizontalHeader()->setStretchLastSection(false);
-    playList_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    playList_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    playList_->horizontalHeader()->setMinimumSectionSize(64);
     burnList_->setColumnCount(2);
     burnList_->setHorizontalHeaderLabels({QStringLiteral("Title"), QStringLiteral("Artist")});
     syncList_->setColumnCount(3);
@@ -830,7 +808,6 @@ void MainWindow::buildUi()
     nowPlayingCover_->setAlignment(Qt::AlignCenter);
     nowPlayingCover_->setScaledContents(false);
     nowPlayingCover_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    nowPlayingCover_->setStyleSheet(QStringLiteral("background: #061833; color: #EAF2FF;"));
     nowPlayingCover_->setText(QStringLiteral("No art"));
     auto *playLayout = new QVBoxLayout(playPage);
     playLayout->setContentsMargins(0, 0, 0, 0);
@@ -1032,11 +1009,7 @@ void MainWindow::buildUi()
         if (mode_ == ViewMode::Pictures) {
             showPictureViewer(mediaGrid_->row(item));
         } else if (mode_ == ViewMode::Videos) {
-            if (playingVideo_ && videoPath_ == path) {
-                showNowPlaying();
-            } else {
-                playVideoPath(path);
-            }
+            playVideoPath(path);
         }
     });
     connect(browseStrip_, &AlbumStrip::albumClicked, this, [this](const QString &album) {
@@ -1074,33 +1047,6 @@ void MainWindow::buildUi()
     nowPlayingLayout_ = new QVBoxLayout(nowPlayingPage_);
     nowPlayingLayout_->setContentsMargins(0, 0, 0, 0);
     nowPlayingLayout_->addWidget(nowPlaying_, 1);
-    youtube_ = new YouTubeView(nowPlayingPage_);
-    youtube_->hide();
-    nowPlayingLayout_->addWidget(youtube_, 1);
-    connect(youtube_, &YouTubeView::playbackChanged, this, [this](bool playing) {
-        if (!youtubeActive_) {
-            return;
-        }
-        transport_->setPlaying(playing);
-        if (mpris_) {
-            mpris_->setPlaybackStatus(playing ? QStringLiteral("Playing") : QStringLiteral("Paused"));
-        }
-    });
-    connect(youtube_, &YouTubeView::positionChanged, this, [this](qint64 position, qint64 duration) {
-        if (!youtubeActive_) {
-            return;
-        }
-        positionMs_ = position;
-        transport_->setPosition(position, duration);
-    });
-    connect(youtube_, &YouTubeView::ended, this, [this] {
-        if (youtubeActive_) {
-            next();
-        }
-    });
-    connect(youtube_, &YouTubeView::embeddingBlocked, this, [this] {
-        setStatus(QStringLiteral("Open on YouTube — the owner blocked playback in another app."));
-    });
     videoOverlay_ = new QWidget(nowPlayingPage_);
     videoOverlay_->setObjectName(QStringLiteral("videoOverlay"));
     auto *overlayLayout = new QHBoxLayout(videoOverlay_);
@@ -1206,11 +1152,8 @@ void MainWindow::buildUi()
         }
         QTableWidgetItem *idItem = tracks_->item(item->row(), 0);
         const qint64 id = idItem ? idItem->data(Qt::UserRole).toLongLong() : 0;
-        const QString path = idItem ? idItem->data(Qt::UserRole + 2).toString() : QString();
-        const QString youtubeId = youtubeVideoIdFromUrl(path);
-        const bool alreadyPlaying = queuePos_ >= 0 && queuePos_ < order_.size()
-            && ((id > 0 && queue_.at(order_.at(queuePos_)).trackId == id)
-                || (!youtubeId.isEmpty() && youtube_ && youtube_->videoId() == youtubeId));
+        const bool alreadyPlaying = queuePos_ >= 0 && queuePos_ < order_.size() && id > 0
+            && queue_.at(order_.at(queuePos_)).trackId == id;
         if (alreadyPlaying) {
             showNowPlaying();
             return;
@@ -1327,15 +1270,6 @@ void MainWindow::buildUi()
                 for (const Database::AlbumGroup &group : groupsNamed(album)) {
                     updateAlbumArt(group.albumArtist, group.album, true);
                 }
-            });
-        } else if (role == QLatin1String("youtube-playlist")) {
-            const QString remoteId = item->data(0, Qt::UserRole + 1).toString();
-            const QString title = item->text(0);
-            menu.addAction(QStringLiteral("Sync this playlist from YouTube"), this, [this, remoteId, title] {
-                const QString note = google_->syncYoutubePlaylistId(remoteId, title, this);
-                preferences_.googleYoutubePlaylistIds = google_->selectedYoutubePlaylists();
-                saveSettings();
-                setStatus(note);
             });
         } else if (role == QLatin1String("playlist")) {
             const qint64 playlistId = item->data(0, Qt::UserRole + 1).toLongLong();
@@ -1515,13 +1449,6 @@ void MainWindow::buildMenus()
     tools->addAction(QStringLiteral("&Review album info..."), this, &MainWindow::reviewAlbumInfo);
     tools->addAction(QStringLiteral("&Rescan library"), this, &MainWindow::rescan);
     tools->addAction(QStringLiteral("&Fix playlists..."), this, [this] { fixPlaylists(0); });
-    tools->addAction(QStringLiteral("Sync from &YouTube now"), this, [this] {
-        const QString note = google_->syncFromYoutube(this, true);
-        preferences_.googleYoutubePlaylistIds = google_->selectedYoutubePlaylists();
-        preferences_.googleAuthScopes = google_->grantedScopes();
-        saveSettings();
-        setStatus(note);
-    });
     tools->addAction(QStringLiteral("Find &duplicate playlists..."), this, &MainWindow::findDuplicatePlaylists);
     tools->addSeparator();
     tools->addAction(QStringLiteral("Sync entire &library"), this, &MainWindow::syncEntireLibrary);
@@ -1631,29 +1558,6 @@ void MainWindow::loadSettings()
     }
     applyVisualization(preferences_.visualization);
     syncSideControls();
-    if (google_) {
-        google_->apply(preferences_);
-        const QString signedIn = preferences_.googleAccountLabel;
-        google_->retireStaleGrant();
-        preferences_.googleAccountLabel = google_->accountLabel();
-        if (preferences_.googleAccountLabel != signedIn) {
-            saveSettings();
-        }
-    }
-    if (googleTimer_) {
-        googleTimer_->stop();
-        if (preferences_.googleYouTube && preferences_.googleYouTubeAuto) {
-            QTimer::singleShot(1500, this, [this] {
-                const QString note = google_->syncFromYoutube(nullptr, false);
-                preferences_.googleYoutubePlaylistIds = google_->selectedYoutubePlaylists();
-                saveSettings();
-                setStatus(note);
-            });
-            if (preferences_.googleYouTubeMinutes > 0) {
-                googleTimer_->start(preferences_.googleYouTubeMinutes * 60000);
-            }
-        }
-    }
 }
 
 void MainWindow::saveSettings()
@@ -1772,39 +1676,10 @@ void MainWindow::rebuildLibraryTree()
     playlistHeaderLayout->addWidget(newPlaylistButton);
     nav_->setItemWidget(playlists, 0, playlistHeader);
     connect(newPlaylistButton, &QToolButton::clicked, this, &MainWindow::createPlaylist);
-    auto *local = new QTreeWidgetItem(playlists, {QStringLiteral("Local")});
-    local->setData(0, Qt::UserRole, QStringLiteral("local-playlists"));
-    const auto youtubeLinks = db_.youtubeLinks();
     for (const PlaylistRecord &playlist : db_.playlists()) {
-        bool imported = false;
-        for (const Database::YoutubeLink &link : youtubeLinks) {
-            if (link.localPlaylistId == playlist.id) {
-                imported = true;
-                break;
-            }
-        }
-        if (imported) {
-            continue;
-        }
-        auto *item = new QTreeWidgetItem(local, {playlist.name});
+        auto *item = new QTreeWidgetItem(playlists, {playlist.name});
         item->setData(0, Qt::UserRole, QStringLiteral("playlist"));
         item->setData(0, Qt::UserRole + 1, playlist.id);
-    }
-    auto *youtube = new QTreeWidgetItem(playlists, {QStringLiteral("YouTube")});
-    youtube->setData(0, Qt::UserRole, QStringLiteral("youtube"));
-    for (const Database::YoutubeLink &link : db_.youtubeLinks()) {
-        QString title = link.remoteTitle;
-        if (title.isEmpty()) {
-            for (const PlaylistRecord &playlist : db_.playlists()) {
-                if (playlist.id == link.localPlaylistId) {
-                    title = playlist.name;
-                }
-            }
-        }
-        auto *item = new QTreeWidgetItem(youtube, {title.isEmpty() ? link.remoteId : title});
-        item->setData(0, Qt::UserRole, QStringLiteral("youtube-playlist"));
-        item->setData(0, Qt::UserRole + 1, link.remoteId);
-        item->setData(0, Qt::UserRole + 2, link.localPlaylistId);
     }
     deviceRoot_ = new QTreeWidgetItem(nav_, {QStringLiteral("Devices")});
     deviceRoot_->setData(0, Qt::UserRole, QStringLiteral("devices"));
@@ -1815,8 +1690,6 @@ void MainWindow::rebuildLibraryTree()
     genres->setExpanded(true);
     folders->setExpanded(true);
     playlists->setExpanded(true);
-    local->setExpanded(true);
-    youtube->setExpanded(true);
     deviceRoot_->setExpanded(true);
     refreshDevices();
     reloadTracks();
@@ -1830,11 +1703,6 @@ void MainWindow::refreshDevices()
     }
     probedVolumes_ = probeVolumes();
     QList<VolumeInfo> volumes = probedVolumes_ + manualVolumes_;
-    QSet<QString> connectedKeys;
-    for (const VolumeInfo &volume : volumes) {
-        connectedKeys.insert(volume.volumeKey);
-    }
-    autoSynced_.intersect(connectedKeys);
     while (deviceRoot_->childCount() > 0) {
         delete deviceRoot_->takeChild(0);
     }
@@ -1850,12 +1718,7 @@ void MainWindow::refreshDevices()
         if (qEnvironmentVariable("LMP_NO_RESCAN") != QLatin1String("1")
             && !autoSynced_.contains(volume.volumeKey) && !syncing_) {
             const DeviceRecord device = db_.device(volume.volumeKey);
-            if (device.autoSync && !volume.volumeKey.startsWith(QStringLiteral("dev:"))) {
-                const ManifestLoad relationship = readManifest(volume.mountPoint);
-                if (!relationship.error.isEmpty() || device.partnershipId.isEmpty()
-                    || relationship.manifest.partnershipId != device.partnershipId) {
-                    continue;
-                }
+            if (device.autoSync) {
                 const QList<TrackMeta> tracks = savedSyncTracks(volume.volumeKey);
                 if (!tracks.isEmpty()) {
                     autoSynced_.insert(volume.volumeKey);
@@ -2031,66 +1894,8 @@ void MainWindow::showPictureViewer(int index)
     dialog.exec();
 }
 
-void MainWindow::playYoutubeEntry(const QString &videoId, const QString &title, const QString &channel)
-{
-    player_->stop();
-    playingVideo_ = false;
-    centerVideo_ = false;
-    sideVideo_ = QImage();
-    youtubeActive_ = true;
-    if (nowPlaying_) {
-        nowPlaying_->hide();
-        nowPlaying_->setVideoMode(false);
-    }
-    if (youtube_) {
-        youtube_->show();
-        youtube_->setVolume(qMin(100, player_ ? player_->volume() : 100));
-        youtube_->playVideo(videoId);
-    }
-    showNowPlaying();
-    nowPlayingTitle_ = channel.isEmpty() ? title : channel + QStringLiteral(" — ") + title;
-    header_->setText(nowPlayingTitle_);
-    if (nowTitle_) {
-        nowTitle_->setText(title.isEmpty() ? videoId : title);
-        nowArtist_->setText(channel);
-        nowAlbum_->clear();
-        nowDetails_->clear();
-    }
-    if (!thumbHttp_) {
-        thumbHttp_ = new QNetworkAccessManager(this);
-    }
-    QNetworkReply *reply = thumbHttp_->get(QNetworkRequest(QUrl(youtubeThumbnailUrl(videoId))));
-    connect(reply, &QNetworkReply::finished, this, [this, reply] {
-        reply->deleteLater();
-        if (!youtubeActive_ || !nowPlayingCover_) {
-            return;
-        }
-        QImage image;
-        image.loadFromData(reply->readAll());
-        if (image.isNull()) {
-            nowPlayingCover_->setPixmap({});
-            nowPlayingCover_->setText(QStringLiteral("YouTube"));
-            return;
-        }
-        nowPlayingCover_->setText({});
-        nowPlayingCover_->setPixmap(QPixmap::fromImage(image).scaled(nowPlayingCover_->size(), Qt::KeepAspectRatio,
-                                                                     Qt::SmoothTransformation));
-    });
-    if (mpris_) {
-        mpris_->setPlaybackStatus(QStringLiteral("Playing"));
-    }
-}
-
 void MainWindow::playVideoPath(const QString &path)
 {
-    youtubeActive_ = false;
-    if (youtube_) {
-        youtube_->stop();
-        youtube_->hide();
-    }
-    if (nowPlaying_) {
-        nowPlaying_->show();
-    }
     if (path.isEmpty() || !QFileInfo::exists(path)) {
         setStatus(QStringLiteral("That video is missing."));
         return;
@@ -2098,9 +1903,7 @@ void MainWindow::playVideoPath(const QString &path)
     playingVideo_ = true;
     centerVideo_ = true;
     videoPath_ = path;
-    sideArtPath_.clear();
     sideVideo_ = QImage();
-    fitMiniPlayer();
     nowPlayingTitle_ = QFileInfo(path).completeBaseName();
     header_->setText(nowPlayingTitle_);
     if (nowTitle_) {
@@ -2341,14 +2144,6 @@ void MainWindow::reloadTracks()
         }
         tracks_->setItem(i, 5, new QTableWidgetItem(yearText));
         tracks_->setItem(i, 6, new QTableWidgetItem(formatClock(track.durationMs)));
-        if (track.path.startsWith(QLatin1String("https://www.youtube.com/"))) {
-            const QColor grey(QStringLiteral("#8AA0C4"));
-            for (int column = 0; column < 7; ++column) {
-                if (QTableWidgetItem *cell = tracks_->item(i, column)) {
-                    cell->setForeground(grey);
-                }
-            }
-        }
     }
     tracks_->resizeColumnsToContents();
     if (libraryCover_) {
@@ -2382,20 +2177,20 @@ void MainWindow::fitMiniPlayer()
         return;
     }
     const int width = qMax(160, miniSlot_->width() > 0 ? miniSlot_->width() : (sideTabs_ ? sideTabs_->width() : 220));
-    const bool miniVideo = !youtubeActive_ && !nowPlayingActive_ && !videoFullscreen_
-        && (centerVideo_ || playingVideo_) && !sideVideo_.isNull();
-    const double ratio = miniVideo ? static_cast<double>(sideVideo_.width()) / sideVideo_.height()
-                                   : (youtubeActive_ ? 16.0 / 9.0 : 1.0);
+    QSize frame = sideVideo_.size();
+    if (frame.isEmpty() && nowPlaying_) {
+        frame = nowPlaying_->videoFrameSize();
+    }
+    const double ratio = frame.width() > 0 && frame.height() > 0
+        ? static_cast<double>(frame.width()) / static_cast<double>(frame.height())
+        : 16.0 / 9.0;
     const int height = qBound(96, static_cast<int>(width / ratio), 280);
     if (miniSlot_->height() != height) {
         miniSlot_->setFixedHeight(height);
     }
-    if (youtubeActive_) {
-        return;
-    }
     const QSize box(width, height);
     QPixmap picture;
-    if (miniVideo) {
+    if (!sideVideo_.isNull()) {
         picture = QPixmap::fromImage(sideVideo_);
     } else if (!sideArtPath_.isEmpty()) {
         picture.load(sideArtPath_);
@@ -2966,7 +2761,6 @@ void MainWindow::showNowPlaying()
 {
     libraryFillsCenter_ = false;
     nowPlayingActive_ = true;
-    fitMiniPlayer();
     if (centerStack_ && nowPlayingPage_) {
         centerStack_->setCurrentWidget(nowPlayingPage_);
     }
@@ -2987,7 +2781,6 @@ void MainWindow::showLibrary()
 {
     libraryFillsCenter_ = true;
     nowPlayingActive_ = false;
-    fitMiniPlayer();
     if (centerStack_ && libraryPage_) {
         centerStack_->setCurrentWidget(libraryPage_);
     }
@@ -3110,11 +2903,8 @@ void MainWindow::playRow(int row)
         QueueItem entry;
         entry.trackId = item->data(Qt::UserRole).toLongLong();
         entry.path = item->data(Qt::UserRole + 2).toString();
-        const TrackRecord stored = entry.trackId > 0 ? db_.track(entry.trackId) : TrackRecord{};
-        entry.title = !stored.title.trimmed().isEmpty() ? stored.title
-                      : (tracks_->item(i, 1) ? tracks_->item(i, 1)->text() : QString());
-        entry.artist = !stored.artist.trimmed().isEmpty() ? stored.artist
-                       : (tracks_->item(i, 2) ? tracks_->item(i, 2)->text() : QString());
+        entry.title = tracks_->item(i, 1) ? tracks_->item(i, 1)->text() : QString();
+        entry.artist = tracks_->item(i, 2) ? tracks_->item(i, 2)->text() : QString();
         queue_.append(entry);
     }
     rebuildOrder(row);
@@ -3127,12 +2917,6 @@ void MainWindow::playCurrent()
         return;
     }
     const QueueItem &item = queue_.at(order_.at(queuePos_));
-    const QString youtubeId = youtubeVideoIdFromUrl(item.path);
-    if (!youtubeId.isEmpty()) {
-        playYoutubeEntry(youtubeId, item.title, item.artist);
-        refillPlayList();
-        return;
-    }
     if (item.path.isEmpty() || !QFileInfo::exists(item.path)) {
         setStatus(QStringLiteral("File is missing"));
         return;
@@ -3140,14 +2924,6 @@ void MainWindow::playCurrent()
     if (nowPlaying_) {
         nowPlaying_->setVideoFrame(QImage());
         nowPlaying_->setVideoMode(false);
-    }
-    youtubeActive_ = false;
-    if (youtube_) {
-        youtube_->stop();
-        youtube_->hide();
-    }
-    if (nowPlaying_) {
-        nowPlaying_->show();
     }
     playingVideo_ = false;
     centerVideo_ = false;
@@ -3229,37 +3005,13 @@ void MainWindow::refillPlayList()
     playList_->setRowCount(order_.size());
     for (int i = 0; i < order_.size(); ++i) {
         const QueueItem &item = queue_.at(order_.at(i));
-        QString titleText = item.title.trimmed();
-        QString artistText = item.artist.trimmed();
-        if (item.trackId > 0) {
-            const TrackRecord stored = db_.track(item.trackId);
-            if (!stored.title.trimmed().isEmpty()) {
-                titleText = stored.title.trimmed();
-            }
-            if (!stored.artist.trimmed().isEmpty()) {
-                artistText = stored.artist.trimmed();
-            }
-        }
-        if (artistText.isEmpty()) {
-            const int split = titleText.indexOf(QStringLiteral(" - "));
-            if (split > 0) {
-                artistText = titleText.left(split).trimmed();
-                titleText = titleText.mid(split + 3).trimmed();
-            }
-        }
-        if (titleText.isEmpty()) {
-            titleText = QFileInfo(item.path).completeBaseName();
-        }
-        auto *title = new QTableWidgetItem(titleText);
+        auto *title = new QTableWidgetItem(item.title);
         title->setData(Qt::UserRole, item.trackId);
-        title->setToolTip(titleText);
         if (i == queuePos_) {
             title->setBackground(QColor(QStringLiteral("#1e4f9c")));
         }
-        auto *artist = new QTableWidgetItem(artistText);
-        artist->setToolTip(artistText);
         playList_->setItem(i, 0, title);
-        playList_->setItem(i, 1, artist);
+        playList_->setItem(i, 1, new QTableWidgetItem(item.artist));
     }
     filterSideLists();
     if (libraryFillsCenter_) {
@@ -3404,10 +3156,6 @@ void MainWindow::loadPlaylistsIntoSyncList()
 
 void MainWindow::playPause()
 {
-    if (youtubeActive_ && youtube_) {
-        youtube_->toggle();
-        return;
-    }
     if (player_->isPlaying()) {
         player_->pause();
     } else if (player_->isPaused()) {
@@ -3431,21 +3179,11 @@ void MainWindow::stop()
     }
     playingVideo_ = false;
     centerVideo_ = false;
-    sideVideo_ = QImage();
-    if (youtubeActive_ && youtube_) {
-        youtube_->stop();
-        youtubeActive_ = false;
-        youtube_->hide();
-    }
-    if (nowPlaying_) {
-        nowPlaying_->show();
-    }
     player_->stop();
     if (nowPlaying_) {
         nowPlaying_->setVideoMode(false);
         nowPlaying_->setMagnitudes({});
     }
-    fitMiniPlayer();
     if (mpris_) {
         mpris_->setPlaybackStatus(QStringLiteral("Stopped"));
     }
@@ -3453,10 +3191,6 @@ void MainWindow::stop()
 
 void MainWindow::skipBy(qint64 deltaMs)
 {
-    if (youtubeActive_ && youtube_) {
-        youtube_->seekBy(deltaMs);
-        return;
-    }
     player_->seekFast(positionMs_ + deltaMs);
 }
 
@@ -3487,29 +3221,12 @@ void MainWindow::next()
         queuePos_ = 0;
         playCurrent();
     } else {
-        if (youtubeActive_ && youtube_) {
-            youtube_->stop();
-            youtubeActive_ = false;
-        }
         player_->stop();
     }
 }
 
 void MainWindow::previous()
 {
-    if (youtubeActive_ && youtube_) {
-        if (positionMs_ > 3000) {
-            youtube_->seekTo(0);
-            return;
-        }
-        if (queuePos_ > 0) {
-            --queuePos_;
-            playCurrent();
-        } else {
-            youtube_->seekTo(0);
-        }
-        return;
-    }
     if (playingVideo_ && positionMs_ <= 3000) {
         playAdjacentVideo(-1);
         return;
@@ -3582,9 +3299,6 @@ void MainWindow::playLocalFile(const QString &path)
 
 void MainWindow::onPosition(qint64 position, qint64 duration)
 {
-    if (youtubeActive_) {
-        return;
-    }
     positionMs_ = position;
     transport_->setPosition(position, duration);
 }
@@ -3601,10 +3315,6 @@ void MainWindow::onState(int state)
 
 void MainWindow::seekTo(qint64 position)
 {
-    if (youtubeActive_ && youtube_) {
-        youtube_->seekTo(position);
-        return;
-    }
     player_->seek(position);
 }
 
@@ -3612,9 +3322,6 @@ void MainWindow::setVolume(int volume)
 {
     const int capped = qBound(0, volume, preferences_.maxVolume > 0 ? preferences_.maxVolume : 200);
     player_->setVolume(capped);
-    if (youtubeActive_ && youtube_) {
-        youtube_->setVolume(qMin(100, capped));
-    }
     if (transport_) {
         transport_->setVolume(capped);
     }
@@ -3750,12 +3457,6 @@ void MainWindow::savePlaylistFile(qint64 playlistId)
         sources.append(row.second);
         PlaylistEntry entry;
         entry.path = row.second;
-        for (const Database::PlaylistGap &gap : db_.playlistGaps(playlistId)) {
-            if (gap.position == row.first && gap.sourcePath == row.second) {
-                entry.title = gap.artist.isEmpty() ? gap.title : gap.artist + QStringLiteral(" - ") + gap.title;
-                entry.durationSeconds = gap.durationSeconds;
-            }
-        }
         entries.append(entry);
     }
     QString error;
@@ -4164,55 +3865,10 @@ void MainWindow::options()
         folders.append(folder.path);
     }
     OptionsDialog dialog(preferences_, folders, this);
-    if (google_) {
-        google_->apply(preferences_);
-        dialog.setGoogleAccount(google_->accountLabel().isEmpty() ? preferences_.googleAccountLabel : google_->accountLabel());
-    }
-    connect(&dialog, &OptionsDialog::googleSignInRequested, this, [this, &dialog] {
-        if (dialog.googleSecretEdited() && !dialog.googleClientSecret().isEmpty()) {
-            KeychainStore keys;
-            QString error;
-            keys.write(QStringLiteral("google-client-secret"), dialog.googleClientSecret(), &error);
-        }
-        preferences_.googleClientId = dialog.settings().googleClientId;
-        preferences_.googleYouTube = dialog.settings().googleYouTube;
-        if (google_) {
-            google_->apply(preferences_);
-            const QString error = google_->signIn(&dialog);
-            dialog.setGoogleAccount(error.isEmpty() ? google_->accountLabel() : error);
-            if (error.isEmpty()) {
-                preferences_.googleAccountLabel = google_->accountLabel();
-                preferences_.googleAuthScopes = google_->grantedScopes();
-                saveSettings();
-            }
-        }
-    });
-    connect(&dialog, &OptionsDialog::googleSignOutRequested, this, [this, &dialog] {
-        if (google_) {
-            google_->signOut();
-            preferences_.googleAccountLabel.clear();
-            dialog.setGoogleAccount({});
-            saveSettings();
-        }
-    });
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
-    const QString secret = dialog.googleClientSecret();
-    const bool secretEdited = dialog.googleSecretEdited();
     preferences_ = dialog.settings();
-    KeychainStore keys;
-    QString keyError;
-    if (preferences_.googleClientId.trimmed().isEmpty()) {
-        keys.remove(QStringLiteral("google-client-secret"), &keyError);
-    } else if (secretEdited && !secret.isEmpty()) {
-        if (!keys.write(QStringLiteral("google-client-secret"), secret, &keyError)) {
-            setStatus(keyError);
-        }
-    }
-    if (google_) {
-        google_->apply(preferences_);
-    }
     if (dialog.clearHistoryRequested()) {
         db_.clearPlayHistory();
     }
@@ -4254,15 +3910,7 @@ void MainWindow::setupSync()
     for (const DevicePlaylistRecord &playlist : db_.devicePlaylists(volume.volumeKey)) {
         selected.append(playlist.playlistId);
     }
-    auto localPlaylists = db_.playlists();
-    for (const Database::YoutubeLink &link : db_.youtubeLinks()) {
-        for (int i = localPlaylists.size() - 1; i >= 0; --i) {
-            if (localPlaylists.at(i).id == link.localPlaylistId) {
-                localPlaylists.removeAt(i);
-            }
-        }
-    }
-    DeviceSetupDialog dialog(device, localPlaylists, selected, volume.capacityBytes, this);
+    DeviceSetupDialog dialog(device, db_.playlists(), selected, volume.capacityBytes, this);
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
@@ -4270,8 +3918,7 @@ void MainWindow::setupSync()
     device.displayName = setup.displayName.isEmpty() ? volume.label : setup.displayName;
     device.reservedPercent = setup.reservedPercent;
     device.shuffleWhatSyncs = setup.shuffleWhatSyncs;
-    device.autoSync = true;
-    device.syncEntireLibrary = setup.syncEntireLibrary;
+    device.autoSync = setup.autoSync;
     storeVehicleProfile(device, setup.vehicle);
     device.mountHint = volume.mountPoint;
     db_.saveDevice(device);
@@ -4282,11 +3929,6 @@ void MainWindow::setupSync()
     db_.setDevicePlaylists(volume.volumeKey, ordered);
     updateSpaceLabel();
     loadPlaylistsIntoSyncList();
-    const auto tracks = savedSyncTracks(volume.volumeKey);
-    if (!tracks.isEmpty()) {
-        autoSynced_.insert(volume.volumeKey);
-        startSync(tracks);
-    }
 }
 
 void MainWindow::syncToFolder()
@@ -4946,81 +4588,6 @@ void MainWindow::refreshPlayTo()
     }
 }
 
-QDialog *makeAboutDialog(QWidget *parent)
-{
-    auto *dialog = new QDialog(parent);
-    dialog->setWindowTitle(QStringLiteral("About Linux Media Player"));
-    dialog->setMinimumWidth(520);
-    dialog->setSizeGripEnabled(false);
-
-    const qreal dpr = qMax(1.0, dialog->devicePixelRatioF());
-    constexpr int logical = 112;
-    const QPixmap source(QStringLiteral(":/brand/lmp-icon.png"));
-    QPixmap mark = source.scaled(qRound(logical * dpr), qRound(logical * dpr), Qt::KeepAspectRatio,
-                                 Qt::SmoothTransformation);
-    mark.setDevicePixelRatio(dpr);
-    auto *icon = new QLabel(dialog);
-    icon->setPixmap(mark);
-    icon->setFixedSize(logical, logical);
-    icon->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
-    icon->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-
-    QString version = QCoreApplication::applicationVersion();
-    if (version.isEmpty()) {
-        version = QStringLiteral(LMP_VERSION);
-    }
-    auto *title = new QLabel(QStringLiteral("Linux Media Player"), dialog);
-    QFont titleFont = title->font();
-    titleFont.setBold(true);
-    if (titleFont.pointSizeF() > 0) {
-        titleFont.setPointSizeF(titleFont.pointSizeF() + 4);
-    }
-    title->setFont(titleFont);
-    title->setWordWrap(false);
-
-    auto *versionLabel = new QLabel(QStringLiteral("Version %1").arg(version), dialog);
-    versionLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-
-    auto *description = new QLabel(QStringLiteral("A classic-style desktop music and video player for Linux."), dialog);
-    description->setWordWrap(true);
-    description->setMinimumWidth(360);
-
-    auto *copyright = new QLabel(QStringLiteral("Copyright Zwiegnet"), dialog);
-    auto *links = new QLabel(dialog);
-    links->setTextFormat(Qt::RichText);
-    links->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    links->setOpenExternalLinks(true);
-    links->setText(QStringLiteral(
-        "<a href=\"https://github.com/azwieg103/lmp\">github.com/azwieg103/lmp</a>"
-        "&nbsp;&nbsp;&nbsp;"
-        "<a href=\"https://zwiegnet.com\">zwiegnet.com</a>"));
-
-    auto *column = new QVBoxLayout;
-    column->setSpacing(6);
-    column->addWidget(title);
-    column->addWidget(versionLabel);
-    column->addSpacing(4);
-    column->addWidget(description);
-    column->addWidget(copyright);
-    column->addWidget(links);
-    column->addStretch(1);
-
-    auto *row = new QHBoxLayout;
-    row->setSpacing(18);
-    row->addWidget(icon, 0, Qt::AlignTop);
-    row->addLayout(column, 1);
-
-    auto *layout = new QVBoxLayout(dialog);
-    layout->setContentsMargins(20, 18, 20, 12);
-    layout->setSizeConstraint(QLayout::SetMinimumSize);
-    layout->addLayout(row);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
-    layout->addWidget(buttons);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::accept);
-    dialog->setWindowIcon(QIcon(mark));
-    return dialog;
-}
-
 QPixmap MainWindow::documentationShot(const QString &view)
 {
     const QByteArray sampleDir = qgetenv("LMP_SAMPLE_DIR");
@@ -5052,15 +4619,6 @@ QPixmap MainWindow::documentationShot(const QString &view)
         }
         rebuildLibraryTree();
     }
-    if (view == QLatin1String("youtube")) {
-        playYoutubeEntry(QStringLiteral("M7lc1UVf-VE"), QStringLiteral("YouTube API Demo"),
-                         QStringLiteral("Google Developers"));
-        for (int i = 0; i < 80; ++i) {
-            QApplication::processEvents();
-            QThread::msleep(100);
-        }
-        return grab();
-    }
     if (view == QLatin1String("now-playing")) {
         showNowPlaying();
         if (nowPlaying_) {
@@ -5089,16 +4647,6 @@ QPixmap MainWindow::documentationShot(const QString &view)
         QApplication::processEvents();
         return grab();
     }
-    if (view == QLatin1String("about")) {
-        QDialog *dialog = makeAboutDialog(this);
-        dialog->show();
-        dialog->adjustSize();
-        QApplication::processEvents();
-        const QPixmap shot = dialog->grab();
-        dialog->close();
-        dialog->deleteLater();
-        return shot;
-    }
     if (view == QLatin1String("options")) {
         QStringList folders;
         for (const Database::Folder &folder : db_.folders()) {
@@ -5106,14 +4654,6 @@ QPixmap MainWindow::documentationShot(const QString &view)
         }
         OptionsDialog dialog(preferences_, folders, this);
         dialog.show();
-        if (auto *tabs = dialog.findChild<QTabWidget *>()) {
-            for (int i = 0; i < tabs->count(); ++i) {
-                if (tabs->tabText(i) == QLatin1String("Google Account")) {
-                    tabs->setCurrentIndex(i);
-                }
-            }
-        }
-        dialog.adjustSize();
         QApplication::processEvents();
         const QPixmap shot = dialog.grab();
         dialog.close();
@@ -5126,9 +4666,39 @@ QPixmap MainWindow::documentationShot(const QString &view)
 
 void MainWindow::about()
 {
-    QDialog *dialog = makeAboutDialog(this);
-    dialog->exec();
-    delete dialog;
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("About Linux Media Player"));
+    const qreal dpr = qMax(1.0, dialog.devicePixelRatioF());
+    constexpr int logical = 112;
+    const QPixmap source(QStringLiteral(":/brand/lmp-icon.png"));
+    QPixmap mark = source.scaled(qRound(logical * dpr), qRound(logical * dpr), Qt::KeepAspectRatio,
+                                 Qt::SmoothTransformation);
+    mark.setDevicePixelRatio(dpr);
+    auto *icon = new QLabel(&dialog);
+    icon->setFixedSize(logical, logical);
+    icon->setAlignment(Qt::AlignCenter);
+    icon->setPixmap(mark);
+    QString version = QCoreApplication::applicationVersion();
+    if (version.isEmpty()) {
+        version = QStringLiteral(LMP_VERSION);
+    }
+    auto *text = new QLabel(QStringLiteral("Linux Media Player %1\n\nA Windows Media Player style music player from Zwiegnet "
+                                           "for AlmaLinux / Enterprise Linux 10.\n\nQt 6, GStreamer, TagLib, and SQLite.\n\n"
+                                           "https://zwiegnet.com")
+                                .arg(version),
+                            &dialog);
+    text->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    text->setWordWrap(true);
+    auto *row = new QHBoxLayout;
+    row->addWidget(icon, 0, Qt::AlignTop);
+    row->addWidget(text, 1);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addLayout(row);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, &dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    dialog.setWindowIcon(QIcon(mark));
+    dialog.exec();
 }
 
 void MainWindow::help()
@@ -5318,9 +4888,8 @@ void MainWindow::toggleVideoFullScreen()
         left->hide();
     }
     if (QWidget *right = mainSplitter_->widget(2)) {
-        right->show();
+        right->hide();
     }
-    fitMiniPlayer();
     showFullScreen();
     videoFullscreen_ = true;
     positionVideoOverlay();
@@ -5431,7 +5000,7 @@ void MainWindow::refreshCover()
         pixmap.load(path);
     }
     paintLabel(libraryCover_, pixmap);
-    if (!youtubeActive_ && queuePos_ >= 0 && queuePos_ < order_.size()) {
+    if (queuePos_ >= 0 && queuePos_ < order_.size()) {
         const QString playing = artForTrack(db_.track(queue_.at(order_.at(queuePos_)).trackId));
         QPixmap side;
         if (!playing.isEmpty()) {

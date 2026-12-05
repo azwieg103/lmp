@@ -57,7 +57,7 @@ struct ManifestLoad {
 };
 
 // Limits that car head units actually index. Zero on a numeric field means no cap.
-// The Typical preset matches the units that fail a full music stick: 255 files in a
+// The Typical preset matches the units that fail a plain WMP stick: 255 files in a
 // folder, a few hundred folders, a couple of thousand tracks, eight levels, and
 // short names. FAT32 is the filesystem those units read; the profile does not
 // reformat the drive.

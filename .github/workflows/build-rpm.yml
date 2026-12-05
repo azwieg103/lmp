@@ -37,16 +37,15 @@ jobs:
     steps:
       - name: Install build requirements
         run: |
-          dnf -y install dnf-plugins-core epel-release
+          dnf -y install dnf-plugins-core
           dnf config-manager --set-enabled crb
           dnf -y install \
             gcc gcc-c++ make cmake pkgconf-pkg-config \
             qt6-qtbase-devel \
             gstreamer1-devel gstreamer1-plugins-base-devel \
             gstreamer1-plugins-base gstreamer1-plugins-good \
-            taglib-devel desktop-file-utils qtkeychain-qt6-devel qtkeychain-qt6 \
-            qt6-qtwebengine-devel qt6-qtwebengine \
-            rpm-build git python3 patchelf cpio binutils \
+            taglib-devel desktop-file-utils \
+            rpm-build git python3 \
             tar gzip findutils sed grep
           dnf clean all
 
@@ -110,8 +109,6 @@ jobs:
           ./scripts/build-rpm.sh
         env:
           RPM_RELEASE: ${{ steps.release.outputs.release }}
-          LMP_GOOGLE_CLIENT_ID: ${{ secrets.LMP_GOOGLE_CLIENT_ID }}
-          LMP_GOOGLE_CLIENT_SECRET: ${{ secrets.LMP_GOOGLE_CLIENT_SECRET }}
 
       - name: Confirm this is still the latest main build
         if: success()

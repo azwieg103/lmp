@@ -1,13 +1,13 @@
 # Linux Media Player
 
-Linux Media Player (LMP) is a classic-style desktop music and video player for AlmaLinux 10 and the rest of the Enterprise Linux 10 family. The window is a library: a classic menu bar, a navigation pane, a track list, Play / Burn / Sync tabs, and a playback bar. USB sync keeps the on-device folders, the playlist files, and the rule that a later sync copies only what changed and removes what is no longer in the sync set.
+Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest of the Enterprise Linux 10 family. The window follows the Windows Media Player 11/12 library: a classic menu bar, a navigation pane, a track list, Play / Burn / Sync tabs, and a playback bar. The part that has to match Windows Media Player is USB sync: the on-device folders, the playlist files, and the rule that a later sync copies only what changed and removes what is no longer in the sync set.
 
 **No warranty or support is provided.** Packages from this repository are supplied as-is.
 
-Current release **1.4.1** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
+Current release **1.2.10** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
 
 ```bash
-sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.4.1-ZWIEGNET.1.el10/lmp-1.4.1-ZWIEGNET.1.el10.x86_64.rpm
+sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.2.10-ZWIEGNET.1.el10/lmp-1.2.10-ZWIEGNET.1.el10.x86_64.rpm
 ```
 
 ![Linux Media Player library](docs/lmp-library.png)
@@ -18,11 +18,7 @@ The volume slider runs from 0 to 200 percent (100, 125, 150, or 200 in Options).
 
 ## Changelog
 
-- **1.4.1** — YouTube still plays in the center with the official player. That runtime is inside the RPM, so installing Linux Media Player uses BaseOS, AppStream, and CRB.
-- **1.4.0** — YouTube sync is one way, from YouTube into the library. Those videos play in the center with the official YouTube player. The right pane shows the thumbnail, title, and channel. Google Photos is gone.
-- **1.3.1** — Sign in with Google from the browser. The package can include the desktop OAuth client, so there is no client ID to paste. The playing video is drawn in the center and in Now Playing from the same frames. The About window stays readable at high display scaling.
-- **1.3.0** — Two-way YouTube playlist sync, and a stream-only Google Photos viewer. YouTube videos stay on YouTube. Photos you pick are shown in memory and are not saved.
-- **1.2.10** — Video with a picture stream is drawn in the center instead of the album-art panel, with a thumbnail in Now Playing. The 10-second skip buttons fit their labels. The launcher icon is `com.zwiegnet.lmp`.
+- **1.2.10** — Video with a picture stream is drawn in the center instead of the album-art panel, with a thumbnail in Now Playing. The 10-second skip buttons fit their labels.
 - **1.2.9** — Volume to 200 percent with a soft limiter, and library video in the center with full-screen transport.
 - **1.2.8** — Fixed three-pane layout: navigation tree, center visualization or list, Now Playing on the right. Current logo in About and notifications.
 - **1.2.7** — Transport, seek bubble, and playlist create/delete/dedupe in the Now Playing pane.
@@ -37,11 +33,9 @@ On a Wayland session the package requires `qt6-qtwayland`, so the window is a na
 
 ![Options](docs/lmp-options.png)
 
-![About Linux Media Player](docs/lmp-about.png)
-
 ## Toolkit
 
-LMP uses **Qt 6 Widgets**, **GStreamer 1**, **TagLib**, and **SQLite**. YouTube playback also uses Qt WebEngine, which the RPM installs under `/usr/lib64/lmp` next to `QtWebEngineProcess`, its resources, and its locales. That copy follows the Qt 6 version in AppStream.
+LMP uses **Qt 6 Widgets**, **GStreamer 1**, **TagLib**, and **SQLite**.
 
 AlmaLinux 10 ships these in AppStream, with TagLib's development files in CRB:
 
@@ -52,7 +46,7 @@ AlmaLinux 10 ships these in AppStream, with TagLib's development files in CRB:
 | TagLib 1.13 | `taglib`, `taglib-devel` (CRB) | Artist, album, album artist, genre, year, track, disc, and embedded art |
 | SQLite | through Qt's `QSQLITE` driver | Library database |
 
-GTK 4 would also be packaged, but a classic menu bar, tree, and table is a closer fit for Qt Widgets than for a libadwaita layout. Qt Multimedia is not required; playback talks to GStreamer `playbin` directly, which is the plugin set already used by the EL desktop. Now Playing does not attach glimagesink, xvimagesink, or a Qt video sink. If that window cannot be created, or the stream errors, LMP logs the failure and keeps the album-art visualizer on screen.
+GTK 4 would also be packaged, but a Windows Media Player style menu bar, tree, and table is a closer fit for Qt Widgets than for a libadwaita layout. Qt Multimedia is not required; playback talks to GStreamer `playbin` directly, which is the plugin set already used by the EL desktop. Now Playing does not attach glimagesink, xvimagesink, or a Qt video sink. If that window cannot be created, or the stream errors, LMP logs the failure and keeps the album-art visualizer on screen.
 
 WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). AAC (M4A) and WMA audio decoding need a decoder element such as one from `gstreamer1-plugins-bad-free` or a GStreamer libav plugin, when that package is available. Check with `gst-inspect-1.0 mpg123audiodec`, `avdec_aac`, or `avdec_wmav2`.
 
@@ -67,7 +61,7 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 - **File → New playlist** (and the + beside Playlists) saves a `.wpl` in `/data/Music/Playlists` when that folder can be created, otherwise `~/Music/Playlists`. That folder is part of the library scan. Rename, drag to reorder, and add or remove tracks, and the file is written again. **Delete playlist** moves only the playlist file to the Trash. **Tools → Find duplicate playlists** and **Remove duplicate entries** do the same. Music files are not deleted.
 - Playback controls: play/pause, stop, previous, next, seek, volume, mute, shuffle, and repeat (off, all, one).
 - **View → Visualizations** chooses Album art, Bars and Waves, or Alchemy. Bars and Waves is the default. See below.
-- Playlists: create, rename, reorder, delete, and add from the library. Import `.wpl`, `.m3u`, `.m3u8`, `.pls`, and `.zpl` (including drive-letter paths, backslash paths, and files found under the music folders). **Tools → Fix playlists** suggests matches and asks, with the desktop folder dialog, where the music lives now. Unresolved rows stay in the playlist. Music files are not deleted.
+- Playlists: create, rename, reorder, delete, and add from the library. Import `.wpl`, `.m3u`, `.m3u8`, `.pls`, and `.zpl` (including Windows paths and files found under the music folders). **Tools → Fix playlists** suggests matches and asks, with the desktop folder dialog, where the music lives now. Unresolved rows stay in the playlist. Music files are not deleted.
 - USB mass-storage sync, described below. A monitored folder, or the whole library, can be part of a device's sync set and is included again when new files appear.
 - Removing a song from the library or a playlist only changes the database. LMP does not delete files on this computer.
 - While LMP is open, **Stream → Turn on media streaming** shares the library read-only with DLNA TVs. See below.
@@ -75,9 +69,9 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 
 ## Sync behavior
 
-USB sync copies music into album folders on a removable drive, writes a playlist for each list, and remembers what it copied so the next sync can update or remove only those files. Playlist priority and "Shuffle what syncs" decide what fits when the drive is full.
+This is the Windows Media Player 11/12 mass-storage sync model, as documented by Microsoft's synchronization engine (`PercentSpaceReserved`, playlist priority, "Shuffle what syncs") and by the on-device layout WMP writes for a removable drive.
 
-### What the sync does
+### What matches Windows Media Player
 
 | Behavior | LMP |
 | --- | --- |
@@ -88,20 +82,20 @@ USB sync copies music into album folders on a removable drive, writes a playlist
 | Album artist fallback | Album artist, then artist, then `Unknown Artist`. Empty album becomes `Unknown Album` |
 | Track numbers | Present track numbers are zero-padded to at least two digits (`01 Song.mp3`). A missing track number is omitted (`Song.mp3`) |
 | Empty title | Source file name, then `Unknown Title` |
-| Invalid file name characters | `\ / : * ? " < > \|` and ASCII controls become `_`. Characters that are not valid in file names are replaced with an underscore |
-| Path cleanup | Trailing dots and spaces are removed. `.` and `..` cannot be path components. `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, and `LPT1`–`LPT9` gain a trailing `_` so the name is legal on FAT and NTFS |
+| Invalid file name characters | `\ / : * ? " < > \|` and ASCII controls become `_`. This is the Windows Media Player rule "characters that are not valid in file names are replaced with an underscore" |
+| Windows path cleanup | Trailing dots and spaces are removed. `.` and `..` cannot be path components. `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, and `LPT1`–`LPT9` gain a trailing `_` so the name is legal on FAT/NTFS |
 | Collisions | A second file that wants the same name becomes `01 Song (2).mp3`. Comparison is case-insensitive, as on FAT |
-| Playlists on the device | `Playlists/<name>.wpl`, playlist format 1.0, with paths relative to that folder (`..\Music\...`) and backslashes |
+| Playlists on the device | `Playlists/<name>.wpl`, Windows Media Playlist 1.0, with paths relative to that folder (`..\Music\...`) and backslashes |
 | Album art | `Folder.jpg` and `AlbumArtSmall.jpg` in the album folder when the track has embedded art and that file name is not already taken by something LMP does not manage |
 | Sync relationship | Only files LMP recorded are eligible for deletion. A file copied onto the stick by hand is left alone. If that file already occupies the target name, the synced copy is written beside it as ` (2)` |
 | Incremental sync | A managed file is copied again when its source size or modification time changed, when the tag-derived path changed (the old path is then removed), or when the file is missing from the device. Unchanged files are not copied again |
 | Removal | A managed file, playlist, or album-art file that is no longer in the sync set is deleted. Empty directories left behind are removed. The device root is not |
-| Reserve space | A percentage of capacity left free for other files. The slider is on **Set Up Sync** |
+| Reserve space | A percentage of capacity, the same quantity as `IWMPSyncDevice2` `PercentSpaceReserved`. The slider is on **Set Up Sync** |
 | Priority when the set does not fit | Lower priority number is synced first (the top of the list). Items that do not fit are skipped and later, smaller items can still be copied. Their status is **Will not fit** |
 | Shuffle what syncs | When the selection does not fit, membership is a random subset that fills the budget. When it does fit, everything is synced |
 | Progress | The Sync list shows **Synchronized to device**, **Removed from device**, **Will not fit**, **Exceeds vehicle limit**, or an error. The progress bar follows bytes copied. The status bar reports copied, unchanged, removed, skipped, and error counts, and any car-stereo warning |
 | PC is the master | Deleting a synced file on the device causes the next sync to copy it again, as long as it is still in the sync set |
-| Original bytes | USB storage accepts the source format, so LMP does not transcode. It copies the original file |
+| Original bytes | USB storage accepts the source format, so WMP does not transcode. LMP copies the original file |
 
 A manual **Start Sync** treats the Sync list as the whole desired set, in list order. One-off rows are labeled **Files you added**. An automatic sync uses only the playlists saved for that device, in the priority set in **Set Up Sync**. A track that appears in more than one of those playlists is stored once and is listed in each playlist file that included it and that fit.
 
@@ -109,47 +103,47 @@ The relationship file on the device is `WMPInfo.xml`, or `.LMPSync.xml` when tha
 
 ### Deliberate differences
 
-1. **Playlist files are always written.** A generic mass-storage sync often left the `.wpl` off the stick; people copied the playlist by hand and then found the paths still pointed at the computer. LMP writes `Playlists/<name>.wpl` with paths relative to that folder.
-2. **"Shuffle what syncs" only randomizes when the selection does not fit.** Some players replace the whole set with a new random one on every connection, even when the library would fit. LMP syncs the full set when it fits. When it does not, LMP picks a random subset. Files that remain in the set and have not changed are not copied again.
-3. **The relationship is `WMPInfo.xml` on the device.** LMP writes that file so a later sync can tell its files from files the user copied, including after the library database is new. Adopting a device that already has a different partnership id asks first, because the next sync can delete files that partnership managed.
-4. **Mass storage only.** LMP sees USB mass-storage mounts. Phones that speak MTP are not synced. **Tools → Sync to folder** adds a directory as a sync target.
-5. **No transcoding.** A USB flash drive accepts the original file, which is the case LMP implements. There is no converter.
-6. **UTF-8 names through the Linux mount.** udisks mounts vfat with UTF-8. On a modern stick those names round-trip; a stick mounted with a legacy code page will not.
-7. **Hyphens stay.** They are legal in file names. A report of a player "removing a hyphen" was the album tag differing from a folder name the user had typed. Characters that are illegal in a FAT or NTFS file name become `_`.
-8. **Path length.** Each component is limited to 127 characters, and the relative path is kept within 240 characters by shortening the file name. That stays inside the traditional 260-character path a FAT device still has to survive on older players and car stereos. The vehicle profile below can shorten names further.
-9. **Vehicle profile.** A stick filled with the normal album layout often will not index in a head unit. LMP's vehicle profile is an extra mode on top of the same relationship rules, not a different sync engine.
+1. **Playlist files are always written.** Windows Media Player's generic USB mass-storage provider often did not copy the `.wpl` onto the stick; people copied the playlist by hand and then found the paths still pointed at the PC. LMP writes `Playlists/<name>.wpl` with paths relative to that folder, which is the layout those workarounds were aiming at and the layout this project requires.
+2. **"Shuffle what syncs" only randomizes when the selection does not fit.** Windows Media Player's help text says that with the box checked, every connection removes the previous set and adds a new random one, even when the library would fit. LMP syncs the full set when it fits. When it does not, LMP picks a random subset. Files that remain in the set and have not changed are not copied again.
+3. **The relationship is `WMPInfo.xml` on the device.** Windows Media Player keeps the partnership in its own library (`CurrentDatabase_*.wmdb` under the user's Local AppData) and does not publish a portable manifest. LMP writes `WMPInfo.xml` so a later sync can tell its files from files the user copied, including after the library database is new. Adopting a device that already has a different partnership id asks first, because the next sync can delete files that partnership managed.
+4. **Mass storage only.** Windows Media Player also syncs MTP phones and players through Windows Portable Devices. LMP sees USB mass-storage mounts. **Tools → Sync to folder** adds a directory as a sync target; Windows Media Player has no equivalent.
+5. **No transcoding.** Device profiles in Windows Media Player can transcode to a bitrate and codec the device accepts. A USB flash drive accepts the original file, which is the case LMP implements. There is no converter.
+6. **UTF-8 names through the Linux mount.** udisks mounts vfat with UTF-8. Windows Media Player writes names through the Windows FAT driver. On a modern stick those names round-trip; a stick mounted with a legacy code page will not.
+7. **Hyphens stay.** They are legal in file names. A report of Windows Media Player "removing a hyphen" was the album tag differing from a folder name the user had typed. Characters that are illegal in a Windows file name become `_`.
+8. **Path length.** Each component is limited to 127 characters, and the relative path is kept within 240 characters by shortening the file name. That stays inside the traditional 260-character path a FAT device still has to survive on older Windows and car stereos. Windows Media Player itself will use a longer name when the filesystem allows it. The vehicle profile below can shorten names further.
+9. **Vehicle profile.** Windows Media Player has no car-stereo layout. A stick it filled often will not index in a head unit. LMP's vehicle profile is an extra mode on top of the same relationship rules, not a different sync engine.
 
 ## Vehicle / car stereo compatibility
 
-Many head units fail a full music stick with "max index", "too many files", or a silent empty library. The limits that show up in owner manuals and in the units that actually fail are:
+Many head units fail a Windows Media Player stick with "max index", "too many files", or a silent empty library. The limits that show up in owner manuals and in the units that actually fail are:
 
 | Limit | What fails in the car | What LMP uses |
 | --- | --- | --- |
 | Files in one folder | 255 is the usual ceiling (Pioneer and a lot of older Ford and Japanese units). A long filename takes more than one FAT directory slot, so the real file count is lower than 255. | **255** per folder. A larger album is split into `Album`, `Album (2)`, and so on. |
 | Folders on the volume | 255 and 999 are both common. | **512** on the Typical preset, **255** on Strict, **999** on Large. |
 | Tracks on the volume | 255 (very old), **999** (older Honda, Toyota, and cheap units), **2500** (some GM), **9999** (many Kenwood, Alpine, and JVC). | **2500** Typical, **999** Strict, **9999** Large. |
-| Folder depth | Often 8. The normal layout `Music/Artist/Album/file` is only 4 and usually fits. | **8** Typical. Strict uses **3**, which flattens the artist and album into one folder. |
+| Folder depth | Often 8. The WMP layout `Music/Artist/Album/file` is only 4 and usually fits. | **8** Typical. Strict uses **3**, which flattens the artist and album into one folder. |
 | File name length | The filesystem allows 255. Many radios only display or accept 32 or 64. | **64** Typical, **32** Strict. |
 | Filesystem | FAT32 is the one older units read. exFAT and NTFS are a frequent reason a stick that works on the PC is invisible in the car. | LMP does not reformat the drive. Use FAT32 for the car. |
 | Non-audio files | Playlists, `Folder.jpg`, `AlbumArtSmall.jpg`, `WMPInfo.xml`, and `desktop.ini` all count toward the index, and some units try to "play" them. | The vehicle profile skips playlists and artwork. The relationship file is `.LMPSync.xml`, and on a FAT filesystem LMP also sets the hidden attribute. |
 | Playback order | The radio walks the FAT directory in the order entries were created, not alphabetical order. | Audio files are copied in artist / album / track order, then each folder is rewritten in that order so a FAT directory matches playback. |
 
-Turn it on per device in **Set Up Sync → Vehicle / car stereo compatibility**. The checkbox is off until you enable it, so a phone or a drive you only use on the computer keeps the normal album layout. The three presets fill the limits above; Custom accepts any of them, and **No limit** (0) lifts a single cap. When the selection still does not fit, the extra tracks are not copied. Their sync status is **Exceeds vehicle limit**, and the status bar plus a warning say how many were left off and which cap they hit. That is deliberate: writing the overflow produces a stick the car cannot index.
+Turn it on per device in **Set Up Sync → Vehicle / car stereo compatibility**. The checkbox is off until you enable it, so a phone or a drive you only use on the PC keeps the normal Windows Media Player layout. The three presets fill the limits above; Custom accepts any of them, and **No limit** (0) lifts a single cap. When the selection still does not fit, the extra tracks are not copied. Their sync status is **Exceeds vehicle limit**, and the status bar plus a warning say how many were left off and which cap they hit. That is deliberate: writing the overflow produces a stick the car cannot index.
 
-Right-click a folder under **Library → Folders**, or choose **Tools → Sync entire library**, to put that music in the device's sync set. The same album layout is used, and an enabled vehicle profile still applies its caps. The choice is stored with the device, so a later sync — including the one after a library scan while that device is selected — copies files added to the folder and removes device copies that are no longer in the set. **Stop syncing this folder** or **Stop syncing entire library** takes the music back out of the set. None of these actions delete the files on the computer. **Remove from library** only drops the database row.
+Right-click a folder under **Library → Folders**, or choose **Tools → Sync entire library**, to put that music in the device's sync set. The same Windows Media Player layout is used, and an enabled vehicle profile still applies its caps. The choice is stored with the device, so a later sync — including the one after a library scan while that device is selected — copies files added to the folder and removes device copies that are no longer in the set. **Stop syncing this folder** or **Stop syncing entire library** takes the music back out of the set. None of these actions delete the files on the computer. **Remove from library** only drops the database row.
 
 With the profile off, the relationship file remains `WMPInfo.xml`. With it on, LMP reads either name and writes `.LMPSync.xml`.
 
 ## Now Playing
 
-Now Playing is the graphics window: visualizations such as Bars and Waves and Alchemy, or album art when the visualization is turned off. That picture is in the center of the window. While a video plays, the same frames are drawn there and in the Now Playing pane on the right.
+Windows Media Player's Now Playing view is the graphics window: visualizations such as Bars and Waves and Alchemy, or album art when the visualization is turned off. LMP does the same thing in the center of the window.
 
 Choosing something in the navigation tree shows it in the center and leaves playback running. **View → Visualization** opens the graphics window again.
 
 | View → Visualizations | What you see |
 | --- | --- |
 | Album art | The cover for the current track, centered. This is visualization off. |
-| Bars and Waves | Vertical bars and a moving wave. This is the default. |
+| Bars and Waves | Vertical bars and a moving wave. This is the default, in the same role as Windows Media Player's Bars and Waves. |
 | Alchemy | Soft blobs that rise with the music, in the role of Alchemy. |
 
 The picture is driven by GStreamer's `spectrum` element from `gstreamer1-plugins-good`, which the package already requires. Each band arrives in decibels and is drawn in the player blue (`#0e3a78`, `#1e6fd4`) with the Zwiegnet green (`#11E365`) on the bar caps and the louder Alchemy blobs. goom and libvisual are not used: goom paints its own palette, and libvisual is not a standard Enterprise Linux 10 package. If `spectrum` is missing, playback continues and Now Playing stays on album art or a quiet field.
@@ -158,7 +152,7 @@ The choice is saved as `visualization` in `lmp.conf` (`0` album art, `1` Bars an
 
 ## Media streaming
 
-**Stream → Turn on media streaming** and **Play To** publish the library to DLNA renderers. The server is built on Qt Network, which the package already requires.
+Windows Media Player's **Stream → Turn on media streaming** and **Play To** publish the library to DLNA renderers. LMP does the same with a small server built on Qt Network, which the package already requires.
 
 gupnp and gupnp-av are a GLib stack. They are not part of the AlmaLinux 10 base or CRB set this RPM is built from, and they would add a second HTTP and SSDP implementation. Qt Network is already linked for album-art downloads, so the server stays inside that stack and only implements the read-only pieces a TV needs: SSDP discovery, a MediaServer device, ContentDirectory browse, ConnectionManager, and HTTP GET of tracks and album art. Actions that create, delete, or import media are rejected. The process never opens a library file for writing.
 
@@ -183,7 +177,7 @@ Browse containers are All Music, Artist, Album, Genre, and Playlists.
 
 ## Album artwork
 
-**Find album info** and **Update album info** look up the release and its cover. LMP uses two open services:
+Windows Media Player's **Find album info** and **Update album info** asked Microsoft's online database for the release and its cover. LMP uses two open services instead:
 
 - [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API) to find a release from the album artist and album title.
 - The [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) `front-500` image for that release.
@@ -201,27 +195,17 @@ Writing the files:
 | When | What is written |
 | --- | --- |
 | Startup scan, or **Update missing album art** | Cache and the library only. A missing year can be filled from the MusicBrainz release date. Your music files are not changed. |
-| **Find album info** or **Update album art** on one album | Cache, the library, and `Folder.jpg` plus `AlbumArtSmall.jpg` in each directory that holds that album's files. `AlbumArtSmall.jpg` is a 200-pixel JPEG of the same picture. |
+| **Find album info** or **Update album art** on one album | Cache, the library, and `Folder.jpg` plus `AlbumArtSmall.jpg` in each directory that holds that album's files. Windows Media Player wrote those two names when it applied album info. `AlbumArtSmall.jpg` is a 200-pixel JPEG; WMP's copy was a small thumbnail of the same picture. |
 | USB sync | `Folder.jpg` and `AlbumArtSmall.jpg` in the on-device album folder, from whatever art the library has (embedded or downloaded). That is the same pair the sync already wrote. |
 
 Corrected titles, artists, album names, numbers, year, and genre are stored in the library database. The values that were there before the first correction are kept so **Review album info** can revert a track. The music file is rewritten only when **Write corrected tags back to the music file** is checked. That box is off by default. LMP never deletes the file. If `fpcalc` from the `chromaprint` package is installed and an AcoustID client key is set (Options, or `LMP_ACOUSTID_CLIENT`), a fingerprint can raise or lower the confidence. AlmaLinux 10 does not require that package; the MusicBrainz duration match works without it.
 
-## Google account
-
-Options → Google Account is a browser sign-in. Turn on **YouTube playlists** and click **Sign in with Google**. The system browser opens. Approve read-only access, then return to Linux Media Player. The page shows the account email. **Sign out** clears it. The refresh token stays in KWallet or GNOME Keyring. A sign-in saved by an older release is dropped once, and LMP asks you to sign in again, because the permission is now read-only.
-
-The published package carries the project's OAuth desktop client, so you do not paste a client ID or secret. A build that was made without that client says so on this page. **Advanced** is collapsed. Open it only to use a different desktop client of your own. Clear the client ID there to return to the built-in client. Sign-in still uses PKCE and a `http://127.0.0.1` redirect.
-
-**Tools → Sync from YouTube now** copies the YouTube playlists you tick. **Sync from YouTube when Linux Media Player starts** repeats that copy without asking. Each one becomes a playlist named `YouTube - <name>`, saved as an `.m3u8` under the playlist folder (normally `/data/Music/Playlists` when that directory can be written, otherwise `~/Music/Playlists`). Each line is `https://www.youtube.com/watch?v=` plus the video ID, with the title and channel in `#EXTINF`. The next sync adds videos that appeared, drops videos that were removed on YouTube, and keeps YouTube's order. Playlists you made in LMP are not changed, and nothing is uploaded.
-
-Double-click a YouTube row to play it in the center. The official YouTube player starts then, not when the window opens, and the video is not downloaded. Play, pause, stop, previous, next, the 10-second skips, the seek bar, and volume all drive that player. Volume for a YouTube video stops at 100 percent, which is the player's own limit. The right Now Playing box shows the thumbnail, title, and channel. If the owner has blocked playback in another app, the center says so and offers **Open on YouTube**. Listing playlists uses the daily YouTube quota. When it is gone, sync stops with “YouTube quota reached, resume tomorrow.”
-
 ## What is not implemented
 
 - Optical disc burning. The Burn tab keeps and exports a list; **Start Burn** says burning is not available.
-- MTP phones and players.
+- MTP / Windows Portable Devices phones and players.
 - Transcoding.
-- Auto playlists, skins, and an online media guide. Now Playing is drawn by LMP from spectrum data. CD ripping and the Pictures and Videos libraries are included.
+- Auto playlists, skins, and the online media guide. Windows Media Player's goom-style plugins are not embedded; Now Playing is drawn by LMP from spectrum data. CD ripping and the Pictures and Videos libraries are included.
 - Playback of a format whose GStreamer decoder is not installed. The error from GStreamer is shown in the status bar.
 
 ## Build from source
@@ -232,49 +216,31 @@ On AlmaLinux 10, enable CRB (TagLib's headers live there) and install the toolch
 sudo dnf install dnf-plugins-core
 sudo dnf config-manager --set-enabled crb
 sudo dnf install gcc-c++ make cmake pkgconf-pkg-config \
-  qt6-qtbase-devel qt6-qtwebengine-devel gstreamer1-devel gstreamer1-plugins-base-devel \
-  gstreamer1-plugins-base gstreamer1-plugins-good taglib-devel qtkeychain-qt6-devel
+  qt6-qtbase-devel gstreamer1-devel gstreamer1-plugins-base-devel \
+  gstreamer1-plugins-base gstreamer1-plugins-good taglib-devel
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
 sudo cmake --install build
 ```
 
-A from-source build of the YouTube player also needs the Qt 6.10 WebEngine and Qt Keychain headers that the RPM workflow installs while it builds. The published RPM copies that WebEngine runtime into `/usr/lib64/lmp`, so installing the package uses BaseOS, AppStream, and CRB.
-
 Runtime packages for playback are `qt6-qtbase`, `qt6-qtbase-gui`, `gstreamer1`, `gstreamer1-plugins-base`, and `gstreamer1-plugins-good`. `udisks2` is used by **Eject**.
 
-A local build on another distribution needs the same libraries (Qt 6.4 or newer, GStreamer 1, TagLib 1.13). The unit tests do not need a display or a sound device. A local build has no built-in Google client unless you pass `-DLMP_GOOGLE_CLIENT_ID` and `-DLMP_GOOGLE_CLIENT_SECRET`. Do not commit those values.
-
-## Google client for maintainers
-
-Users of the published RPM click **Sign in with Google**. The client ID and secret are injected when GitHub Actions builds the RPM. They are not in this repository. Do this once:
-
-1. Open [Google Cloud Console](https://console.cloud.google.com/) and create or select a project, for example `Linux Media Player`.
-2. **APIs & Services → Library**. Enable **YouTube Data API v3**.
-3. **APIs & Services → OAuth consent screen**. Choose **External**. Set the app name to `Linux Media Player`, and set the user support email and developer contact to your address. If Google asks for an app home page, use `https://github.com/azwieg103/lmp`.
-4. Add these scopes: `openid`, `email` (`https://www.googleapis.com/auth/userinfo.email`), and `https://www.googleapis.com/auth/youtube.readonly`.
-5. Add every Google account that should sign in as a **test user**. While the consent screen stays in **Testing**, only those accounts can sign in, and their refresh tokens expire after 7 days, so they sign in again. The YouTube scope is restricted. Publishing the app to everyone needs Google's OAuth verification. Testing plus test users is the setup that works before that review.
-6. **APIs & Services → Credentials → Create credentials → OAuth client ID**. Application type: **Desktop app**. Name: `Linux Media Player`. Create it and copy the client ID and client secret. A desktop client does not need a redirect URI. Linux Media Player uses PKCE and `http://127.0.0.1:<port>/`.
-7. On GitHub, open this repository's **Settings → Secrets and variables → Actions** and add two repository secrets: `LMP_GOOGLE_CLIENT_ID` and `LMP_GOOGLE_CLIENT_SECRET`. Do not commit either value. The next RPM build on `main` passes them into CMake. A build without the secrets still succeeds; that package shows the "no built-in Google sign-in client" message and can use **Advanced**.
-
-Google treats a desktop client secret as non-confidential. It still stays out of git and is compiled into the package at build time.
+A local build on another distribution needs the same libraries (Qt 6.4 or newer, GStreamer 1, TagLib 1.13). The unit tests do not need a display or a sound device.
 
 ## RPM build and install
 
 Releases are AlmaLinux 10 RPMs, using the same layout as the GnuCOBOL packages in `azwieg103/gnucobol`: the spec is in `packaging/`, `scripts/build-rpm.sh` drives `rpmbuild`, and `.github/workflows/build-rpm.yml` builds in an `almalinux:10` container. The release field is `ZWIEGNET.N.el10`. A local build uses `ZWIEGNET.1.el10`. The workflow reads published GitHub releases and picks the next `N` for that version. There is no separate upstream snapshot; this repository is the source.
 
 ```bash
-sudo dnf install dnf-plugins-core
-sudo dnf config-manager --set-enabled crb
 sudo dnf install gcc-c++ make cmake pkgconf-pkg-config rpm-build \
-  qt6-qtbase-devel qt6-qtwebengine-devel gstreamer1-devel gstreamer1-plugins-base-devel \
-  taglib-devel desktop-file-utils qtkeychain-qt6-devel patchelf
+  qt6-qtbase-devel gstreamer1-devel gstreamer1-plugins-base-devel \
+  taglib-devel desktop-file-utils
+# taglib-devel is in CRB:
+sudo dnf config-manager --set-enabled crb
 bash scripts/build-rpm.sh
 sudo dnf install dist/lmp-[0-9]*.x86_64.rpm
 ```
-
-The workflow builds in an AlmaLinux 10 container and, while it builds, installs the Qt WebEngine and Qt Keychain packages whose files are copied into the RPM. The installed package does not ask for those packages. `taglib-devel` is in CRB.
 
 The binary RPM is named:
 
@@ -282,15 +248,15 @@ The binary RPM is named:
 lmp-<version>-ZWIEGNET.<N>.el10.x86_64.rpm
 ```
 
-Current version: **1.4.1**.
+Current version: **1.2.10**.
 
 ```bash
-sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.4.1-ZWIEGNET.1.el10/lmp-1.4.1-ZWIEGNET.1.el10.x86_64.rpm
+sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.2.10-ZWIEGNET.1.el10/lmp-1.2.10-ZWIEGNET.1.el10.x86_64.rpm
 ```
 
-For this version that is `lmp-1.4.1-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of the same version become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
+For this version that is `lmp-1.2.10-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of the same version become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
 
-The installed files are `/usr/bin/lmp`, `/usr/lib64/lmp` (the private Qt WebEngine runtime), `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon. License notices for that runtime are under `/usr/share/licenses/lmp/third-party`.
+The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon.
 
 ## Tests
 

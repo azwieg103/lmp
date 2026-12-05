@@ -32,7 +32,6 @@ void setPlayFlags(GstElement *playbin, bool video)
     flags |= kAudio;
     flags &= ~kVis;
     flags &= ~kNativeVideo;
-    flags &= ~(1 << 7); // GST_PLAY_FLAG_DOWNLOAD would spool the stream into a file.
     g_object_set(playbin, "flags", flags, nullptr);
 }
 
@@ -258,9 +257,6 @@ struct PlaybackEngine::Impl {
     QStringList sinkNames;
     QString path;
     QString outputDevice;
-    bool remote = false;
-    QUrl streamUri;
-    QByteArray streamAuthorization;
     QTimer *fadeTimer = nullptr;
 };
 
@@ -284,8 +280,6 @@ PlaybackEngine::~PlaybackEngine()
     }
     delete impl_;
 }
-
-void attachStreamHeaders(void *playbin, void *source, void *engine);
 
 void PlaybackEngine::ensurePipeline()
 {
@@ -325,7 +319,6 @@ void PlaybackEngine::ensurePipeline()
     if (g_object_class_find_property(G_OBJECT_GET_CLASS(impl_->playbin), "gapless")) {
         g_object_set(impl_->playbin, "gapless", impl_->gapless, nullptr);
     }
-    g_signal_connect(impl_->playbin, "source-setup", G_CALLBACK(attachStreamHeaders), this);
     applyVolume();
     auto *busTimer = new QTimer(this);
     connect(busTimer, &QTimer::timeout, this, &PlaybackEngine::pollBus);
@@ -400,7 +393,7 @@ void PlaybackEngine::restartAudio()
             impl_->visualizerOn = assignElement(impl_->playbin, "audio-filter", visualizer);
         }
     }
-    const QByteArray uri = impl_->remote ? impl_->streamUri.toEncoded() : QUrl::fromLocalFile(impl_->path).toEncoded();
+    const QByteArray uri = QUrl::fromLocalFile(impl_->path).toEncoded();
     g_object_set(impl_->playbin, "uri", uri.constData(), nullptr);
     applyVolume();
     const GstStateChangeReturn result = gst_element_set_state(impl_->playbin, GST_STATE_PLAYING);
@@ -461,47 +454,8 @@ void PlaybackEngine::failOverAudio(const QString &text, const QString &source)
     emit errorOccurred(text + QStringLiteral(" Showing the visualizer instead."));
 }
 
-void attachStreamHeaders(void * /*playbin*/, void *source, void *engine)
-{
-    if (engine) {
-        static_cast<PlaybackEngine *>(engine)->configureStreamSource(source);
-    }
-}
-
-void PlaybackEngine::configureStreamSource(void *sourceElement)
-{
-    auto *source = static_cast<GstElement *>(sourceElement);
-    if (!source || impl_->streamAuthorization.isEmpty()) {
-        return;
-    }
-    if (!g_object_class_find_property(G_OBJECT_GET_CLASS(source), "extra-headers")) {
-        return;
-    }
-    const QByteArray value = QByteArray("Bearer ") + impl_->streamAuthorization;
-    GstStructure *headers = gst_structure_new("extra-headers", "Authorization", G_TYPE_STRING, value.constData(), nullptr);
-    if (!headers) {
-        return;
-    }
-    g_object_set(source, "extra-headers", headers, nullptr);
-    gst_structure_free(headers);
-}
-
-bool PlaybackEngine::httpSourceAcceptsAuthorization() const
-{
-    GstElement *source = gst_element_factory_make("souphttpsrc", nullptr);
-    if (!source) {
-        return false;
-    }
-    const bool ok = g_object_class_find_property(G_OBJECT_GET_CLASS(source), "extra-headers") != nullptr;
-    gst_object_unref(source);
-    return ok;
-}
-
 void PlaybackEngine::playFile(const QString &path)
 {
-    impl_->remote = false;
-    impl_->streamUri.clear();
-    impl_->streamAuthorization.clear();
     if (impl_->broken) {
         impl_->playbin = nullptr;
         impl_->ready = false;
@@ -557,9 +511,6 @@ void PlaybackEngine::playFile(const QString &path)
 
 void PlaybackEngine::playVideo(const QString &path)
 {
-    impl_->remote = false;
-    impl_->streamUri.clear();
-    impl_->streamAuthorization.clear();
     if (impl_->broken) {
         impl_->playbin = nullptr;
         impl_->ready = false;
@@ -580,41 +531,6 @@ void PlaybackEngine::playVideo(const QString &path)
     }
     if (!attachVideoSink()) {
         qWarning("appsink is unavailable, so video is not drawn into Now Playing. Audio continues.");
-    }
-    restartAudio();
-}
-
-void PlaybackEngine::playStream(const QUrl &url, const QByteArray &bearerToken, bool video)
-{
-    if (impl_->broken) {
-        impl_->playbin = nullptr;
-        impl_->ready = false;
-        impl_->broken = false;
-    }
-    impl_->remote = true;
-    impl_->streamUri = url;
-    impl_->streamAuthorization = bearerToken;
-    impl_->path = url.toString();
-    impl_->videoRetries = 0;
-    impl_->videoGaveUp = false;
-    impl_->visualizerDropped = false;
-    impl_->sinkCursor = 0;
-    ensurePipeline();
-    if (!impl_->playbin) {
-        return;
-    }
-    if (!impl_->sinkNames.isEmpty()) {
-        impl_->sinkCursor = 0;
-        attachAudioSink(impl_->playbin, impl_->sinkNames.at(0));
-    }
-    if (video) {
-        if (!attachVideoSink()) {
-            qWarning("appsink is unavailable, so video is not drawn into Now Playing. Audio continues.");
-        }
-    } else {
-        impl_->wantVideo = false;
-        acceptVideo_.store(false);
-        silenceVideo(impl_->playbin);
     }
     restartAudio();
 }

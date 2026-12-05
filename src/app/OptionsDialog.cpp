@@ -3,7 +3,6 @@
 #include "OptionsDialog.h"
 
 #include "CdRip.h"
-#include "GoogleCredentials.h"
 
 #include <QCheckBox>
 #include <QFile>
@@ -16,12 +15,9 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPlainTextEdit>
-#include <QFont>
 #include <QPushButton>
-#include <QSizePolicy>
 #include <QSpinBox>
 #include <QTabWidget>
-#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace lmp {
@@ -65,7 +61,6 @@ OptionsDialog::OptionsDialog(const Settings &settings, const QStringList &folder
     addPrivacy(tabs);
     addPerformance(tabs);
     addAdvanced(tabs);
-    addGoogle(tabs);
     folders_->addItems(folders);
     load(settings);
     auto *buttons = new QHBoxLayout;
@@ -143,13 +138,6 @@ void OptionsDialog::load(const Settings &settings)
     port_->setValue(settings.streamPort);
     logLevel_->setCurrentIndex(settings.logLevel);
     cachePath_->setText(settings.cachePath);
-    googleClientId_->setText(settings.googleClientId);
-    googleYouTube_->setChecked(settings.googleYouTube);
-    googleAuto_->setChecked(settings.googleYouTubeAuto);
-    googleMinutes_->setValue(settings.googleYouTubeMinutes);
-    googleLiked_->setChecked(settings.googleIncludeLiked);
-    googleAccount_->setText(settings.googleAccountLabel.isEmpty() ? QStringLiteral("Not signed in")
-                                                                  : settings.googleAccountLabel);
     raw_->setPlainText(settings.toIni());
 }
 
@@ -210,12 +198,6 @@ Settings OptionsDialog::collect() const
     settings.logLevel = logLevel_->currentIndex();
     settings.cachePath = cachePath_->text().trimmed();
     settings.theme = QStringLiteral("zwiegnet-blue");
-    settings.googleClientId = googleClientId_->text().trimmed();
-    settings.googleYouTube = googleYouTube_->isChecked();
-    settings.googleYouTubeAuto = googleAuto_->isChecked();
-    settings.googleYouTubeMinutes = googleMinutes_->value();
-    settings.googleIncludeLiked = googleLiked_->isChecked();
-    settings.googleAccountLabel = original_.googleAccountLabel;
     return settings;
 }
 
@@ -457,7 +439,7 @@ void OptionsDialog::addAppearance(QTabWidget *tabs)
     theme->addItem(QStringLiteral("Zwiegnet blue"));
     theme->setEnabled(false);
     form->addRow(QStringLiteral("Theme"), theme);
-    form->addRow(new QLabel(QStringLiteral("The window uses the player blue chrome (#0e3a78–#1e6fd4) and the "
+    form->addRow(new QLabel(QStringLiteral("The window uses the WMP blue chrome (#0e3a78–#1e6fd4) and the "
                                            "Zwiegnet green #11E365. Now Playing visualizations use the same colors. "
                                            "Choose the default visualization on the Player tab."),
                             this));
@@ -559,116 +541,6 @@ void OptionsDialog::addAdvanced(QTabWidget *tabs)
         original_ = parsed;
         load(parsed);
     });
-}
-
-void OptionsDialog::addGoogle(QTabWidget *tabs)
-{
-    QWidget *widget = page(tabs, QStringLiteral("Google Account"));
-    auto *layout = new QVBoxLayout(widget);
-    const bool builtIn = !QString::fromUtf8(kEmbeddedGoogleClientId).trimmed().isEmpty()
-        && !QString::fromUtf8(kEmbeddedGoogleClientSecret).trimmed().isEmpty();
-    auto *help = new QLabel(QStringLiteral(
-        "Turn on YouTube playlists, then click Sign in with Google. "
-        "Your browser opens so you can approve read-only access, and Linux Media Player comes back through a local address. "
-        "The refresh token stays in KWallet or GNOME Keyring. "
-        "Sync copies the YouTube playlists you choose into this library. "
-        "Nothing is uploaded, and your other playlists are left alone. "
-        "YouTube videos play in the window. The player volume for those videos stops at 100 percent."),
-                            widget);
-    help->setWordWrap(true);
-    layout->addWidget(help);
-    if (!builtIn) {
-        auto *missing = new QLabel(QStringLiteral(
-            "This build has no built-in Google sign-in client. "
-            "The published package is built with one. "
-            "To sign in from this build, open Advanced and enter your own desktop OAuth client."),
-                                   widget);
-        missing->setWordWrap(true);
-        layout->addWidget(missing);
-    }
-    auto *form = new QFormLayout;
-    googleAccount_ = new QLabel(QStringLiteral("Not signed in"), widget);
-    QFont accountFont = googleAccount_->font();
-    accountFont.setBold(true);
-    if (accountFont.pointSize() > 0) {
-        accountFont.setPointSize(accountFont.pointSize() + 1);
-    }
-    googleAccount_->setFont(accountFont);
-    googleAccount_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    googleYouTube_ = new QCheckBox(QStringLiteral("YouTube playlists"), widget);
-    googleAuto_ = new QCheckBox(QStringLiteral("Sync from YouTube when Linux Media Player starts"), widget);
-    googleMinutes_ = new QSpinBox(widget);
-    googleMinutes_->setRange(0, 1440);
-    googleMinutes_->setSuffix(QStringLiteral(" min"));
-    googleMinutes_->setSpecialValueText(QStringLiteral("startup only"));
-    googleLiked_ = new QCheckBox(QStringLiteral("Include Liked Music"), widget);
-    form->addRow(QStringLiteral("Account"), googleAccount_);
-    form->addRow(QString(), googleYouTube_);
-    form->addRow(QString(), googleAuto_);
-    form->addRow(QStringLiteral("Repeat every"), googleMinutes_);
-    form->addRow(QString(), googleLiked_);
-    layout->addLayout(form);
-    auto *signIn = new QPushButton(QStringLiteral("Sign in with Google"), widget);
-    signIn->setMinimumHeight(44);
-    signIn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    auto *signOut = new QPushButton(QStringLiteral("Sign out"), widget);
-    layout->addWidget(signIn);
-    layout->addWidget(signOut, 0, Qt::AlignLeft);
-    auto *advancedButton = new QToolButton(widget);
-    advancedButton->setText(QStringLiteral("Advanced"));
-    advancedButton->setCheckable(true);
-    advancedButton->setChecked(false);
-    advancedButton->setArrowType(Qt::RightArrow);
-    advancedButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    advancedButton->setAutoRaise(true);
-    auto *advanced = new QWidget(widget);
-    auto *advancedLayout = new QVBoxLayout(advanced);
-    advancedLayout->setContentsMargins(0, 0, 0, 0);
-    auto *advancedHelp = new QLabel(builtIn
-            ? QStringLiteral("Leave these blank to use the built-in Google client. "
-                             "Fill in both to use a different desktop OAuth client. "
-                             "Clear the client ID to return to the built-in client. "
-                             "A secret you type is stored in the keyring, not in the settings file.")
-            : QStringLiteral("Enter a desktop OAuth client ID and secret. "
-                             "The secret is stored in the keyring, not in the settings file."),
-        advanced);
-    advancedHelp->setWordWrap(true);
-    auto *advancedForm = new QFormLayout;
-    googleClientId_ = new QLineEdit(advanced);
-    googleSecret_ = new QLineEdit(advanced);
-    googleSecret_->setEchoMode(QLineEdit::Password);
-    googleClientId_->setPlaceholderText(builtIn ? QStringLiteral("Built-in client")
-                                                : QStringLiteral("Desktop client ID"));
-    googleSecret_->setPlaceholderText(builtIn ? QStringLiteral("Built-in client")
-                                              : QStringLiteral("Desktop client secret"));
-    advancedForm->addRow(QStringLiteral("Client ID"), googleClientId_);
-    advancedForm->addRow(QStringLiteral("Client secret"), googleSecret_);
-    advancedLayout->addWidget(advancedHelp);
-    advancedLayout->addLayout(advancedForm);
-    advanced->hide();
-    layout->addWidget(advancedButton, 0, Qt::AlignLeft);
-    layout->addWidget(advanced);
-    layout->addStretch(1);
-    connect(advancedButton, &QToolButton::toggled, widget, [advancedButton, advanced](bool open) {
-        advancedButton->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-        advanced->setVisible(open);
-    });
-    connect(googleSecret_, &QLineEdit::textEdited, this, [this] { googleSecretEdited_ = true; });
-    connect(signIn, &QPushButton::clicked, this, &OptionsDialog::googleSignInRequested);
-    connect(signOut, &QPushButton::clicked, this, &OptionsDialog::googleSignOutRequested);
-}
-
-void OptionsDialog::setGoogleAccount(const QString &label)
-{
-    original_.googleAccountLabel = label;
-    if (googleAccount_) {
-        googleAccount_->setText(label.isEmpty() ? QStringLiteral("Not signed in") : label);
-    }
-}
-
-QString OptionsDialog::googleClientSecret() const
-{
-    return googleSecret_ ? googleSecret_->text() : QString();
 }
 
 } // namespace lmp

@@ -12,7 +12,6 @@
 
 #include <QByteArray>
 #include <QFutureWatcher>
-#include <QImage>
 #include <QMainWindow>
 #include <QPixmap>
 #include <QList>
@@ -24,7 +23,6 @@ class QAction;
 class QComboBox;
 class QFileSystemWatcher;
 class QLabel;
-class QNetworkAccessManager;
 class QLineEdit;
 class QListWidget;
 class QMenu;
@@ -38,7 +36,6 @@ class QStackedWidget;
 class QVBoxLayout;
 class QSystemTrayIcon;
 class QTabWidget;
-class QTimer;
 class QTableWidget;
 class QThreadPool;
 class QTimer;
@@ -53,7 +50,6 @@ class MetadataService;
 class NowPlayingView;
 class PlaybackEngine;
 class StreamServer;
-class GoogleSession;
 class TransportBar;
 
 class MainWindow : public QMainWindow {
@@ -86,7 +82,6 @@ private:
     void showMediaLibrary(bool pictures);
     void showPictureViewer(int index);
     void playVideoPath(const QString &path);
-    void playYoutubeEntry(const QString &videoId, const QString &title, const QString &channel);
     void playRow(int row);
     void playCurrent();
     void rebuildOrder(int startRow);
@@ -196,8 +191,6 @@ private:
     Database db_;
     Settings preferences_;
     PlaybackEngine *player_ = nullptr;
-    GoogleSession *google_ = nullptr;
-    QTimer *googleTimer_ = nullptr;
     MprisService *mpris_ = nullptr;
     bool playingVideo_ = false;
     bool centerVideo_ = false;
@@ -265,9 +258,6 @@ private:
     StreamServer *stream_ = nullptr;
     QTableWidget *tracks_ = nullptr;
     QListWidget *mediaGrid_ = nullptr;
-    class YouTubeView *youtube_ = nullptr;
-    QNetworkAccessManager *thumbHttp_ = nullptr;
-    bool youtubeActive_ = false;
     QThreadPool *thumbPool_ = nullptr;
     int mediaGeneration_ = 0;
     int mediaScanGeneration_ = 0;
