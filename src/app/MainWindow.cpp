@@ -1250,6 +1250,25 @@ void MainWindow::buildUi()
                                }
                                syncEntireLibrary();
                            });
+        } else if (role == QLatin1String("pictures") || role == QLatin1String("videos")) {
+            menu.addAction(QStringLiteral("Refresh"), this, [this, role] {
+                scanMediaLibraries(role == QLatin1String("pictures"), role == QLatin1String("videos"));
+            });
+        } else if (role == QLatin1String("device")) {
+            const QString key = item->data(0, Qt::UserRole + 1).toString();
+            const DeviceRecord device = db_.device(key);
+            const bool configured = device.syncEntireLibrary || !db_.devicePlaylists(key).isEmpty()
+                                    || !db_.deviceSyncFolders(key).isEmpty();
+            auto *sync = menu.addAction(QStringLiteral("Sync Device"), this, [this, key] {
+                const int index = deviceCombo_->findData(key);
+                if (index < 0 || syncing_) {
+                    return;
+                }
+                deviceCombo_->setCurrentIndex(index);
+                loadPlaylistsIntoSyncList();
+                startSync(savedSyncTracks(key), false);
+            });
+            sync->setEnabled(configured && !syncing_);
         } else if (role == QLatin1String("folder")) {
             const qint64 folderId = item->data(0, Qt::UserRole + 1).toLongLong();
             const VolumeInfo volume = currentVolume();
@@ -1281,6 +1300,17 @@ void MainWindow::buildUi()
             return;
         }
         menu.exec(nav_->viewport()->mapToGlobal(pos));
+    });
+    mediaGrid_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(mediaGrid_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        if (mode_ != ViewMode::Pictures && mode_ != ViewMode::Videos) {
+            return;
+        }
+        QMenu menu(this);
+        menu.addAction(QStringLiteral("Refresh"), this, [this] {
+            scanMediaLibraries(mode_ == ViewMode::Pictures, mode_ == ViewMode::Videos);
+        });
+        menu.exec(mediaGrid_->viewport()->mapToGlobal(pos));
     });
     tracks_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(tracks_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
@@ -2825,14 +2855,10 @@ void MainWindow::onNavChanged()
         mode_ = ViewMode::Added;
     } else if (role == QLatin1String("pictures")) {
         mode_ = ViewMode::Pictures;
-        if (!picturesScanStarted_) {
-            scanMediaLibraries(true, false);
-        }
+        scanMediaLibraries(true, false);
     } else if (role == QLatin1String("videos")) {
         mode_ = ViewMode::Videos;
-        if (!videosScanStarted_) {
-            scanMediaLibraries(false, true);
-        }
+        scanMediaLibraries(false, true);
     } else if (role == QLatin1String("device")) {
         mode_ = ViewMode::Device;
         const QString key = item->data(0, Qt::UserRole + 1).toString();
