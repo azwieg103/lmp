@@ -169,6 +169,7 @@ public:
     QList<PlaylistRecord> playlists() const;
     PlaylistRecord playlistByName(const QString &name) const;
     bool addToPlaylist(qint64 playlistId, qint64 trackId);
+    bool insertPlaylistTracks(qint64 playlistId, const QList<qint64> &ids, bool atTop);
     bool setPlaylistSource(qint64 id, const QString &filePath);
     QString playlistSource(qint64 id) const;
     qint64 playlistIdForSource(const QString &filePath) const;

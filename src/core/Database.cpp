@@ -918,6 +918,31 @@ bool Database::addToPlaylist(qint64 playlistId, qint64 trackId)
     return query.exec();
 }
 
+bool Database::insertPlaylistTracks(qint64 playlistId, const QList<qint64> &ids, bool atTop)
+{
+    if (ids.isEmpty() || !db_.transaction()) return false;
+    QSqlQuery query(db_);
+    if (atTop) {
+        query.prepare(QStringLiteral("UPDATE playlist_items SET position = position + ? WHERE playlist_id = ?"));
+        query.addBindValue(ids.size());
+        query.addBindValue(playlistId);
+        if (!query.exec()) { db_.rollback(); return false; }
+    }
+    for (int i = 0; i < ids.size(); ++i) {
+        if (atTop) {
+            query.prepare(QStringLiteral("INSERT INTO playlist_items(playlist_id, position, track_id) VALUES (?, ?, ?)"));
+            query.addBindValue(playlistId);
+            query.addBindValue(i);
+            query.addBindValue(ids.at(i));
+            if (!query.exec()) { db_.rollback(); return false; }
+        } else if (!addToPlaylist(playlistId, ids.at(i))) {
+            db_.rollback(); return false;
+        }
+    }
+    if (!db_.commit()) { db_.rollback(); return false; }
+    return true;
+}
+
 bool Database::removePlaylistItem(qint64 itemId)
 {
     QSqlQuery query(db_);

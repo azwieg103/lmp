@@ -357,8 +357,11 @@ protected:
                 continue;
             }
             rows.insert(item->row());
-            ids.append(this->item(item->row(), 0)->data(Qt::UserRole).toString());
+
         }
+        auto orderedRows = rows.values();
+        std::sort(orderedRows.begin(), orderedRows.end());
+        for (int row : orderedRows) ids.append(this->item(row, 0)->data(Qt::UserRole).toString());
         auto *mime = new QMimeData;
         mime->setData(QLatin1String(kTrackMime), ids.join(QLatin1Char(',')).toUtf8());
         mime->setData(QStringLiteral("application/x-lmp-playlist-name"), property("playlistName").toString().toUtf8());
@@ -2486,8 +2489,18 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
             drop->acceptProposedAction();
             if (event->type() == QEvent::Drop) {
                 const qint64 playlistId = item->data(0, Qt::UserRole + 1).toLongLong();
-                for (qint64 trackId : idsFromMime(drop->mimeData())) {
-                    db_.addToPlaylist(playlistId, trackId);
+                const auto ids = idsFromMime(drop->mimeData());
+                QMessageBox choice(QMessageBox::Question, QStringLiteral("Add to playlist"),
+                    QStringLiteral("Add %1 selected song(s) to %2?").arg(ids.size()).arg(item->text(0)),
+                    QMessageBox::Cancel, this);
+                auto *top = choice.addButton(QStringLiteral("Add to top"), QMessageBox::AcceptRole);
+                auto *bottom = choice.addButton(QStringLiteral("Add to bottom"), QMessageBox::AcceptRole);
+                choice.setDefaultButton(bottom);
+                choice.exec();
+                if (choice.clickedButton() != top && choice.clickedButton() != bottom) return true;
+                if (!db_.insertPlaylistTracks(playlistId, ids, choice.clickedButton() == top)) {
+                    QMessageBox::warning(this, QStringLiteral("Playlist"), QStringLiteral("Could not add songs to the playlist."));
+                    return true;
                 }
                 savePlaylistFile(playlistId);
                 if (mode_ == ViewMode::Playlist && playlistId_ == playlistId) {
