@@ -8,6 +8,10 @@
 #include <QGuiApplication>
 #include <QCommandLineParser>
 #include <QTimer>
+#include <QDir>
+#include <QLockFile>
+#include <QStandardPaths>
+#include <QMessageBox>
 
 int main(int argc, char *argv[])
 {
@@ -36,6 +40,22 @@ int main(int argc, char *argv[])
                             QStringLiteral("file"));
     parser.addOption(play);
     parser.process(application);
+
+    const QString lockDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (lockDir.isEmpty() || !QDir().mkpath(lockDir)) {
+        QMessageBox::critical(nullptr, QStringLiteral("Linux Media Player"),
+                              QStringLiteral("Cannot establish the application runtime directory."));
+        return 1;
+    }
+    QLockFile instanceLock(QDir(lockDir).filePath(QStringLiteral("lmp-instance.lock")));
+    instanceLock.setStaleLockTime(0);
+    if (!instanceLock.tryLock(0)) {
+        QMessageBox::critical(nullptr, QStringLiteral("Linux Media Player"),
+                              instanceLock.error() == QLockFile::LockFailedError
+                                  ? QStringLiteral("A copy of Linux Media Player is already running.")
+                                  : QStringLiteral("Cannot acquire the application instance lock."));
+        return 1;
+    }
 
     lmp::MainWindow window;
     window.show();
