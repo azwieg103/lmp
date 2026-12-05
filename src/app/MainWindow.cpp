@@ -1,3 +1,4 @@
+#include <QElapsedTimer>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "MainWindow.h"
@@ -3165,6 +3166,7 @@ void MainWindow::addTracksToSync(const QList<qint64> &ids, const QString &playli
         auto *title = new QTableWidgetItem(track.title);
         title->setData(Qt::UserRole, track.id);
         title->setData(Qt::UserRole + 1, playlistName);
+        title->setData(Qt::UserRole + 2, track.path);
         syncList_->setItem(row, 0, title);
         syncList_->setItem(row, 1, new QTableWidgetItem(playlistName.isEmpty() ? QStringLiteral("Files you added") : playlistName));
         syncList_->setItem(row, 2, new QTableWidgetItem(QStringLiteral("Pending")));
@@ -3180,14 +3182,28 @@ void MainWindow::loadPlaylistsIntoSyncList()
         return;
     }
     const QList<DevicePlaylistRecord> playlists = db_.devicePlaylists(volume.volumeKey);
+    syncList_->setUpdatesEnabled(false);
+    const bool sorting = syncList_->isSortingEnabled();
+    syncList_->setSortingEnabled(false);
     for (const DevicePlaylistRecord &playlist : playlists) {
         const auto items = db_.playlistItems(playlist.playlistId);
-        QList<qint64> ids;
+        const int first = syncList_->rowCount();
+        syncList_->setRowCount(first + items.size());
+        int row = first;
         for (const PlaylistItemRecord &item : items) {
-            ids.append(item.track.id);
+            auto *title = new QTableWidgetItem(item.track.title);
+            title->setData(Qt::UserRole, item.track.id);
+            title->setData(Qt::UserRole + 1, playlist.name);
+            title->setData(Qt::UserRole + 2, item.track.path);
+            syncList_->setItem(row, 0, title);
+            syncList_->setItem(row, 1, new QTableWidgetItem(playlist.name));
+            syncList_->setItem(row, 2, new QTableWidgetItem(QStringLiteral("Pending")));
+            ++row;
         }
-        addTracksToSync(ids, playlist.name);
     }
+    syncList_->setSortingEnabled(sorting);
+    syncList_->setUpdatesEnabled(true);
+    filterSideLists();
 }
 
 void MainWindow::playPause()
@@ -4196,14 +4212,20 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty)
     const qint64 used = volume.usedBytes;
     std::atomic<bool> *cancel = &cancelSync_;
     syncWatcher_.setFuture(QtConcurrent::run([root, tracks, manifest, options, used, cancel, self] {
-        return runSyncJob(root, tracks, manifest, options, used, [self](const SyncProgress &progress) {
+        QElapsedTimer throttle;
+        throttle.start();
+        return runSyncJob(root, tracks, manifest, options, used, [self, &throttle](const SyncProgress &progress) {
+            if (progress.percent < 100 && throttle.elapsed() < 250) {
+                return;
+            }
+            throttle.restart();
             if (!self) {
                 return;
             }
             const QString text = progress.currentItem;
             const int percent = progress.percent;
             QMetaObject::invokeMethod(self.data(), [self, text, percent] {
-                if (!self) {
+                if (!self || !self->syncing_) {
                     return;
                 }
                 self->syncProgress_->setValue(qMin(percent, 99));
@@ -4237,8 +4259,8 @@ void MainWindow::applySyncResult()
         if (!title) {
             continue;
         }
-        const TrackRecord record = db_.track(title->data(Qt::UserRole).toLongLong());
-        const QString message = statusByKey.value(record.path);
+        const QString path = title->data(Qt::UserRole + 2).toString();
+        const QString message = statusByKey.value(path.isEmpty() ? db_.track(title->data(Qt::UserRole).toLongLong()).path : path);
         if (syncList_->item(row, 2)) {
             syncList_->item(row, 2)->setText(message.isEmpty() ? QStringLiteral("Pending") : message);
         }
