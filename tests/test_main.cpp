@@ -976,7 +976,7 @@ private slots:
     void roundTripsAndRejectsBadValues()
     {
         lmp::Settings settings = lmp::Settings::defaults();
-        QCOMPARE(settings.streamName, QStringLiteral("Zwiegnet LMP"));
+        QCOMPARE(settings.streamName, QStringLiteral("Linux Media Player"));
         QVERIFY(settings.rescanOnStartup);
         QVERIFY(settings.scanPicturesOnStartup);
         QVERIFY(settings.scanVideosOnStartup);
