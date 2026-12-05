@@ -4,10 +4,11 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 **No warranty or support is provided.** Packages from this repository are supplied as-is.
 
-Current release **1.2.10** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
+Current release **1.2.11** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
 
 ```bash
-sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.2.10-ZWIEGNET.1.el10/lmp-1.2.10-ZWIEGNET.1.el10.x86_64.rpm
+sudo dnf install epel-release
+sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.2.11-ZWIEGNET.1.el10/lmp-1.2.11-ZWIEGNET.1.el10.x86_64.rpm
 ```
 
 ![Linux Media Player library](docs/lmp-library.png)
@@ -15,6 +16,8 @@ sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.2.10-Z
 The application icon is the Zwiegnet arch from [zwiegnet.com](https://zwiegnet.com). The path geometry is the one in `azwieg103/zwiegnet` `img/zwiegnet.svg`, which matches `img/zwiegnet-bimi.svg`. The arches are the pixels from `img/zwiegnet.jpg`, recolored in place: black becomes dark navy `#071833` and green becomes theme blue `#5aa2f2`, on the glossy blue tile. The shapes are not redrawn. The header, window icon, and About box use that icon. The widget style is Fusion plus that stylesheet, so GNOME and KDE Plasma look the same. `Icon=com.zwiegnet.lmp` in the desktop file points at the hicolor PNG and SVG installed by the RPM. The name is not `lmp`, so a Plasma icon cache that still has the old green tile under that name is not used.
 
 The volume slider runs from 0 to 200 percent (100, 125, 150, or 200 in Options). Up to 100 percent the gain is the same linear level as before; above that it rises on a cubic curve and a soft limiter keeps the peaks down. A video chosen in Videos, or any file whose stream has picture (`n-video` greater than 0), plays in the center. The center switches to that picture even if it was showing album art. Full screen is F11, F, or a double-click. Transport, including the 10-second skip buttons, works for video. The right pane shows a still from the video. Frames are copied from a GStreamer appsink into the Qt window, so Wayland and X11 do not need a video window handle. Visualization choices stay available for audio and are turned off while a video is showing.
+
+EPEL 10 is required. Runtime dependencies are intended to resolve from BaseOS, AppStream, Extras and EPEL only. The dav1d library alone does not register a GStreamer AV1 decoder.
 
 ## Changelog
 

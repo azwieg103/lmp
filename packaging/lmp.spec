@@ -5,6 +5,8 @@ Summary:        Linux Media Player
 License:        GPL-3.0-or-later
 URL:            https://github.com/azwieg103/lmp
 Source0:        %{name}-%{version}.tar.gz
+BuildRequires:  epel-release
+BuildRequires:  libdav1d-devel
 BuildRequires:  gcc-c++
 BuildRequires:  make
 BuildRequires:  cmake
@@ -15,6 +17,8 @@ BuildRequires:  gstreamer1-plugins-base-devel
 BuildRequires:  taglib-devel
 BuildRequires:  desktop-file-utils
 
+Requires:       epel-release
+Requires:       libdav1d
 Requires:       qt6-qtbase
 Requires:       qt6-qtbase-gui
 Requires:       qt6-qtwayland
@@ -94,6 +98,9 @@ update-desktop-database %{_datadir}/applications || :
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Sat Dec 05 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.11-1
+- Require EPEL and dav1d runtime; report missing codecs and clear stale movie artwork.
+
 * Fri Dec 04 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.10-1
 - Draw a video in the center when the file has a picture stream, including on Wayland, and keep a thumbnail in the Now Playing pane.
 - Install the launcher icon as com.zwiegnet.lmp so KDE does not keep the old green tile cached under the name lmp.

@@ -1902,6 +1902,11 @@ void MainWindow::playVideoPath(const QString &path)
     centerVideo_ = true;
     videoPath_ = path;
     sideVideo_ = QImage();
+    sideArtPath_.clear();
+    if (nowPlayingCover_) {
+        nowPlayingCover_->setPixmap({});
+        nowPlayingCover_->setText(QStringLiteral("Video"));
+    }
     nowPlayingTitle_ = QFileInfo(path).completeBaseName();
     header_->setText(nowPlayingTitle_);
     if (nowTitle_) {
@@ -4995,7 +5000,7 @@ void MainWindow::refreshCover()
         pixmap.load(path);
     }
     paintLabel(libraryCover_, pixmap);
-    if (queuePos_ >= 0 && queuePos_ < order_.size()) {
+    if (!playingVideo_ && queuePos_ >= 0 && queuePos_ < order_.size()) {
         const QString playing = artForTrack(db_.track(queue_.at(order_.at(queuePos_)).trackId));
         QPixmap side;
         if (!playing.isEmpty()) {

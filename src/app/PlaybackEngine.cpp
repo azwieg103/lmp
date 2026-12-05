@@ -15,6 +15,7 @@
 
 #include <gst/app/gstappsink.h>
 #include <gst/gst.h>
+#include <gst/pbutils/missing-plugins.h>
 #include <gst/video/video-frame.h>
 
 namespace lmp {
@@ -755,6 +756,14 @@ void PlaybackEngine::pollBus()
             emit endOfStream();
             break;
         case GST_MESSAGE_ELEMENT: {
+            if (gst_is_missing_plugin_message(message)) {
+                gchar *description = gst_missing_plugin_message_get_description(message);
+                const QString text = QStringLiteral("Missing GStreamer component: %1").arg(QString::fromUtf8(description ? description : "unknown"));
+                g_free(description);
+                qWarning("%s", qPrintable(text));
+                emit errorOccurred(text);
+                break;
+            }
             const GstStructure *structure = gst_message_get_structure(message);
             if (!structure || !gst_structure_has_name(structure, "spectrum")) {
                 break;
