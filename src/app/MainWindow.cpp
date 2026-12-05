@@ -1835,8 +1835,10 @@ void MainWindow::showMediaLibrary(bool pictures)
     const QStringList files = pictures ? pictureFiles_ : videoFiles_;
     const QString query = librarySearchActive() ? QString() : search_->text().trimmed();
     const int generation = ++mediaGeneration_;
+    if (thumbPool_) thumbPool_->clear();
     const QString cacheRoot = cacheDirectory();
     QPointer<MainWindow> self(this);
+    int previewCount = 0;
     for (const QString &path : files) {
         const QString name = QFileInfo(path).completeBaseName();
         if (!matchesQuery({name, QFileInfo(path).fileName()}, query)) {
@@ -1847,6 +1849,7 @@ void MainWindow::showMediaLibrary(bool pictures)
         item->setIcon(mediaPlaceholder());
         item->setTextAlignment(Qt::AlignHCenter);
         item->setSizeHint(QSize(200, 176));
+        if (++previewCount > 200) continue;
         (void)QtConcurrent::run(thumbPool_, [self, path, pictures, generation, cacheRoot] {
             const MediaPreview preview = loadMediaPreview(path, cacheRoot, pictures);
             if (!self) {
@@ -3880,18 +3883,6 @@ void MainWindow::scanMediaLibraries(bool pictures, bool videos)
             }
             if (self->mode_ == ViewMode::Pictures || self->mode_ == ViewMode::Videos) {
                 self->showMediaLibrary(self->mode_ == ViewMode::Pictures);
-            }
-            if (self->thumbPool_) {
-                for (const QString &path : newPictures) {
-                    (void)QtConcurrent::run(self->thumbPool_, [path, cacheRoot] {
-                        loadMediaPreview(path, cacheRoot, true);
-                    });
-                }
-                for (const QString &path : newVideos) {
-                    (void)QtConcurrent::run(self->thumbPool_, [path, cacheRoot] {
-                        loadMediaPreview(path, cacheRoot, false);
-                    });
-                }
             }
             self->setStatus(QStringLiteral("Pictures and videos are up to date."));
         }, Qt::QueuedConnection);
