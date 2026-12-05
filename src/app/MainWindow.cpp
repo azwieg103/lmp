@@ -180,11 +180,11 @@ QString theme()
         " selection-background-color: #1e6fd4; selection-color: white; }"
         "QComboBox QAbstractItemView, QSpinBox, QAbstractSpinBox { background: #0a2754; color: #EAF2FF; }"
         "#librarySearch { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #8ec2ff, stop:0.14 #3d8eef, stop:0.48 #1456a8, stop:1 #0a2754);"
-        " color: #f4f7fb; border: 1px solid #d6e8ff; border-radius: 13px; padding: 4px 12px; min-height: 20px;"
+        " color: #f4f7fb; border: 1px solid #d6e8ff; border-radius: 9px; padding: 2px 10px;"
         " selection-background-color: #11E365; selection-color: #071833; }"
         "#librarySearch:focus { border: 1px solid #11E365; }"
         "#searchScope { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4b97ef, stop:0.45 #1456a8, stop:1 #0a2754);"
-        " color: white; border: 1px solid #d6e8ff; border-radius: 11px; padding: 4px 8px; min-height: 20px; }"
+        " color: white; border: 1px solid #d6e8ff; border-radius: 9px; padding: 2px 8px; }"
         "#searchScope::drop-down { border: none; width: 16px; }"
         "#searchScope QAbstractItemView { background: #0e3a78; color: white; selection-background-color: #1e6fd4; selection-color: white; }"
         "QTabWidget::pane { background: #12386e; border: 1px solid #1d4d8c; }"
@@ -740,7 +740,8 @@ void MainWindow::buildUi()
     auto *headerBar = new QWidget(this);
     headerBar->setObjectName(QStringLiteral("header"));
     auto *headerLayout = new QHBoxLayout(headerBar);
-    headerLayout->setContentsMargins(8, 3, 12, 3);
+    headerLayout->setContentsMargins(12, 7, 12, 7);
+    headerLayout->setSpacing(8);
     auto *logo = new QLabel(headerBar);
     logo->setPixmap(zwiegnetMark(26));
     logo->setFixedSize(26, 26);
@@ -760,20 +761,21 @@ void MainWindow::buildUi()
     searchScope_->addItem(QStringLiteral("This view"));
     searchScope_->addItem(QStringLiteral("Library"));
     searchScope_->setFixedWidth(118);
+    searchScope_->setFixedHeight(28);
     searchScope_->setToolTip(QStringLiteral("Search this view, or the whole music library"));
     search_ = new QLineEdit(headerBar);
     search_->setObjectName(QStringLiteral("librarySearch"));
     search_->setPlaceholderText(QStringLiteral("Search"));
     search_->setClearButtonEnabled(true);
     search_->setFixedWidth(250);
+    search_->setFixedHeight(28);
     search_->setToolTip(QStringLiteral("Filter the current view as you type. Choose Library to search every song."));
     filterChip_ = new QToolButton(headerBar);
     filterChip_->setObjectName(QStringLiteral("filterChip"));
     filterChip_->setVisible(false);
     filterChip_->setToolTip(QStringLiteral("Clear the view filter"));
-    headerLayout->addWidget(searchScope_);
-    headerLayout->addSpacing(6);
-    headerLayout->addWidget(search_);
+    headerLayout->addWidget(searchScope_, 0, Qt::AlignVCenter);
+    headerLayout->addWidget(search_, 0, Qt::AlignVCenter);
     headerLayout->addWidget(filterChip_);
     connect(filterChip_, &QToolButton::clicked, this, [this] { search_->clear(); });
     setWindowIcon(QIcon(zwiegnetMark(64)));
@@ -1022,6 +1024,19 @@ void MainWindow::buildUi()
     libraryLayout_->addWidget(tracks_, 1);
     libraryLayout_->addWidget(mediaGrid_, 1);
     libraryLayout_->addWidget(libraryButtonBar_, 0);
+    connect(mediaGrid_, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+        if (!item || mode_ != ViewMode::Videos) {
+            return;
+        }
+        const QString path = item->data(Qt::UserRole).toString();
+        if (!QFileInfo::exists(path)) {
+            return;
+        }
+        if (!playingVideo_ || videoPath_ != path) {
+            playVideoPath(path);
+        }
+        showLibrary();
+    });
     connect(mediaGrid_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
         if (!item) {
             return;
@@ -1030,7 +1045,11 @@ void MainWindow::buildUi()
         if (mode_ == ViewMode::Pictures) {
             showPictureViewer(mediaGrid_->row(item));
         } else if (mode_ == ViewMode::Videos) {
-            playVideoPath(path);
+            if (playingVideo_ && videoPath_ == path) {
+                showNowPlaying();
+            } else {
+                playVideoPath(path);
+            }
         }
     });
     connect(browseStrip_, &AlbumStrip::albumClicked, this, [this](const QString &album) {
