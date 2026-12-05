@@ -19,6 +19,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
 pkg_check_modules(GST_VIDEO REQUIRED IMPORTED_TARGET gstreamer-video-1.0 gstreamer-app-1.0 gstreamer-pbutils-1.0)
 pkg_check_modules(TAGLIB REQUIRED IMPORTED_TARGET taglib)
+pkg_check_modules(DAV1D REQUIRED IMPORTED_TARGET dav1d)
 
 include(GNUInstallDirs)
 
@@ -53,7 +54,7 @@ target_compile_definitions(lmp-core PUBLIC LMP_VERSION="${PROJECT_VERSION}")
 
 set(LMP_APP_SOURCES
     src/app/main.cpp
-    src/app/PlaybackEngine.cpp
+    src/app/PlaybackEngine.cpp src/app/Av1Decoder.cpp
     src/app/TransportBar.cpp
     src/app/Dialogs.cpp
     src/app/OptionsDialog.cpp
@@ -69,12 +70,12 @@ set(LMP_APP_SOURCES
 )
 
 add_executable(lmp ${LMP_APP_SOURCES})
-target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::DBus PkgConfig::GST PkgConfig::GST_VIDEO)
+target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::DBus PkgConfig::GST PkgConfig::GST_VIDEO PkgConfig::DAV1D)
 target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}")
 
-add_executable(lmp-tests tests/test_main.cpp src/app/PlaybackEngine.cpp)
+add_executable(lmp-tests tests/test_main.cpp src/app/PlaybackEngine.cpp src/app/Av1Decoder.cpp)
 target_include_directories(lmp-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/app")
-target_link_libraries(lmp-tests PRIVATE lmp-core Qt6::Test Qt6::Gui PkgConfig::GST PkgConfig::GST_VIDEO)
+target_link_libraries(lmp-tests PRIVATE lmp-core Qt6::Test Qt6::Gui PkgConfig::GST PkgConfig::GST_VIDEO PkgConfig::DAV1D)
 target_compile_definitions(lmp-tests PRIVATE LMP_VERSION="${PROJECT_VERSION}")
 
 enable_testing()

@@ -18,6 +18,8 @@
 #include <gst/pbutils/missing-plugins.h>
 #include <gst/video/video-frame.h>
 
+bool registerLmpAv1Decoder();
+
 namespace lmp {
 namespace {
 
@@ -299,6 +301,7 @@ void PlaybackEngine::ensurePipeline()
         emit errorOccurred(text + QStringLiteral(" Showing the visualizer instead."));
         return;
     }
+    if (!registerLmpAv1Decoder()) qWarning("Could not register LMP AV1 decoder.");
     impl_->playbin = gst_element_factory_make("playbin", "lmp-playbin");
     if (!impl_->playbin) {
         qWarning("GStreamer playbin is not available. Showing the visualizer instead.");

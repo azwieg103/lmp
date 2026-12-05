@@ -14,7 +14,6 @@ BuildRequires:  pkgconfig
 BuildRequires:  qt6-qtbase-devel
 BuildRequires:  gstreamer1-devel
 BuildRequires:  gstreamer1-plugins-base-devel
-BuildRequires:  taglib-devel
 BuildRequires:  desktop-file-utils
 
 Requires:       epel-release
@@ -22,7 +21,6 @@ Requires:       libdav1d
 Requires:       qt6-qtbase
 Requires:       qt6-qtbase-gui
 Requires:       qt6-qtwayland
-Requires:       taglib
 Requires:       gstreamer1
 Requires:       gstreamer1-plugins-base
 Requires:       gstreamer1-plugins-good
@@ -49,6 +47,10 @@ folder layout and sync relationship.
 export CFLAGS="%{optflags}"
 export CXXFLAGS="%{optflags}"
 export LDFLAGS="%{build_ldflags}"
+export PKG_CONFIG_PATH="%{_builddir}/lmp/taglib-local/lib64/pkgconfig:%{_builddir}/lmp/taglib-local/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+cmake -S vendor/taglib -B taglib-build -DCMAKE_INSTALL_PREFIX="$PWD/taglib-local" -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DWITH_ZLIB=OFF
+cmake --build taglib-build -j"$(nproc)"
+cmake --install taglib-build
 cmake -S . -B build -G "Unix Makefiles" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=%{_prefix} \

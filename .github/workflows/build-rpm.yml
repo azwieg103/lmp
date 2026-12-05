@@ -43,7 +43,7 @@ jobs:
             qt6-qtbase-devel \
             gstreamer1-devel gstreamer1-plugins-base-devel \
             gstreamer1-plugins-base gstreamer1-plugins-good \
-            taglib-devel desktop-file-utils libdav1d-devel \
+            desktop-file-utils libdav1d-devel \
             rpm-build git python3 \
             tar gzip findutils sed grep
           dnf clean all
@@ -53,6 +53,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+
+      - name: Fetch pinned TagLib source
+        run: |
+          mkdir -p vendor
+          git clone --depth 1 --branch v2.0.2 --recurse-submodules https://github.com/taglib/taglib.git vendor/taglib
+          test "$(git -C vendor/taglib rev-parse HEAD)" = "$(git -C vendor/taglib rev-parse 'v2.0.2^{commit}')"
 
       - name: Select next ZWIEGNET rebuild number
         id: release
