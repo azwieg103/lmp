@@ -1269,6 +1269,16 @@ void MainWindow::buildUi()
                 startSync(savedSyncTracks(key), false);
             });
             sync->setEnabled(configured && !syncing_);
+            menu.addSeparator();
+            auto *eject = menu.addAction(QStringLiteral("Safely Eject Device"), this, [this, key] {
+                const int index = deviceCombo_->findData(key);
+                if (index < 0 || syncing_) {
+                    return;
+                }
+                deviceCombo_->setCurrentIndex(index);
+                ejectDevice();
+            });
+            eject->setEnabled(!syncing_ && !key.startsWith(QLatin1String("folder:")));
         } else if (role == QLatin1String("folder")) {
             const qint64 folderId = item->data(0, Qt::UserRole + 1).toLongLong();
             const VolumeInfo volume = currentVolume();
@@ -1482,7 +1492,7 @@ void MainWindow::buildMenus()
     tools->addAction(QStringLiteral("Sync entire &library"), this, &MainWindow::syncEntireLibrary);
     tools->addAction(QStringLiteral("Set up &sync..."), this, &MainWindow::setupSync);
     tools->addAction(QStringLiteral("Sync to &folder..."), this, &MainWindow::syncToFolder);
-    tools->addAction(QStringLiteral("&Eject device"), this, &MainWindow::ejectDevice);
+    tools->addAction(QStringLiteral("Safely &eject device"), this, &MainWindow::ejectDevice);
 
     auto *help = menuBar()->addMenu(QStringLiteral("&Help"));
     help->addAction(QStringLiteral("&Contents"), this, &MainWindow::help);
@@ -4268,6 +4278,10 @@ void MainWindow::cancelSync()
 
 void MainWindow::ejectDevice()
 {
+    if (syncing_) {
+        QMessageBox::information(this, QStringLiteral("Eject"), QStringLiteral("Wait for synchronization to finish before ejecting the device."));
+        return;
+    }
     const VolumeInfo volume = currentVolume();
     if (volume.devicePath.isEmpty() || volume.volumeKey.startsWith(QLatin1String("folder:"))) {
         QMessageBox::information(this, QStringLiteral("Eject"), QStringLiteral("The current sync target is not a removable drive."));
@@ -4275,8 +4289,8 @@ void MainWindow::ejectDevice()
     }
     QProcess process;
     process.start(QStringLiteral("udisksctl"), {QStringLiteral("unmount"), QStringLiteral("-b"), volume.devicePath});
-    process.waitForFinished(8000);
-    if (process.exitCode() != 0) {
+    if (!process.waitForStarted(3000) || !process.waitForFinished(30000)
+        || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
         QMessageBox::warning(this, QStringLiteral("Eject"),
                              QStringLiteral("Could not unmount %1.\n%2")
                                  .arg(volume.devicePath, QString::fromUtf8(process.readAllStandardError())));
@@ -4285,9 +4299,16 @@ void MainWindow::ejectDevice()
     if (!volume.parentDevice.isEmpty() && volume.parentDevice != volume.devicePath) {
         QProcess power;
         power.start(QStringLiteral("udisksctl"), {QStringLiteral("power-off"), QStringLiteral("-b"), volume.parentDevice});
-        power.waitForFinished(8000);
+        if (!power.waitForStarted(3000) || !power.waitForFinished(30000)
+            || power.exitStatus() != QProcess::NormalExit || power.exitCode() != 0) {
+            QMessageBox::warning(this, QStringLiteral("Eject"),
+                                 QStringLiteral("The volume was unmounted, but the drive could not be powered off. Check other mounted partitions before removing it.\n%1")
+                                     .arg(QString::fromUtf8(power.readAllStandardError())));
+            refreshDevices();
+            return;
+        }
     }
-    setStatus(QStringLiteral("Device unmounted"));
+    setStatus(QStringLiteral("Device unmounted successfully"));
     refreshDevices();
 }
 
