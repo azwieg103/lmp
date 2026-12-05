@@ -4186,6 +4186,8 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty)
     pendingPartnership_ = device.partnershipId;
     syncing_ = true;
     cancelSync_.store(false);
+    syncProgress_->setStyleSheet(QString());
+    syncProgress_->setFormat(QStringLiteral("Syncing — %p%"));
     syncProgress_->setValue(0);
     setStatus(QStringLiteral("Syncing..."));
     QPointer<MainWindow> self(this);
@@ -4204,7 +4206,10 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty)
                 if (!self) {
                     return;
                 }
-                self->syncProgress_->setValue(percent);
+                self->syncProgress_->setValue(qMin(percent, 99));
+                if (percent >= 100) {
+                    self->syncProgress_->setFormat(QStringLiteral("Finalizing sync..."));
+                }
                 self->setStatus(text.isEmpty() ? QStringLiteral("Syncing...") : text);
             }, Qt::QueuedConnection);
         }, cancel);
@@ -4238,7 +4243,19 @@ void MainWindow::applySyncResult()
             syncList_->item(row, 2)->setText(message.isEmpty() ? QStringLiteral("Pending") : message);
         }
     }
-    syncProgress_->setValue(report.cancelled ? syncProgress_->value() : 100);
+    const bool failed = !report.fatalError.isEmpty() || report.errors > 0;
+    const QString color = failed ? QStringLiteral("#a52d35")
+        : (report.cancelled || report.skipped > 0) ? QStringLiteral("#986600") : QStringLiteral("#187b43");
+    syncProgress_->setStyleSheet(QStringLiteral(
+        "QProgressBar { background: %1; color: white; border: 1px solid %1; text-align: center; }"
+        "QProgressBar::chunk { background: %1; }").arg(color));
+    syncProgress_->setFormat(report.cancelled ? QStringLiteral("Sync cancelled")
+        : failed ? QStringLiteral("Sync finished with errors")
+        : report.skipped > 0 ? QStringLiteral("Synced — some tracks skipped")
+        : QStringLiteral("Synced — Complete"));
+    if (!report.cancelled && report.fatalError.isEmpty()) {
+        syncProgress_->setValue(100);
+    }
     if (!report.fatalError.isEmpty()) {
         QMessageBox::warning(this, QStringLiteral("Sync"), report.fatalError);
     }
