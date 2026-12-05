@@ -4699,6 +4699,11 @@ void MainWindow::about()
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     dialog.setWindowIcon(QIcon(mark));
+    // Give the wrapped description enough width before calculating its height.
+    dialog.setMinimumWidth(460);
+    text->setMinimumWidth(300);
+    layout->activate();
+    dialog.resize(480, qMax(layout->totalHeightForWidth(480), layout->minimumSize().height()));
     dialog.exec();
 }
 
