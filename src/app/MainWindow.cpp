@@ -1333,13 +1333,9 @@ void MainWindow::buildUi()
                 playRow(rows.first().row());
             }
         });
-        menu.addAction(QStringLiteral("Add to Play list"), this, [this] { addTracksToQueue(selectedTrackIds(), false); });
-        menu.addAction(QStringLiteral("Add to Sync list"), this, [this] {
-            addTracksToSync(selectedTrackIds(), tracks_->property("playlistName").toString());
-        });
-        menu.addAction(QStringLiteral("Add to Burn list"), this, [this] { addTracksToBurn(selectedTrackIds()); });
-        QMenu *playlists = menu.addMenu(QStringLiteral("Add to"));
+        QMenu *playlists = menu.addMenu(QStringLiteral("Add to playlist"));
         playlists->addAction(QStringLiteral("New playlist..."), this, &MainWindow::newPlaylistFromSelection);
+        playlists->addSeparator();
         for (const PlaylistRecord &playlist : db_.playlists()) {
             playlists->addAction(playlist.name, this, [this, id = playlist.id] {
                 for (qint64 trackId : selectedTrackIds()) {
@@ -1351,6 +1347,11 @@ void MainWindow::buildUi()
                 }
             });
         }
+        menu.addAction(QStringLiteral("Add to play queue"), this, [this] { addTracksToQueue(selectedTrackIds(), false); });
+        menu.addAction(QStringLiteral("Add to Sync list"), this, [this] {
+            addTracksToSync(selectedTrackIds(), tracks_->property("playlistName").toString());
+        });
+        menu.addAction(QStringLiteral("Add to Burn list"), this, [this] { addTracksToBurn(selectedTrackIds()); });
         menu.addAction(QStringLiteral("Find album art"), this, [this] {
             const QList<qint64> ids = selectedTrackIds();
             if (ids.isEmpty()) {
