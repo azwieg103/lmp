@@ -457,29 +457,19 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
         used.insert(lower);
     }
 
-    auto dropOverflow = [&](const QString &parentLower, int limit) {
-        QList<int> indices;
-        for (int i = 0; i < items.size(); ++i) {
-            if (!items.at(i).drop && parentOf(items.at(i).newPath).toLower() == parentLower) {
-                indices.append(i);
-            }
-        }
-        std::sort(indices.begin(), indices.end(), [&](int a, int b) {
-            return items.at(a).originalIndex > items.at(b).originalIndex;
-        });
-        while (indices.size() > limit) {
-            items[indices.takeFirst()].drop = true;
-        }
-    };
     if (profile.maxFilesPerFolder > 0) {
-        QSet<QString> parents;
-        for (const Slot &slot : items) {
-            if (!slot.drop) {
-                parents.insert(parentOf(slot.newPath).toLower());
-            }
+        QHash<QString, QList<int>> groups;
+        for (int i = 0; i < items.size(); ++i) {
+            if (!items.at(i).drop)
+                groups[parentOf(items.at(i).newPath).toLower()].append(i);
         }
-        for (const QString &parent : parents) {
-            dropOverflow(parent, profile.maxFilesPerFolder);
+        for (auto &indices : groups) {
+            if (indices.size() <= profile.maxFilesPerFolder) continue;
+            std::sort(indices.begin(), indices.end(), [&](int a, int b) {
+                return items.at(a).originalIndex > items.at(b).originalIndex;
+            });
+            const int excess = indices.size() - profile.maxFilesPerFolder;
+            for (int i = 0; i < excess; ++i) items[indices.at(i)].drop = true;
         }
     }
     if (profile.maxFolders > 0) {
