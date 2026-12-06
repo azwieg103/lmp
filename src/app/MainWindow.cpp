@@ -364,9 +364,15 @@ protected:
         }
         auto orderedRows = rows.values();
         std::sort(orderedRows.begin(), orderedRows.end());
-        for (int row : orderedRows) ids.append(this->item(row, 0)->data(Qt::UserRole).toString());
+        QByteArrayList paths;
+        for (int row : orderedRows) {
+            const auto *item = this->item(row, 0);
+            ids.append(item->data(Qt::UserRole).toString());
+            paths.append(item->data(Qt::UserRole + 2).toString().toUtf8());
+        }
         auto *mime = new QMimeData;
         mime->setData(QLatin1String(kTrackMime), ids.join(QLatin1Char(',')).toUtf8());
+        mime->setData(QStringLiteral("application/x-lmp-track-paths"), paths.join(char(0)));
         mime->setData(QStringLiteral("application/x-lmp-playlist-name"), property("playlistName").toString().toUtf8());
         return mime;
     }
@@ -453,6 +459,12 @@ TrackMeta toMeta(const TrackRecord &track, QHash<QString, QByteArray> *artwork =
     return meta;
 }
 
+bool syncTargetsOverlap(const QString &first, const QString &second)
+{
+    if (first.isEmpty() || second.isEmpty()) return false;
+    return first == second || first.startsWith(second + QLatin1Char('/')) || second.startsWith(first + QLatin1Char('/'));
+}
+
 QStringList blockedFiles(const QString &root, const Manifest &manifest, qint64 *managedBytes, const std::atomic<bool> *cancel)
 {
     QSet<QString> managed;
@@ -483,10 +495,11 @@ QStringList blockedFiles(const QString &root, const Manifest &manifest, qint64 *
         *managedBytes = bytes;
     }
     QStringList blocked;
+    const QDir directory(root);
     QDirIterator iterator(root, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
     while (iterator.hasNext() && !cancel->load()) {
         const QString full = iterator.next();
-        const QString relative = QDir::cleanPath(QDir(root).relativeFilePath(full));
+        const QString relative = QDir::cleanPath(directory.relativeFilePath(full));
         if (relative.compare(QLatin1String("WMPInfo.xml"), Qt::CaseInsensitive) == 0
             || relative.compare(QLatin1String(".LMPSync.xml"), Qt::CaseInsensitive) == 0) {
             continue;
@@ -514,7 +527,7 @@ SyncReport runSyncJob(const QString &root, const QList<TrackMeta> &tracks, const
         options.maxFileBytes = 0xffffffffLL;
     SyncPlan plan = buildSyncPlan(tracks, manifest, options);
     if (options.vehicle.enabled && plan.fatalError.isEmpty()) {
-        plan = applyVehicleProfile(std::move(plan), options.vehicle);
+        plan = applyVehicleProfile(std::move(plan), options.vehicle, cancel);
         switch (fat) {
         case Fat32Status::Verified:
             plan.filesystemNotice = QStringLiteral("Buick compatibility: FAT32 verified.");
@@ -534,6 +547,7 @@ SyncReport runSyncJob(const QString &root, const QList<TrackMeta> &tracks, const
         report.partnershipId = options.partnershipId;
         return report;
     }
+    if (cancel->load()) { SyncReport report; report.cancelled = true; return report; }
     SyncReport report = executeSyncPlan(root, plan, progress, cancel);
     if (report.partnershipId.isEmpty()) {
         report.partnershipId = plan.partnershipId;
@@ -1051,6 +1065,22 @@ void MainWindow::buildUi()
     categoryGrid_->setGridSize(QSize(128, 112));
     categoryGrid_->setWordWrap(true);
     categoryGrid_->hide();
+    categoryGrid_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(categoryGrid_, &QWidget::customContextMenuRequested, this, [this](const QPoint &point) {
+        const auto *item = categoryGrid_->itemAt(point);
+        if (!item) return;
+        const QString label = item->text();
+        QList<TrackRecord> tracks;
+        if (navRole_ == QLatin1String("artists")) tracks = db_.tracksForArtist(label);
+        else if (navRole_ == QLatin1String("albums")) tracks = db_.tracksForAlbum(label);
+        else if (navRole_ == QLatin1String("genres")) tracks = db_.tracksForGenre(label);
+        QList<qint64> ids;
+        for (const auto &track : tracks) ids.append(track.id);
+        if (ids.isEmpty()) return;
+        QMenu menu(this);
+        populatePlaylistMenu(menu, [ids] { return ids; });
+        menu.exec(categoryGrid_->viewport()->mapToGlobal(point));
+    });
     libraryLayout_->addWidget(categoryGrid_, 1);
     connect(categoryGrid_, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
         auto *parent = nav_->currentItem();
@@ -1084,20 +1114,27 @@ void MainWindow::buildUi()
             playRow(0);
         }
     });
-    connect(browseStrip_, &AlbumStrip::albumMenuRequested, this, [this](const QString &album, const QPoint &pos) {
-        artistAlbum_ = album;
-        reloadTracks();
+    auto albumMenu = [this](const QString &artist, const QString &album, const QPoint &pos) {
+        QList<qint64> tracks;
+        for (const auto &track : db_.tracksForArtist(artist))
+            if (track.album.compare(album, Qt::CaseInsensitive) == 0) tracks.append(track.id);
+        if (tracks.isEmpty()) return;
         QMenu menu(this);
-        menu.addAction(QStringLiteral("Play"), this, [this] { if (tracks_->rowCount() > 0) playRow(0); });
-        menu.addAction(QStringLiteral("Add to Now Playing"), this, [this] { addTracksToQueue(selectedTrackIds(), false); });
-        menu.addAction(QStringLiteral("Add to Sync"), this, [this] { addTracksToSync(selectedTrackIds(), QString()); });
-        menu.addAction(QStringLiteral("Find album art"), this, [this, album] {
-            updateAlbumArt(filter_, album, false);
+        menu.addAction(QStringLiteral("Play"), this, [this, tracks] {
+            queue_.clear();
+            order_.clear();
+            queuePos_ = -1;
+            addTracksToQueue(tracks, true);
         });
-        menu.addAction(QStringLiteral("Update info"), this, [this, album] {
-            findAlbumInfo(filter_, album);
-        });
+        menu.addAction(QStringLiteral("Add to Now Playing"), this, [this, tracks] { addTracksToQueue(tracks, false); });
+        menu.addAction(QStringLiteral("Add to Sync"), this, [this, tracks] { addTracksToSync(tracks, QString()); });
+        populatePlaylistMenu(menu, [tracks] { return tracks; });
+        menu.addAction(QStringLiteral("Find album art"), this, [this, artist, album] { updateAlbumArt(artist, album, false); });
+        menu.addAction(QStringLiteral("Update info"), this, [this, artist, album] { findAlbumInfo(artist, album); });
         menu.exec(pos);
+    };
+    connect(browseStrip_, &AlbumStrip::albumMenuRequested, this, [this, albumMenu](const QString &album, const QPoint &pos) {
+        albumMenu(filter_, album, pos);
     });
     connect(browseStrip_, &AlbumStrip::userScrolled, this, &MainWindow::noteUserScrolled);
 
@@ -1131,7 +1168,11 @@ void MainWindow::buildUi()
     nowPlaying_->installEventFilter(this);
     connect(playingStrip_, &AlbumStrip::albumClicked, browseStrip_, &AlbumStrip::albumClicked);
     connect(playingStrip_, &AlbumStrip::albumPlayed, browseStrip_, &AlbumStrip::albumPlayed);
-    connect(playingStrip_, &AlbumStrip::albumMenuRequested, browseStrip_, &AlbumStrip::albumMenuRequested);
+    connect(playingStrip_, &AlbumStrip::albumMenuRequested, this, [this, albumMenu](const QString &album, const QPoint &pos) {
+        if (queuePos_ < 0 || queuePos_ >= order_.size()) return;
+        const auto track = db_.track(queue_.at(order_.at(queuePos_)).trackId);
+        albumMenu(track.albumArtist.isEmpty() ? track.artist : track.albumArtist, album, pos);
+    });
     connect(playingStrip_, &AlbumStrip::userScrolled, this, &MainWindow::noteUserScrolled);
     centerStack_ = new QStackedWidget(this);
     centerStack_->addWidget(nowPlayingPage_);
@@ -1409,20 +1450,7 @@ void MainWindow::buildUi()
                 playRow(rows.first().row());
             }
         });
-        QMenu *playlists = menu.addMenu(QStringLiteral("Add to playlist"));
-        playlists->addAction(QStringLiteral("New playlist..."), this, &MainWindow::newPlaylistFromSelection);
-        playlists->addSeparator();
-        for (const PlaylistRecord &playlist : db_.playlists()) {
-            playlists->addAction(playlist.name, this, [this, id = playlist.id] {
-                for (qint64 trackId : playlistSelection()) {
-                    db_.addToPlaylist(id, trackId);
-                }
-                savePlaylistFile(id);
-                if (mode_ == ViewMode::Playlist && playlistId_ == id) {
-                    reloadTracks();
-                }
-            });
-        }
+        populatePlaylistMenu(menu, [this] { return playlistSelection(); });
         menu.addAction(QStringLiteral("Add to play queue"), this, [this] { addTracksToQueue(selectedTrackIds(), false); });
         menu.addAction(QStringLiteral("Add to Sync list"), this, [this] {
             addTracksToSync(selectedTrackIds(), tracks_->property("playlistName").toString());
@@ -1465,6 +1493,24 @@ void MainWindow::buildUi()
         menu.addAction(QStringLiteral("Show in file manager"), this, &MainWindow::showInFolder);
         menu.addAction(QStringLiteral("Remove from library"), this, &MainWindow::removeFromLibrary);
         menu.exec(tracks_->viewport()->mapToGlobal(pos));
+    });
+    playList_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(playList_, &QWidget::customContextMenuRequested, this, [this](const QPoint &point) {
+        if (playList_->selectionModel()->selectedRows().isEmpty()) {
+            if (auto *item = playList_->itemAt(point)) playList_->selectRow(item->row());
+        }
+        QMenu menu(this);
+        populatePlaylistMenu(menu, [this] {
+            QList<qint64> tracks;
+            for (const auto &row : playList_->selectionModel()->selectedRows()) {
+                if (row.row() >= order_.size()) continue;
+                const auto &entry = queue_.at(order_.at(row.row()));
+                const auto id = entry.trackId > 0 ? entry.trackId : devicePlaylistTrackId(entry.path);
+                if (id > 0) tracks.append(id);
+            }
+            return tracks;
+        });
+        menu.exec(playList_->viewport()->mapToGlobal(point));
     });
     connect(playList_, &QTableWidget::itemDoubleClicked, this, [this](QTableWidgetItem *item) {
         if (!item || item->row() < 0 || item->row() >= order_.size()) {
@@ -1922,6 +1968,8 @@ void MainWindow::refreshMediaFiles()
 
 void MainWindow::showMediaLibrary(bool pictures)
 {
+    browseStrip_->setAlbums({});
+    libraryButtonBar_->hide();
     tracks_->hide();
     if (libraryCover_) {
         libraryCover_->hide();
@@ -2185,6 +2233,7 @@ void MainWindow::reloadTracks()
     emptyLabel_->setText(QStringLiteral("No music in the library. Use File → Add folder to library."));
     tracks_->setRowCount(0);
     const bool playlistMode = mode_ == ViewMode::Playlist;
+    libraryButtonBar_->setVisible(playlistMode);
     tracks_->setDragDropMode(playlistMode ? QAbstractItemView::DragDrop : QAbstractItemView::DragOnly);
     tracks_->viewport()->setAcceptDrops(playlistMode);
     playlistUp_->setVisible(playlistMode);
@@ -2578,15 +2627,30 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
         if (!drop->mimeData()->hasFormat(QLatin1String(kTrackMime))) {
             return QMainWindow::eventFilter(watched, event);
         }
-        drop->acceptProposedAction();
+        drop->setDropAction(Qt::CopyAction);
+        drop->accept();
         if (event->type() == QEvent::Drop) {
-            int target = tracks_->indexAt(drop->position().toPoint()).row();
-            if (target < 0) {
-                target = qMax(0, tracks_->rowCount() - 1);
+            if (drop->source() != tracks_) {
+                dropOnPlaylist(playlistId_, header_->text(), drop->mimeData());
+                return true;
             }
             const int from = tracks_->currentRow();
-            if (from >= 0 && from != target) {
-                db_.movePlaylistItem(playlistId_, from, target);
+            int target = tracks_->indexAt(drop->position().toPoint()).row();
+            if (target < 0) target = tracks_->rowCount() - 1;
+            if (from < 0 || target < 0 || from == target) return true;
+            const auto *source = tracks_->item(from, 0);
+            const auto *destination = tracks_->item(target, 0);
+            if (!source || !destination) return true;
+            const auto sourceId = source->data(Qt::UserRole + 1).toLongLong();
+            const auto destinationId = destination->data(Qt::UserRole + 1).toLongLong();
+            const auto items = db_.playlistItems(playlistId_);
+            int oldIndex = -1;
+            int newIndex = -1;
+            for (int i = 0; i < items.size(); ++i) {
+                if (items.at(i).itemId == sourceId) oldIndex = i;
+                if (items.at(i).itemId == destinationId) newIndex = i;
+            }
+            if (oldIndex >= 0 && newIndex >= 0 && db_.movePlaylistItem(playlistId_, oldIndex, newIndex)) {
                 savePlaylistFile(playlistId_);
                 reloadTracks();
                 tracks_->selectRow(target);
@@ -2614,27 +2678,10 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
             if (!item || item->data(0, Qt::UserRole).toString() != QLatin1String("playlist")) {
                 return QMainWindow::eventFilter(watched, event);
             }
-            drop->acceptProposedAction();
-            if (event->type() == QEvent::Drop) {
-                const qint64 playlistId = item->data(0, Qt::UserRole + 1).toLongLong();
-                const auto ids = idsFromMime(drop->mimeData());
-                QMessageBox choice(QMessageBox::Question, QStringLiteral("Add to playlist"),
-                    QStringLiteral("Add %1 selected song(s) to %2?").arg(ids.size()).arg(item->text(0)),
-                    QMessageBox::Cancel, this);
-                auto *top = choice.addButton(QStringLiteral("Add to top"), QMessageBox::AcceptRole);
-                auto *bottom = choice.addButton(QStringLiteral("Add to bottom"), QMessageBox::AcceptRole);
-                choice.setDefaultButton(bottom);
-                choice.exec();
-                if (choice.clickedButton() != top && choice.clickedButton() != bottom) return true;
-                if (!db_.insertPlaylistTracks(playlistId, ids, choice.clickedButton() == top)) {
-                    QMessageBox::warning(this, QStringLiteral("Playlist"), QStringLiteral("Could not add songs to the playlist."));
-                    return true;
-                }
-                savePlaylistFile(playlistId);
-                if (mode_ == ViewMode::Playlist && playlistId_ == playlistId) {
-                    reloadTracks();
-                }
-            }
+            drop->setDropAction(Qt::CopyAction);
+            drop->accept();
+            if (event->type() == QEvent::Drop)
+                dropOnPlaylist(item->data(0, Qt::UserRole + 1).toLongLong(), item->text(0), drop->mimeData());
             return true;
         }
         if (!playlist) {
@@ -2975,6 +3022,7 @@ void MainWindow::showLibrary()
 
 void MainWindow::showCategoryThumbnails()
 {
+    libraryButtonBar_->hide();
     tracks_->hide();
     mediaGrid_->hide();
     libraryCover_->hide();
@@ -3065,7 +3113,7 @@ void MainWindow::loadDeviceTracks()
         QList<TrackRecord> records;
         while (files.hasNext()) {
             const QString path = files.next();
-            if (!isAudioPath(path)) continue;
+            if (!syncSourceIsMusic(path)) continue;
             const auto entry = managed.value(root.relativeFilePath(path).toLower());
             auto record = local.value(entry.libraryKey);
             if (record.id <= 0) {
@@ -3089,6 +3137,16 @@ void MainWindow::loadDeviceTracks()
     }));
 }
 
+qint64 MainWindow::devicePlaylistTrackId(const QString &path)
+{
+    if (path.isEmpty()) return 0;
+    for (const auto &track : deviceTracks_) {
+        if (track.path != path || !QFileInfo(path).isFile()) continue;
+        return track.id > 0 ? track.id : db_.upsertTrack(track);
+    }
+    return 0;
+}
+
 QList<qint64> MainWindow::playlistSelection()
 {
     if (mode_ != ViewMode::Device || librarySearchActive()) return selectedTrackIds();
@@ -3097,14 +3155,56 @@ QList<qint64> MainWindow::playlistSelection()
         const auto *item = tracks_->item(row.row(), 0);
         if (!item) continue;
         qint64 id = item->data(Qt::UserRole).toLongLong();
-        if (id <= 0) {
-            const QString path = item->data(Qt::UserRole + 2).toString();
-            for (const auto &track : deviceTracks_)
-                if (track.path == path && QFileInfo(path).isFile()) { id = db_.upsertTrack(track); break; }
-        }
+        if (id <= 0) id = devicePlaylistTrackId(item->data(Qt::UserRole + 2).toString());
         if (id > 0) ids.append(id);
     }
     return ids;
+}
+
+void MainWindow::populatePlaylistMenu(QMenu &menu, const std::function<QList<qint64>()> &selection)
+{
+    auto *playlists = menu.addMenu(QStringLiteral("Add to playlist"));
+    playlists->addAction(QStringLiteral("New playlist…"), this, [this, selection] {
+        createPlaylistFromTracks(selection());
+    });
+    playlists->addSeparator();
+    for (const auto &playlist : db_.playlists()) {
+        playlists->addAction(playlist.name, this, [this, selection, id = playlist.id] {
+            addPlaylistTracks(id, selection(), false);
+        });
+    }
+}
+
+void MainWindow::addPlaylistTracks(qint64 playlistId, const QList<qint64> &tracks, bool prepend)
+{
+    if (tracks.isEmpty()) return;
+    if (!db_.insertPlaylistTracks(playlistId, tracks, prepend)) {
+        QMessageBox::warning(this, QStringLiteral("Playlist"), QStringLiteral("Could not add songs to the playlist."));
+        return;
+    }
+    savePlaylistFile(playlistId);
+    if (mode_ == ViewMode::Playlist && playlistId_ == playlistId) reloadTracks();
+}
+
+void MainWindow::dropOnPlaylist(qint64 playlistId, const QString &name, const QMimeData *mime)
+{
+    auto ids = idsFromMime(mime);
+    if (ids.isEmpty()) return;
+    const auto paths = mime->data(QStringLiteral("application/x-lmp-track-paths")).split(char(0));
+    QMessageBox choice(QMessageBox::Question, QStringLiteral("Add to playlist"),
+        QStringLiteral("Add %1 selected song(s) to %2?").arg(ids.size()).arg(name),
+        QMessageBox::Cancel, this);
+    auto *top = choice.addButton(QStringLiteral("Add to top"), QMessageBox::AcceptRole);
+    auto *bottom = choice.addButton(QStringLiteral("Add to bottom"), QMessageBox::AcceptRole);
+    choice.setDefaultButton(bottom);
+    choice.exec();
+    if (choice.clickedButton() != top && choice.clickedButton() != bottom) return;
+    if (paths.size() == ids.size()) {
+        for (int i = 0; i < ids.size(); ++i)
+            if (ids.at(i) <= 0) ids[i] = devicePlaylistTrackId(QString::fromUtf8(paths.at(i)));
+    }
+    ids.removeIf([](qint64 id) { return id <= 0; });
+    addPlaylistTracks(playlistId, ids, choice.clickedButton() == top);
 }
 
 void MainWindow::onNavChanged()
@@ -3799,11 +3899,6 @@ void MainWindow::savePlaylistFile(qint64 playlistId)
     }
 }
 
-void MainWindow::newPlaylistFromSelection()
-{
-    createPlaylist();
-}
-
 void MainWindow::renamePlaylistById(qint64 playlistId)
 {
     QString current;
@@ -3956,6 +4051,11 @@ void MainWindow::findDuplicatePlaylists()
 
 void MainWindow::createPlaylist()
 {
+    createPlaylistFromTracks(playlistSelection());
+}
+
+void MainWindow::createPlaylistFromTracks(const QList<qint64> &tracks)
+{
     bool ok = false;
     const QString name = QInputDialog::getText(this, QStringLiteral("New playlist"), QStringLiteral("Name"),
                                                QLineEdit::Normal, QString(), &ok).trimmed();
@@ -3968,9 +4068,7 @@ void MainWindow::createPlaylist()
         QMessageBox::warning(this, QStringLiteral("Playlist"), QStringLiteral("A playlist with that name already exists."));
         return;
     }
-    for (qint64 trackId : playlistSelection()) {
-        db_.addToPlaylist(id, trackId);
-    }
+    if (!tracks.isEmpty()) db_.insertPlaylistTracks(id, tracks, false);
     savePlaylistFile(id);
     // Only insert the new playlist; rebuilding the navigation tree resets the view.
     QTreeWidgetItemIterator it(nav_);
@@ -4380,7 +4478,7 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool
     job->root = QDir(volume.mountPoint).canonicalPath();
     job->parentDevice = volume.parentDevice;
     for (const auto &other : syncJobs_) {
-        if (other->root == job->root) return;
+        if (syncTargetsOverlap(other->root, job->root)) return;
     }
     syncJobs_.insert(volume.volumeKey, job);
     syncReports_.remove(volume.volumeKey);
@@ -4636,7 +4734,7 @@ void MainWindow::rebuildSyncManifest()
     auto job = std::make_shared<DeviceSyncJob>();
     job->root = QDir(root).canonicalPath();
     job->parentDevice = volume.parentDevice;
-    for (const auto &other : syncJobs_) if (other->root == job->root) return;
+    for (const auto &other : syncJobs_) if (syncTargetsOverlap(other->root, job->root)) return;
     job->watcher = new QFutureWatcher<SyncReport>(this);
     syncJobs_.insert(key, job);
     DeviceRecord device = db_.device(key);
@@ -4667,14 +4765,18 @@ void MainWindow::rebuildSyncManifest()
         Database workerDb;
         if (!workerDb.open(databasePath, &report.fatalError)) return report;
         const auto loaded = readManifest(root);
-        QList<TrackMeta> library;
-        for (const auto &track : workerDb.allTracks()) {
-            if (job->cancel.load()) break;
-            if (syncSourceIsMusic(track.path)) library.append(toMeta(track));
-        }
         SyncOptions options;
         options.compressionKbps = device.compressionKbps;
         options.vehicle = vehicleProfileFromDevice(device);
+        QHash<QString, QByteArray> artworkCache;
+        auto *artwork = options.vehicle.enabled && options.vehicle.skipArtwork ? nullptr : &artworkCache;
+        auto library = collectSavedSyncTracks(workerDb, device.volumeKey, artwork, &job->cancel);
+        QSet<QString> known;
+        for (const auto &track : library) known.insert(track.libraryKey);
+        for (const auto &track : workerDb.allTracks()) {
+            if (job->cancel.load()) break;
+            if (!known.contains(track.path) && syncSourceIsMusic(track.path)) library.append(toMeta(track, artwork));
+        }
         Manifest manifest = reconstructManifest(root, library, loaded.manifest, &job->cancel, options);
         if (job->cancel.load()) { report.cancelled = true; return report; }
         if (manifest.partnershipId.isEmpty()) manifest.partnershipId = device.partnershipId;
@@ -4713,12 +4815,16 @@ void MainWindow::ejectDevice()
     const VolumeInfo volume = currentVolume();
     const QString root = QDir(volume.mountPoint).canonicalPath();
     for (const auto &job : syncJobs_) {
-        if (job->root != root && (volume.parentDevice.isEmpty() || volume.parentDevice != job->parentDevice)) continue;
+        if (!syncTargetsOverlap(job->root, root) && (volume.parentDevice.isEmpty() || volume.parentDevice != job->parentDevice)) continue;
         QMessageBox::information(this, QStringLiteral("Eject"), QStringLiteral("Wait for synchronization or manifest recovery to finish on this drive."));
         return;
     }
-    if (!volume.mountPoint.isEmpty() && !readManifest(volume.mountPoint).error.isEmpty()) {
-        QMessageBox::warning(this, QStringLiteral("Eject"), QStringLiteral("Rebuild Sync Manifest before ejecting this device."));
+    for (const auto &partition : probedVolumes_) {
+        if (partition.mountPoint.isEmpty() || (partition.volumeKey != volume.volumeKey &&
+            (volume.parentDevice.isEmpty() || partition.parentDevice != volume.parentDevice))) continue;
+        if (readManifest(partition.mountPoint).error.isEmpty()) continue;
+        QMessageBox::warning(this, QStringLiteral("Eject"),
+            QStringLiteral("Rebuild Sync Manifest for %1 before ejecting this drive.").arg(partition.label));
         return;
     }
     if (volume.devicePath.isEmpty() || volume.volumeKey.startsWith(QLatin1String("folder:"))) {

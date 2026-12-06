@@ -6,6 +6,8 @@
 #include "Paths.h"
 
 #include <QDir>
+#include <QDateTime>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QUrl>
@@ -196,7 +198,16 @@ MediaPreview loadMediaPreview(const QString &path, const QString &cacheRoot, boo
     if (path.isEmpty() || !QFileInfo::exists(path)) {
         return preview;
     }
+    const QString cached = lmpThumbnailPath(cacheRoot, path);
+    auto save = [&] {
+        if (preview.image.isNull()) return;
+        QDir().mkpath(QFileInfo(cached).absolutePath());
+        QSaveFile output(cached);
+        if (output.open(QIODevice::WriteOnly) && preview.image.save(&output, "PNG")) output.commit();
+    };
     if (picture) {
+        preview.image = readCached(cached);
+        if (!preview.image.isNull()) return preview;
         QImageReader reader(path);
         reader.setAutoTransform(true);
         const QSize source = reader.size();
@@ -204,16 +215,16 @@ MediaPreview loadMediaPreview(const QString &path, const QString &cacheRoot, boo
             reader.setScaledSize(source.scaled(320, 180, Qt::KeepAspectRatio));
         }
         preview.image = reader.read();
+        save();
         return preview;
     }
     const QString desktop = freedesktopThumbnail(path);
-    if (!desktop.isEmpty()) {
+    if (!desktop.isEmpty() && QFileInfo(desktop).lastModified() >= QFileInfo(path).lastModified()) {
         preview.image = readCached(desktop);
         if (!preview.image.isNull()) {
             return preview;
         }
     }
-    const QString cached = lmpThumbnailPath(cacheRoot, path);
     if (QFileInfo::exists(cached)) {
         preview.image = readCached(cached);
         if (!preview.image.isNull()) {
@@ -221,10 +232,7 @@ MediaPreview loadMediaPreview(const QString &path, const QString &cacheRoot, boo
         }
     }
     preview.image = grabVideoFrame(path, &preview.durationMs);
-    if (!preview.image.isNull()) {
-        QDir().mkpath(QFileInfo(cached).absolutePath());
-        preview.image.save(cached, "PNG");
-    }
+    save();
     return preview;
 }
 

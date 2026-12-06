@@ -268,7 +268,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
 
     if (!markManifestPending(deviceRoot, &report.fatalError)) return report;
 
-    const int total = plan.removals.size() + plan.copies.size() + plan.artwork.size() + plan.playlists.size() + 1;
+    int total = plan.removals.size() + plan.copies.size() + plan.artwork.size() + plan.playlists.size() + 1;
     int completed = 0;
     qint64 bytesCopied = 0;
     const qint64 bytesTotal = plan.bytesToCopy > 0 ? plan.bytesToCopy : 0;
@@ -280,11 +280,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         tick.total = total > 0 ? total : 1;
         tick.bytesCopied = bytesCopied;
         tick.bytesTotal = bytesTotal;
-        if (bytesTotal > 0) {
-            tick.percent = static_cast<int>((bytesCopied * 100) / bytesTotal);
-        } else {
-            tick.percent = static_cast<int>((completed * 100) / tick.total);
-        }
+        tick.percent = static_cast<int>((qint64(completed) * 100) / tick.total);
         if (progress) {
             progress(tick);
         }
@@ -377,6 +373,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
 
     QList<PlannedCopy> copies = plan.copies;
     copies.append(repairs);
+    total += repairs.size();
     for (const PlannedCopy &copy : copies) {
         if (stop || cancelled(cancel)) {
             stop = true;
@@ -608,21 +605,8 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         if (!plan.filesystemNotice.isEmpty()) report.notices.append(plan.filesystemNotice);
     }
     report.notices.append(plan.notices);
-    ++completed;
-    emitProgress(QStringLiteral("Done"), QString());
-    if (progress) {
-        SyncProgress done;
-        done.phase = QStringLiteral("Done");
-        done.completed = total;
-        done.total = total > 0 ? total : 1;
-        done.bytesCopied = bytesCopied;
-        done.bytesTotal = bytesTotal;
-        done.percent = report.cancelled ? done.percent : 100;
-        if (!report.cancelled) {
-            done.percent = 100;
-        }
-        progress(done);
-    }
+    if (!report.cancelled && report.fatalError.isEmpty()) completed = total;
+    emitProgress(report.cancelled ? QStringLiteral("Cancelled") : QStringLiteral("Done"), QString());
     return report;
 }
 

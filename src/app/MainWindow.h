@@ -19,10 +19,12 @@
 
 #include <atomic>
 #include <memory>
+#include <functional>
 #include <QHash>
 
 class QAction;
 class QComboBox;
+class QMimeData;
 class QFileSystemWatcher;
 class QLabel;
 class QLineEdit;
@@ -89,6 +91,11 @@ private:
     void updateDeviceGroups();
     QString deviceGroupValue(const TrackRecord &track, int group) const;
     QList<qint64> playlistSelection();
+    qint64 devicePlaylistTrackId(const QString &path);
+    void populatePlaylistMenu(QMenu &menu, const std::function<QList<qint64>()> &selection);
+    void addPlaylistTracks(qint64 playlistId, const QList<qint64> &tracks, bool prepend);
+    void dropOnPlaylist(qint64 playlistId, const QString &name, const QMimeData *mime);
+    void createPlaylistFromTracks(const QList<qint64> &tracks);
     void showPictureViewer(int index);
     void playVideoPath(const QString &path);
     void playRow(int row);
@@ -126,7 +133,6 @@ private:
     void ensureDefaultFolders();
     void ensurePlaylistFolder();
     void savePlaylistFile(qint64 playlistId);
-    void newPlaylistFromSelection();
     void renamePlaylistById(qint64 playlistId);
     void deletePlaylistById(qint64 playlistId);
     void removeDuplicateEntries(qint64 playlistId);

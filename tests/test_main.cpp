@@ -264,7 +264,9 @@ private slots:
         QVERIFY(library.isValid() && device.isValid());
         const QString source = library.filePath(QStringLiteral("song.mp3"));
         writeBytes(source, 32);
-        const auto track = meta(source, 32);
+        auto track = meta(source, 32);
+        track.playlistName = QStringLiteral("Test playlist");
+        track.artworkJpeg = QByteArray::fromHex("ffd8ffd9");
         lmp::SyncOptions options;
         options.partnershipId = QStringLiteral("partner");
         const auto plan = lmp::buildSyncPlan({track}, {}, options);
@@ -275,8 +277,9 @@ private slots:
         writeBytes(device.filePath(QStringLiteral("WMPInfo.xml")), 12);
         writeBytes(device.filePath(QStringLiteral("Music/personal.jpg")), 32);
         QVERIFY(!lmp::readManifest(device.path()).error.isEmpty());
-        lmp::Manifest recovered = lmp::reconstructManifest(device.path(), {track}, {});
-        QCOMPARE(recovered.tracks.size(), 1);
+        lmp::Manifest recovered = lmp::reconstructManifest(device.path(), {track}, {}, nullptr, options);
+        QCOMPARE(recovered.tracks.size(), 3);
+        QCOMPARE(recovered.playlists.size(), 1);
         QCOMPARE(recovered.tracks.first().relativePath, plan.copies.first().relativePath);
         QCOMPARE(recovered.tracks.first().libraryKey, track.libraryKey);
         recovered.partnershipId = options.partnershipId;

@@ -308,8 +308,7 @@ VehicleProfile vehicleProfileFromDevice(const DeviceRecord &device)
     profile.buickModelYear = device.buickModelYear;
     if (!profile.buickModelYear && device.vehicleMaxFolders == 0 && device.vehicleMaxDepth == 5
         && device.vehicleMaxFiles == 255) {
-        if (device.vehicleMaxTracks == 9500) profile.buickModelYear = 2013;
-        if (device.vehicleMaxTracks == 14500) profile.buickModelYear = 2017;
+        profile.buickModelYear = device.vehicleMaxTracks == 9500 ? 2013 : 2017;
     }
     profile.maxFilesPerFolder = device.vehicleMaxFiles;
     profile.maxFolders = device.vehicleMaxFolders;
@@ -338,7 +337,7 @@ void storeVehicleProfile(DeviceRecord &device, const VehicleProfile &profile)
     device.vehicleSort = profile.sortForPlayback;
 }
 
-SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
+SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const std::atomic<bool> *cancel)
 {
     if (!profile.enabled) {
         return plan;
@@ -459,10 +458,17 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
             if (indices.size() < 2) continue;
             QSet<QByteArray> hashes;
             for (int i : indices) {
+                if (cancel && cancel->load()) return plan;
                 QFile source(items.at(i).sourcePath);
                 if (!source.open(QIODevice::ReadOnly)) continue;
                 QCryptographicHash hash(QCryptographicHash::Sha256);
-                if (!hash.addData(&source)) continue;
+                while (!source.atEnd()) {
+                    if (cancel && cancel->load()) return plan;
+                    const auto chunk = source.read(256 * 1024);
+                    if (chunk.isEmpty()) break;
+                    hash.addData(chunk);
+                }
+                if (source.error() != QFile::NoError) continue;
                 const auto digest = hash.result();
                 if (hashes.contains(digest)) { items[i].drop = true; ++duplicates; }
                 else hashes.insert(digest);

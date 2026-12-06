@@ -3,6 +3,7 @@
 #include "Manifest.h"
 
 #include "Naming.h"
+#include "Playlists.h"
 #include "TagReader.h"
 #include "SyncPlan.h"
 #include "Vehicle.h"
@@ -197,7 +198,7 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
     QHash<QString, const TrackMeta *> sources;
     for (const auto &track : library) sources.insert(track.libraryKey, &track);
     SyncPlan plan = buildSyncPlan(library, {}, options);
-    if (options.vehicle.enabled) plan = applyVehicleProfile(std::move(plan), options.vehicle);
+    if (options.vehicle.enabled) plan = applyVehicleProfile(std::move(plan), options.vehicle, cancel);
     for (const auto &copy : plan.copies)
         if (const auto *source = sources.value(copy.libraryKey)) expected.insert(copy.relativePath.toLower(), source);
     auto digest = [](const QString &path) {
@@ -251,6 +252,45 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
         if (compression) entry.sourceMtime = 0;
         backup.tracks.append(entry);
         knownKeys.insert(entry.libraryKey);
+    }
+    if (cancel && cancel->load()) return backup;
+    QHash<QString, QString> recoveredMusic;
+    QSet<QString> recoveredFolders;
+    for (const auto &track : backup.tracks) {
+        if (track.libraryKey.startsWith(QLatin1String("lmp:art:"))) continue;
+        recoveredMusic.insert(track.libraryKey, track.relativePath);
+        recoveredFolders.insert(QFileInfo(track.relativePath).path().toLower());
+    }
+    const auto matches = [&](const QString &relative, const QByteArray &bytes) {
+        const auto path = resolvedDevicePath(deviceRoot, relative, nullptr);
+        if (path.isEmpty()) return false;
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) && file.size() == bytes.size() && file.readAll() == bytes;
+    };
+    for (const auto &art : plan.artwork) {
+        if (cancel && cancel->load()) return backup;
+        if (knownPaths.contains(art.relativePath.toLower())
+            || !recoveredFolders.contains(QFileInfo(art.relativePath).path().toLower())
+            || !matches(art.relativePath, art.jpeg)) continue;
+        ManifestTrack entry;
+        entry.libraryKey = art.libraryKey;
+        entry.relativePath = art.relativePath;
+        entry.sizeBytes = art.jpeg.size();
+        entry.title = QFileInfo(art.relativePath).fileName();
+        backup.tracks.append(entry);
+    }
+    QSet<QString> existingPlaylists;
+    for (const auto &playlist : backup.playlists) existingPlaylists.insert(playlist.relativePath.toLower());
+    for (const auto &playlist : plan.playlists) {
+        if (cancel && cancel->load()) return backup;
+        if (existingPlaylists.contains(playlist.relativePath.toLower())) continue;
+        QStringList media;
+        for (const auto &key : playlist.libraryKeys) {
+            const auto path = recoveredMusic.value(key);
+            if (!path.isEmpty()) media.append(deviceMediaSrc(path));
+        }
+        if (!media.isEmpty() && matches(playlist.relativePath, wplDocument(playlist.name, media).toUtf8()))
+            backup.playlists.append({playlist.name, playlist.relativePath});
     }
     return backup;
 }

@@ -4,6 +4,8 @@
 #include "Database.h"
 #include "SyncTypes.h"
 
+#include <atomic>
+
 namespace lmp {
 
 enum class VehiclePreset { Strict, Typical, Large, BuickRegal2017, BuickRegal2013 };
@@ -20,7 +22,7 @@ void storeVehicleProfile(DeviceRecord &device, const VehicleProfile &profile);
 
 // Rewrite a finished sync plan so the device stays inside the profile. Tracks
 // that still do not fit are marked Exceeds vehicle limit and are not copied.
-SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile);
+SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const std::atomic<bool> *cancel = nullptr);
 
 // Move the named files out of the directory and back in the requested order.
 // On FAT that order is the order a head unit walks. createdOrder receives the
