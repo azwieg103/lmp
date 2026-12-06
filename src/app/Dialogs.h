@@ -24,7 +24,7 @@ struct DeviceSetupResult {
     bool shuffleWhatSyncs = false;
     bool autoSync = false;
     bool syncEntireLibrary = false;
-    int compressionKbps = 0;
+    int compressionKbps = 128;
     QList<qint64> playlistIds;
     VehicleProfile vehicle;
 };

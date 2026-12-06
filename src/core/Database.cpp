@@ -167,7 +167,7 @@ bool Database::openFresh(const QString &filePath, QString *error)
         " vehicle_skip_artwork INTEGER NOT NULL DEFAULT 1,"
         " vehicle_hide_relationship INTEGER NOT NULL DEFAULT 1,"
         " vehicle_sort INTEGER NOT NULL DEFAULT 1,"
-        " sync_entire_library INTEGER NOT NULL DEFAULT 0, compression_kbps INTEGER NOT NULL DEFAULT 0)",
+        " sync_entire_library INTEGER NOT NULL DEFAULT 0, compression_kbps INTEGER NOT NULL DEFAULT 128)",
         "CREATE TABLE IF NOT EXISTS device_folders ("
         " volume_key TEXT NOT NULL,"
         " folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,"
@@ -226,7 +226,7 @@ bool Database::openFresh(const QString &filePath, QString *error)
         {QStringLiteral("vehicle_hide_relationship"), QStringLiteral("INTEGER NOT NULL DEFAULT 1")},
         {QStringLiteral("vehicle_sort"), QStringLiteral("INTEGER NOT NULL DEFAULT 1")},
         {QStringLiteral("sync_entire_library"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
-        {QStringLiteral("compression_kbps"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+        {QStringLiteral("compression_kbps"), QStringLiteral("INTEGER NOT NULL DEFAULT 128")},
     };
     QSet<QString> trackColumns;
     if (!query.exec(QStringLiteral("PRAGMA table_info(tracks)"))) {
