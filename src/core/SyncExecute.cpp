@@ -509,6 +509,23 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             }
         }
     }
+    if (plan.simplifyMp3Tags) {
+        qint64 sourceBytes = 0;
+        qint64 deviceBytes = 0;
+        for (const auto &track : saved) {
+            if (track.libraryKey.startsWith(QLatin1String("lmp:art:"))) continue;
+            const QString full = resolvedDevicePath(deviceRoot, track.relativePath, nullptr);
+            if (full.isEmpty() || !QFileInfo(full).isFile()) continue;
+            sourceBytes += track.sizeBytes;
+            deviceBytes += QFileInfo(full).size();
+        }
+        report.notices.append(QStringLiteral("Buick sync: %1 copied, %2 unchanged, %3 skipped, %4 errors. Music source bytes: %5; device bytes: %6; net savings: %7.")
+            .arg(report.copied).arg(report.unchanged).arg(report.skipped).arg(report.errors)
+            .arg(sourceBytes).arg(deviceBytes).arg(sourceBytes - deviceBytes));
+        const QStorageInfo storage(deviceRoot);
+        if (storage.fileSystemType().toLower() != QByteArray("vfat") && storage.fileSystemType().toLower() != QByteArray("msdos"))
+            report.notices.append(QStringLiteral("Buick compatibility: FAT32 is recommended; detected filesystem: %1.").arg(QString::fromLatin1(storage.fileSystemType())));
+    }
     report.notices.append(plan.notices);
     ++completed;
     emitProgress(QStringLiteral("Done"), QString());
