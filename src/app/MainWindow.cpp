@@ -1268,6 +1268,47 @@ void MainWindow::buildUi()
                 startSync({}, false, true);
             });
             sync->setEnabled(configured && !syncJobs_.contains(key) && syncJobs_.size() < 2);
+            auto *rebuild = menu.addAction(QStringLiteral("Rebuild Sync Manifest"), this, [this, key] {
+                if (!syncJobs_.isEmpty()) return;
+                const int index = deviceCombo_->findData(key);
+                if (index < 0) return;
+                deviceCombo_->setCurrentIndex(index);
+                const auto volume = currentVolume();
+                if (volume.volumeKey != key || volume.mountPoint.isEmpty() || !QFileInfo(volume.mountPoint).isDir()) return;
+                if (QMessageBox::question(this, QStringLiteral("Rebuild Sync Manifest"),
+                    QStringLiteral("Reset the sync manifest for this device? Existing music will not be deleted. "
+                                   "Files already on the device will be treated as unmanaged and may need to be removed manually before syncing again."))
+                    != QMessageBox::Yes) return;
+                const QString root = volume.mountPoint;
+                const QString stamp = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                for (const QString &name : {QStringLiteral(".LMPSync.xml"), QStringLiteral("WMPInfo.xml")}) {
+                    const QString path = QDir(root).filePath(name);
+                    if (QFile::exists(path) && !QFile::copy(path, path + QStringLiteral(".rebuild-") + stamp)) {
+                        QMessageBox::warning(this, QStringLiteral("Rebuild Sync Manifest"), QStringLiteral("Could not back up the existing manifest. No reset performed."));
+                        return;
+                    }
+                }
+                DeviceRecord device = db_.device(key);
+                device.volumeKey = key;
+                device.mountHint = root;
+                if (device.displayName.isEmpty()) device.displayName = volume.label;
+                if (device.partnershipId.isEmpty()) device.partnershipId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                Manifest manifest;
+                manifest.partnershipId = device.partnershipId;
+                manifest.deviceName = device.displayName;
+                QString error;
+                const QString name = QFile::exists(QDir(root).filePath(QStringLiteral(".LMPSync.xml")))
+                    ? QStringLiteral(".LMPSync.xml") : QStringLiteral("WMPInfo.xml");
+                if (!writeManifest(root, manifest, &error, name)) {
+                    QMessageBox::warning(this, QStringLiteral("Rebuild Sync Manifest"), error);
+                    return;
+                }
+                db_.saveDevice(device);
+                updateSpaceLabel();
+                if (mode_ == ViewMode::Device) reloadTracks();
+                setStatus(QStringLiteral("Sync manifest reset. Existing media preserved."));
+            });
+            rebuild->setEnabled(syncJobs_.isEmpty());
             menu.addSeparator();
             auto *eject = menu.addAction(QStringLiteral("Safely Eject Device"), this, [this, key] {
                 const int index = deviceCombo_->findData(key);
