@@ -114,6 +114,10 @@ ManifestLoad readManifest(const QString &deviceRoot)
     for (const QString &path : manifestCandidates(deviceRoot)) {
         if (!QFile::exists(path)) continue;
         const auto candidate = readManifestFile(path);
+        if (!candidate.error.isEmpty()) {
+            const auto backup = readManifestFile(path + QStringLiteral(".bak"));
+            if (backup.exists && backup.error.isEmpty() && !backup.manifest.partnershipId.isEmpty()) return backup;
+        }
         if (candidate.error.isEmpty()) {
             if (!failure.exists) return candidate;
             // Do not adopt a different or stale relationship automatically.
@@ -135,6 +139,18 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
             *error = pathError;
         }
         return false;
+    }
+    // Keep the previous complete manifest for recovery; never replace it with damaged XML.
+    const auto previous = readManifestFile(path);
+    if (previous.exists && previous.error.isEmpty()) {
+        QFile source(path);
+        QSaveFile backup(path + QStringLiteral(".bak"));
+        backup.setDirectWriteFallback(false);
+        if (source.open(QIODevice::ReadOnly) && backup.open(QIODevice::WriteOnly)) {
+            const auto bytes = source.readAll();
+            if (source.error() == QFile::NoError && backup.write(bytes) == bytes.size()) backup.commit();
+            else backup.cancelWriting();
+        }
     }
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
