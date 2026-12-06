@@ -3,6 +3,7 @@
 #include "Vehicle.h"
 
 #include <QDir>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -369,7 +370,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
         const int before = copy.relativePath.size();
         QStringList parts = copy.relativePath.split(QLatin1Char('/'), Qt::SkipEmptyParts);
         for (int i = 0; i < parts.size(); ++i) {
-            const QString clipped = clipComponent(parts.at(i), profile.maxNameLength, i + 1 == parts.size());
+            const QString clipped = clipComponent(simplifyMp3 && i + 1 < parts.size() ? parts.at(i).normalized(QString::NormalizationForm_C).simplified() : parts.at(i), profile.maxNameLength, i + 1 == parts.size());
             if (clipped.size() != parts.at(i).size()) {
                 ++shortened;
             }
@@ -399,7 +400,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
         parseSort(slot, kept.relativePath);
         QStringList parts = kept.relativePath.split(QLatin1Char('/'), Qt::SkipEmptyParts);
         for (int i = 0; i < parts.size(); ++i) {
-            const QString clipped = clipComponent(parts.at(i), profile.maxNameLength, i + 1 == parts.size());
+            const QString clipped = clipComponent(simplifyMp3 && i + 1 < parts.size() ? parts.at(i).normalized(QString::NormalizationForm_C).simplified() : parts.at(i), profile.maxNameLength, i + 1 == parts.size());
             if (clipped.size() != parts.at(i).size()) {
                 ++shortened;
             }
@@ -424,6 +425,27 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
             }
         }
         if (unsupported) plan.notices.append(QStringLiteral("Buick compatibility: %1 tracks with unsupported file extensions skipped.").arg(unsupported));
+    }
+    if (simplifyMp3) {
+        // Hash only equal-sized candidates, and never collapse distinct recordings by title alone.
+        QHash<qint64, QList<int>> candidates;
+        for (int i = 0; i < items.size(); ++i)
+            if (!items.at(i).drop) candidates[items.at(i).sizeBytes].append(i);
+        int duplicates = 0;
+        for (const auto &indices : candidates) {
+            if (indices.size() < 2) continue;
+            QSet<QByteArray> hashes;
+            for (int i : indices) {
+                QFile source(items.at(i).sourcePath);
+                if (!source.open(QIODevice::ReadOnly)) continue;
+                QCryptographicHash hash(QCryptographicHash::Sha256);
+                if (!hash.addData(&source)) continue;
+                const auto digest = hash.result();
+                if (hashes.contains(digest)) { items[i].drop = true; ++duplicates; }
+                else hashes.insert(digest);
+            }
+        }
+        plan.notices.append(QStringLiteral("Buick compatibility: %1 byte-identical duplicate tracks skipped.").arg(duplicates));
     }
     int foldersSplit = 0;
     if (profile.maxFilesPerFolder > 0) {
@@ -462,6 +484,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
     std::sort(order.begin(), order.end(), [&](int a, int b) { return items.at(a).originalIndex < items.at(b).originalIndex; });
     for (int slotIndex : order) {
         Slot &slot = items[slotIndex];
+        if (slot.drop) continue;
         QString path = slot.newPath;
         QString lower = path.toLower();
         int copy = 2;
