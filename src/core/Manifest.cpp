@@ -5,6 +5,7 @@
 #include "Naming.h"
 
 #include <QFile>
+#include <QSaveFile>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 
@@ -109,13 +110,19 @@ ManifestLoad readManifestFile(const QString &path)
 
 ManifestLoad readManifest(const QString &deviceRoot)
 {
+    ManifestLoad failure;
     for (const QString &path : manifestCandidates(deviceRoot)) {
-        if (!QFile::exists(path)) {
-            continue;
+        if (!QFile::exists(path)) continue;
+        const auto candidate = readManifestFile(path);
+        if (candidate.error.isEmpty()) {
+            if (!failure.exists) return candidate;
+            // Do not adopt a different or stale relationship automatically.
+            break;
         }
-        return readManifestFile(path);
+        if (!failure.exists) failure = candidate;
     }
-    return {};
+    if (failure.exists) failure.error = QStringLiteral("The device sync manifest is damaged or incomplete. Existing music has been left untouched. Back up the device before repairing its sync relationship. Details: %1").arg(failure.error);
+    return failure;
 }
 
 bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString *error, const QString &fileName)
@@ -129,8 +136,9 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
         }
         return false;
     }
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly)) {
         if (error) {
             *error = file.errorString();
         }
@@ -170,7 +178,10 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
         }
         return false;
     }
-    file.close();
+    if (!file.commit()) {
+        if (error) *error = QStringLiteral("Could not safely save sync manifest: %1").arg(file.errorString());
+        return false;
+    }
     if (safeName.startsWith(QLatin1Char('.'))) {
         hideOnFat(path);
     }
