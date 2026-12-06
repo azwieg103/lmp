@@ -144,6 +144,13 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     syncEntireLibrary_->setChecked(device.syncEntireLibrary);
     syncEntireLibrary_->setToolTip(QStringLiteral("Include every music track, even if it is not in a playlist. Selected playlists retain priority."));
     layout->addWidget(syncEntireLibrary_);
+    compression_ = new QComboBox(this);
+    compression_->addItem(QStringLiteral("Original quality (no compression)"), 0);
+    for (int rate : {256, 192, 160, 128, 96})
+        compression_->addItem(QStringLiteral("MP3 compression: %1 kbps").arg(rate), rate);
+    compression_->setCurrentIndex(qMax(0, compression_->findData(device.compressionKbps)));
+    compression_->setToolTip(QStringLiteral("Compress higher-bitrate MP3 copies on this device only. Original library files are untouched."));
+    layout->addWidget(compression_);
     layout->addWidget(new QLabel(QStringLiteral("Playlists to sync, highest priority first"), this));
     auto *lists = new QHBoxLayout;
     available_ = new QListWidget(this);
@@ -275,6 +282,7 @@ DeviceSetupResult DeviceSetupDialog::result() const
     setup.shuffleWhatSyncs = shuffle_->isChecked();
     setup.autoSync = autoSync_->isChecked();
     setup.syncEntireLibrary = syncEntireLibrary_->isChecked();
+    setup.compressionKbps = compression_->currentData().toInt();
     for (int i = 0; i < chosen_->count(); ++i) {
         setup.playlistIds.append(chosen_->item(i)->data(Qt::UserRole).toLongLong());
     }

@@ -167,7 +167,7 @@ bool Database::openFresh(const QString &filePath, QString *error)
         " vehicle_skip_artwork INTEGER NOT NULL DEFAULT 1,"
         " vehicle_hide_relationship INTEGER NOT NULL DEFAULT 1,"
         " vehicle_sort INTEGER NOT NULL DEFAULT 1,"
-        " sync_entire_library INTEGER NOT NULL DEFAULT 0)",
+        " sync_entire_library INTEGER NOT NULL DEFAULT 0, compression_kbps INTEGER NOT NULL DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS device_folders ("
         " volume_key TEXT NOT NULL,"
         " folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,"
@@ -226,6 +226,7 @@ bool Database::openFresh(const QString &filePath, QString *error)
         {QStringLiteral("vehicle_hide_relationship"), QStringLiteral("INTEGER NOT NULL DEFAULT 1")},
         {QStringLiteral("vehicle_sort"), QStringLiteral("INTEGER NOT NULL DEFAULT 1")},
         {QStringLiteral("sync_entire_library"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+        {QStringLiteral("compression_kbps"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
     };
     QSet<QString> trackColumns;
     if (!query.exec(QStringLiteral("PRAGMA table_info(tracks)"))) {
@@ -1047,8 +1048,8 @@ bool Database::saveDevice(const DeviceRecord &device)
         "INSERT INTO devices(volume_key, display_name, reserved_percent, shuffle_what_syncs, auto_sync,"
         " partnership_id, mount_hint, vehicle_enabled, vehicle_max_files, vehicle_max_folders,"
         " vehicle_max_tracks, vehicle_max_depth, vehicle_max_name, vehicle_skip_playlists,"
-        " vehicle_skip_artwork, vehicle_hide_relationship, vehicle_sort, sync_entire_library)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        " vehicle_skip_artwork, vehicle_hide_relationship, vehicle_sort, sync_entire_library, compression_kbps)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         " ON CONFLICT(volume_key) DO UPDATE SET"
         " display_name = excluded.display_name, reserved_percent = excluded.reserved_percent,"
         " shuffle_what_syncs = excluded.shuffle_what_syncs, auto_sync = excluded.auto_sync,"
@@ -1059,7 +1060,7 @@ bool Database::saveDevice(const DeviceRecord &device)
         " vehicle_skip_playlists = excluded.vehicle_skip_playlists,"
         " vehicle_skip_artwork = excluded.vehicle_skip_artwork,"
         " vehicle_hide_relationship = excluded.vehicle_hide_relationship, vehicle_sort = excluded.vehicle_sort,"
-        " sync_entire_library = excluded.sync_entire_library"));
+        " sync_entire_library = excluded.sync_entire_library, compression_kbps = excluded.compression_kbps"));
     query.addBindValue(device.volumeKey);
     query.addBindValue(device.displayName);
     query.addBindValue(device.reservedPercent);
@@ -1078,6 +1079,7 @@ bool Database::saveDevice(const DeviceRecord &device)
     query.addBindValue(device.vehicleHideRelationship ? 1 : 0);
     query.addBindValue(device.vehicleSort ? 1 : 0);
     query.addBindValue(device.syncEntireLibrary ? 1 : 0);
+    query.addBindValue(device.compressionKbps);
     return query.exec();
 }
 
@@ -1089,7 +1091,7 @@ DeviceRecord Database::device(const QString &volumeKey) const
         "SELECT volume_key, display_name, reserved_percent, shuffle_what_syncs, auto_sync, partnership_id, mount_hint,"
         " vehicle_enabled, vehicle_max_files, vehicle_max_folders, vehicle_max_tracks, vehicle_max_depth,"
         " vehicle_max_name, vehicle_skip_playlists, vehicle_skip_artwork, vehicle_hide_relationship, vehicle_sort,"
-        " sync_entire_library"
+        " sync_entire_library, compression_kbps"
         " FROM devices WHERE volume_key = ?"));
     query.addBindValue(volumeKey);
     if (query.exec() && query.next()) {
@@ -1111,6 +1113,7 @@ DeviceRecord Database::device(const QString &volumeKey) const
         device.vehicleHideRelationship = query.value(15).toInt() != 0;
         device.vehicleSort = query.value(16).toInt() != 0;
         device.syncEntireLibrary = query.value(17).toInt() != 0;
+        device.compressionKbps = query.value(18).toInt();
     }
     return device;
 }

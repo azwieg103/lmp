@@ -65,6 +65,7 @@ struct DeviceRecord {
     bool vehicleHideRelationship = true;
     bool vehicleSort = true;
     bool syncEntireLibrary = false;
+    int compressionKbps = 0;
 };
 
 struct DevicePlaylistRecord {

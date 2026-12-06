@@ -94,6 +94,12 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
 {
     SyncPlan plan;
     plan.baseline = manifest;
+    plan.compressionKbps = options.compressionKbps;
+    const auto budgetSize = [&](const TrackMeta &track) -> qint64 {
+        if (options.compressionKbps > 0 && track.durationMs > 0 && track.bitrate > options.compressionKbps && QFileInfo(track.sourcePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0)
+            return qMin(track.sizeBytes, track.durationMs * options.compressionKbps / 8 + 16384);
+        return qMax<qint64>(0, track.sizeBytes);
+    };
     plan.deviceName = options.deviceName.isEmpty() ? manifest.deviceName : options.deviceName;
     plan.budgetBytes = syncBudget(options);
 
@@ -133,7 +139,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     qint64 sum = unmanaged;
     bool overflow = false;
     for (const TrackMeta &track : unique) {
-        const qint64 size = track.sizeBytes > 0 ? track.sizeBytes : 0;
+        const qint64 size = budgetSize(track);
         if (sum > std::numeric_limits<qint64>::max() - size) {
             overflow = true;
             break;
@@ -149,7 +155,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     QList<TrackMeta> skipped;
     qint64 used = unmanaged;
     for (const TrackMeta &track : unique) {
-        const qint64 size = track.sizeBytes > 0 ? track.sizeBytes : 0;
+        const qint64 size = budgetSize(track);
         if (used > plan.budgetBytes || size > plan.budgetBytes - used) {
             skipped.append(track);
         } else {
@@ -212,7 +218,8 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
         const bool samePath = found != previous.cend()
             && found->relativePath.compare(relative, Qt::CaseInsensitive) == 0;
         const bool sameContent = found != previous.cend() && found->sizeBytes == track.sizeBytes
-            && found->sourceMtime == track.sourceMtime;
+            && found->sourceMtime == track.sourceMtime
+            && found->compressionKbps == options.compressionKbps;
         if (found != previous.cend() && samePath && sameContent) {
             SyncItemResult item;
             item.libraryKey = track.libraryKey;

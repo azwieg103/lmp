@@ -12,6 +12,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QProcess>
+#include <QTemporaryFile>
+#include <QStorageInfo>
 
 #include <algorithm>
 #include <mpegfile.h>
@@ -41,9 +44,39 @@ void cleanupPartials(const QString &root)
     }
 }
 
-bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags)
+bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags, int compressionKbps)
 {
-    QFile in(source);
+    QTemporaryFile encoded;
+    QString input = source;
+    if (compressionKbps > 0 && QFileInfo(source).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) {
+        const QByteArray name = QFile::encodeName(source);
+        TagLib::MPEG::File original(name.constData(), true);
+        if (original.isValid() && original.audioProperties() && original.audioProperties()->bitrate() > compressionKbps) {
+            if (!encoded.open()) { if (error) *error = encoded.errorString(); return false; }
+            encoded.close();
+            QProcess encoder;
+            encoder.start(QStringLiteral("/usr/bin/lame"), {QStringLiteral("--silent"), QStringLiteral("--mp3input"), QStringLiteral("--cbr"), QStringLiteral("-b"), QString::number(compressionKbps), source, encoded.fileName()});
+            if (!encoder.waitForStarted()) { if (error) *error = encoder.errorString(); return false; }
+            while (!encoder.waitForFinished(200)) {
+                if (cancelled(cancel)) { encoder.kill(); encoder.waitForFinished(); if (error) *error = QStringLiteral("Sync cancelled."); return false; }
+            }
+            if (encoder.exitStatus() != QProcess::NormalExit || encoder.exitCode() != 0) { if (error) *error = QStringLiteral("MP3 compression failed: ") + QString::fromLocal8Bit(encoder.readAllStandardError()); return false; }
+            {
+                const QByteArray outputName = QFile::encodeName(encoded.fileName());
+                TagLib::MPEG::File output(outputName.constData(), false);
+                TagLib::PropertyMap basic;
+                const auto originalTags = original.properties();
+                for (const char *key : {"TITLE", "ARTIST", "ALBUMARTIST", "ALBUM", "GENRE", "DATE", "TRACKNUMBER", "DISCNUMBER"}) {
+                    const auto values = originalTags[key];
+                    if (!values.isEmpty()) basic.replace(key, values);
+                }
+                output.setProperties(basic);
+                if (!output.isValid() || !output.save(TagLib::MPEG::File::ID3v2, TagLib::File::StripOthers, TagLib::ID3v2::v3)) { if (error) *error = QStringLiteral("Could not preserve compressed MP3 metadata."); return false; }
+            }
+            if (QFileInfo(encoded.fileName()).size() < QFileInfo(source).size()) input = encoded.fileName();
+        }
+    }
+    QFile in(input);
     if (!in.open(QIODevice::ReadOnly)) {
         if (error) {
             *error = in.errorString();
@@ -312,7 +345,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         } else {
             QDir().mkpath(QFileInfo(full).absolutePath());
             QString copyError;
-            if (copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags)) {
+            if (copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags, plan.compressionKbps)) {
                 item.status = SyncStatus::Copied;
                 item.message = syncStatusText(SyncStatus::Copied);
                 report.copied++;
@@ -321,6 +354,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 track.relativePath = copy.relativePath;
                 track.sizeBytes = QFileInfo(copy.sourcePath).size();
                 track.sourceMtime = copy.sourceMtime;
+                track.compressionKbps = plan.compressionKbps;
                 if (plan.simplifyMp3Tags && QFileInfo(copy.sourcePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 1;
                 track.playlistName = copy.playlistName;
                 track.title = copy.title;

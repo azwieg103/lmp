@@ -18,6 +18,7 @@ BuildRequires:  desktop-file-utils
 
 Requires:       epel-release
 Requires:       libdav1d
+Requires:       lame
 Requires:       qt6-qtbase
 Requires:       qt6-qtbase-gui
 Requires:       qt6-qtwayland

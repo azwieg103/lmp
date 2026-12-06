@@ -24,6 +24,7 @@ struct DeviceSetupResult {
     bool shuffleWhatSyncs = false;
     bool autoSync = false;
     bool syncEntireLibrary = false;
+    int compressionKbps = 0;
     QList<qint64> playlistIds;
     VehicleProfile vehicle;
 };
@@ -46,6 +47,7 @@ private:
     QCheckBox *shuffle_ = nullptr;
     QCheckBox *autoSync_ = nullptr;
     QCheckBox *syncEntireLibrary_ = nullptr;
+    QComboBox *compression_ = nullptr;
     QCheckBox *vehicle_ = nullptr;
     QComboBox *preset_ = nullptr;
     QSpinBox *maxFiles_ = nullptr;

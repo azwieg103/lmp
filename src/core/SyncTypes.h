@@ -10,6 +10,8 @@
 namespace lmp {
 
 struct TrackMeta {
+    qint64 durationMs = 0;
+    int bitrate = 0;
     QString libraryKey;
     QString sourcePath;
     QString title;
@@ -29,6 +31,7 @@ struct TrackMeta {
 };
 
 struct ManifestTrack {
+    int compressionKbps = 0;
     int metadataRevision = 0;
     QString libraryKey;
     QString relativePath;
@@ -76,6 +79,7 @@ struct VehicleProfile {
 };
 
 struct SyncOptions {
+    int compressionKbps = 0;
     qint64 capacityBytes = 0;
     qint64 unmanagedBytes = 0;
     int reservedPercent = 0;
@@ -142,6 +146,7 @@ struct SyncItemResult {
 };
 
 struct SyncPlan {
+    int compressionKbps = 0;
     QList<PlannedCopy> copies;
     QList<PlannedRemoval> removals;
     QList<PlannedArt> artwork;

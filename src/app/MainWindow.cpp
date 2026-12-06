@@ -420,6 +420,8 @@ TrackMeta toMeta(const TrackRecord &track, bool includeArtwork = true)
     meta.album = track.album;
     meta.genre = track.genre;
     meta.trackNumber = track.trackNumber;
+    meta.durationMs = track.durationMs;
+    meta.bitrate = track.bitrate;
     meta.discNumber = track.discNumber;
     meta.extension = QFileInfo(track.path).suffix();
     const QFileInfo info(track.path);
@@ -4014,6 +4016,7 @@ void MainWindow::setupSync()
     device.shuffleWhatSyncs = setup.shuffleWhatSyncs;
     device.autoSync = setup.autoSync;
     device.syncEntireLibrary = setup.syncEntireLibrary;
+    device.compressionKbps = setup.compressionKbps;
     storeVehicleProfile(device, setup.vehicle);
     device.mountHint = volume.mountPoint;
     db_.saveDevice(device);
@@ -4218,6 +4221,7 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool
     options.deviceName = device.displayName;
     options.takeOver = takeOver;
     options.vehicle = vehicleProfileFromDevice(device);
+    options.compressionKbps = device.compressionKbps;
     pendingDeviceKey_ = volume.volumeKey;
     pendingPartnership_ = device.partnershipId;
     syncing_ = true;
