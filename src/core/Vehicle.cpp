@@ -275,9 +275,18 @@ VehicleProfile buickRegal2017Profile()
     return profile;
 }
 
+VehicleProfile buickRegal2013Profile()
+{
+    VehicleProfile profile = buickRegal2017Profile();
+    profile.maxTracks = 9500;
+    return profile;
+}
+
 VehicleProfile vehicleProfileForPreset(VehiclePreset preset)
 {
     switch (preset) {
+    case VehiclePreset::BuickRegal2013:
+        return buickRegal2013Profile();
     case VehiclePreset::BuickRegal2017:
         return buickRegal2017Profile();
     case VehiclePreset::Strict:
@@ -326,7 +335,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
         return plan;
     }
 
-    const bool simplifyMp3 = profile.maxTracks == 14500 && profile.maxDepth == 5;
+    const bool simplifyMp3 = profile.maxFolders == 0 && profile.maxDepth == 5 && profile.maxFilesPerFolder == 255;
     QHash<QString, int> revisions;
     if (simplifyMp3) {
         for (const auto &track : plan.baseline.tracks) revisions.insert(track.libraryKey, track.metadataRevision);
@@ -416,7 +425,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
     }
 
     int unsupported = 0;
-    if (profile.maxTracks == 14500 && profile.maxDepth == 5) {
+    if (profile.maxFolders == 0 && profile.maxDepth == 5 && profile.maxFilesPerFolder == 255) {
         const QSet<QString> supported = {QStringLiteral("mp3"), QStringLiteral("wma"), QStringLiteral("aac"), QStringLiteral("m4a"), QStringLiteral("aif"), QStringLiteral("aiff")};
         for (auto &slot : items) {
             if (!supported.contains(QFileInfo(slot.sourcePath).suffix().toLower())) {
@@ -608,7 +617,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
     plan.bytesToCopy = bytes;
     plan.relationshipFile = profile.hideRelationship ? QStringLiteral(".LMPSync.xml") : QStringLiteral("WMPInfo.xml");
     plan.orderDirectories = profile.sortForPlayback;
-    plan.simplifyMp3Tags = profile.maxTracks == 14500 && profile.maxDepth == 5;
+    plan.simplifyMp3Tags = profile.maxFolders == 0 && profile.maxDepth == 5 && profile.maxFilesPerFolder == 255;
 
     if (dropped > 0) {
         plan.notices.append(QStringLiteral(
@@ -631,6 +640,10 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
         plan.notices.append(QStringLiteral("Shortened %1 file or folder names to %2 characters.")
                                 .arg(shortened)
                                 .arg(profile.maxNameLength));
+    }
+    if (simplifyMp3) {
+        plan.notices.append(QStringLiteral("Buick compatibility: %1 planned tracks, %2 skipped, %3 folders, %4 bytes of source music scheduled for copying.")
+            .arg(plan.copies.size() + plan.unchanged.size()).arg(plan.skipped.size()).arg(folderCount(items)).arg(bytes));
     }
     return plan;
 }

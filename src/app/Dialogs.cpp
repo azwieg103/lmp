@@ -73,7 +73,7 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     vehicleLayout->addWidget(vehicle_);
     preset_ = new QComboBox(this);
     preset_->addItems({QStringLiteral("Typical car stereo"), QStringLiteral("Strict (older unit)"),
-                       QStringLiteral("Large library"), QStringLiteral("Buick Regal (2017) — IntelliLink"), QStringLiteral("Custom")});
+                       QStringLiteral("Large library"), QStringLiteral("Buick Regal (2017) — IntelliLink"), QStringLiteral("Buick Regal (2013) — IntelliLink"), QStringLiteral("Custom")});
     vehicleLayout->addWidget(preset_);
     auto *limits = new QFormLayout;
     auto makeLimit = [this](int value) {
@@ -112,9 +112,9 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     layout->addWidget(vehicleBox);
 
     const VehicleProfile stored = vehicleProfileFromDevice(device);
-    int presetIndex = 4;
-    const VehicleProfile presets[] = {typicalVehicleProfile(), strictVehicleProfile(), largeVehicleProfile(), buickRegal2017Profile()};
-    for (int i = 0; i < 4; ++i) {
+    int presetIndex = 5;
+    const VehicleProfile presets[] = {typicalVehicleProfile(), strictVehicleProfile(), largeVehicleProfile(), buickRegal2017Profile(), buickRegal2013Profile()};
+    for (int i = 0; i < 5; ++i) {
         const VehicleProfile &candidate = presets[i];
         if (stored.maxFilesPerFolder == candidate.maxFilesPerFolder && stored.maxFolders == candidate.maxFolders
             && stored.maxTracks == candidate.maxTracks && stored.maxDepth == candidate.maxDepth
@@ -237,10 +237,10 @@ void DeviceSetupDialog::moveSelected(bool up)
 
 void DeviceSetupDialog::applyPreset(int index)
 {
-    if (index < 0 || index > 3) {
+    if (index < 0 || index > 4) {
         return;
     }
-    const VehiclePreset ids[] = {VehiclePreset::Typical, VehiclePreset::Strict, VehiclePreset::Large, VehiclePreset::BuickRegal2017};
+    const VehiclePreset ids[] = {VehiclePreset::Typical, VehiclePreset::Strict, VehiclePreset::Large, VehiclePreset::BuickRegal2017, VehiclePreset::BuickRegal2013};
     const VehicleProfile profile = vehicleProfileForPreset(ids[index]);
     fillingPreset_ = true;
     maxFiles_->setValue(profile.maxFilesPerFolder);
@@ -260,7 +260,7 @@ void DeviceSetupDialog::markCustom()
     if (fillingPreset_) {
         return;
     }
-    preset_->setCurrentIndex(4);
+    preset_->setCurrentIndex(5);
 }
 
 void DeviceSetupDialog::updateReserveLabel()
