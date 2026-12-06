@@ -180,6 +180,10 @@ private:
     void cancelSync();
     void ejectDevice();
     void rebuildSyncManifest();
+    void startManifestRebuild(const VolumeInfo &volume,
+                              std::function<void(const ManifestLoad &)> retry = {});
+    void refreshSyncActivity();
+    void showManifestRebuildResult(const SyncReport &report);
     void onDeviceCombo(int index);
     void movePlaylistBy(int delta);
     void movePlaylistItemUp();
@@ -303,6 +307,9 @@ private:
     QTableWidget *ripTable_ = nullptr;
     QLabel *spaceLabel_ = nullptr;
     QProgressBar *syncProgress_ = nullptr;
+    QLabel *syncActivity_ = nullptr;
+    QPushButton *syncStart_ = nullptr;
+    QPushButton *syncCancelButton_ = nullptr;
     QPushButton *playlistUp_ = nullptr;
     QPushButton *playlistDown_ = nullptr;
     QPushButton *playlistRemove_ = nullptr;
@@ -348,12 +355,16 @@ private:
     struct DeviceSyncJob {
         QFutureWatcher<SyncReport> *watcher = nullptr;
         std::atomic<bool> cancel{false};
-        int percent = 0;
+        int percent = -1;
+        bool rebuilding = false;
+        QString phase = QStringLiteral("Preparing sync…");
+        QString currentItem;
         QString root;
         QString parentDevice;
     };
     QHash<QString, std::shared_ptr<DeviceSyncJob>> syncJobs_;
     QHash<QString, SyncReport> syncReports_;
+    QHash<QString, SyncReport> manifestRebuildReports_;
     bool closing_ = false;
     std::atomic<bool> cancelScan_{false};
     std::atomic<bool> cancelSync_{false};

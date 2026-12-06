@@ -105,6 +105,9 @@ update-desktop-database %{_datadir}/applications || :
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Sun Dec 06 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.20-1
+- Show device sync and manifest rebuild status and retry sync after successful recovery.
+
 * Sun Dec 06 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.19-1
 - Recover sync relationships from device contents and complete the Buick 2013 MP3 profile.
 - Add incremental media browsing, device filters, and DLNA video and Chromecast Play To.

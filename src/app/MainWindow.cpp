@@ -979,10 +979,17 @@ void MainWindow::buildUi()
     syncLayout->addWidget(deviceCombo_);
     syncLayout->addWidget(spaceLabel_);
     syncLayout->addWidget(syncList_, 1);
+    syncActivity_ = new QLabel(syncPage);
+    syncActivity_->setTextFormat(Qt::PlainText);
+    syncActivity_->setWordWrap(true);
+    syncLayout->addWidget(syncActivity_);
     syncLayout->addWidget(syncProgress_);
     auto *syncButtons = new QHBoxLayout;
     auto *start = new QPushButton(QStringLiteral("Start Sync"), syncPage);
     auto *cancel = new QPushButton(QStringLiteral("Cancel"), syncPage);
+    syncStart_ = start;
+    syncCancelButton_ = cancel;
+    refreshSyncActivity();
     auto *load = new QPushButton(QStringLiteral("Load playlists"), syncPage);
     auto *setup = new QPushButton(QStringLiteral("Set Up Sync"), syncPage);
     syncButtons->addWidget(start);
@@ -1905,6 +1912,7 @@ void MainWindow::refreshDevices()
             if (syncJobs_.contains(volume.volumeKey)) autoSynced_.insert(volume.volumeKey);
         }
         autoSynced_.removeIf([&](const QString &key) { return !topology.contains(key); });
+        refreshSyncActivity();
         updateSpaceLabel();
     });
     watcher->setFuture(QtConcurrent::run(probeVolumes));
@@ -4482,10 +4490,8 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool
     }
     syncJobs_.insert(volume.volumeKey, job);
     syncReports_.remove(volume.volumeKey);
-    if (includeQueue) {
-        syncProgress_->setFormat(QStringLiteral("Preparing sync…"));
-        syncProgress_->setValue(0);
-    }
+    manifestRebuildReports_.remove(volume.volumeKey);
+    if (includeQueue) refreshSyncActivity();
     auto *watcher = new QFutureWatcher<ManifestLoad>(this);
     connect(watcher, &QFutureWatcher<ManifestLoad>::finished, this, [=] {
         const auto loaded = watcher->result();
@@ -4510,7 +4516,18 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
     if (!loaded.error.isEmpty()) {
         SyncReport report;
         report.fatalError = loaded.error;
-        applySyncResult(volume.volumeKey, report);
+        syncReports_.insert(volume.volumeKey, report);
+        if (currentVolume().volumeKey != volume.volumeKey) return;
+        showSyncReport(report, false);
+        QMessageBox dialog(QMessageBox::Warning, QStringLiteral("Sync needs manifest recovery"),
+                           loaded.error, QMessageBox::Cancel, this);
+        auto *retry = dialog.addButton(QStringLiteral("Rebuild and Retry"), QMessageBox::AcceptRole);
+        dialog.exec();
+        if (dialog.clickedButton() == retry) {
+            startManifestRebuild(volume, [=](const ManifestLoad &recovered) {
+                beginSync(volume, tracks, allowEmpty, collectSaved, requestedRows, recovered);
+            });
+        }
         return;
     }
     DeviceRecord device = db_.device(volume.volumeKey);
@@ -4523,6 +4540,9 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
     job->root = QDir(volume.mountPoint).canonicalPath();
     job->parentDevice = volume.parentDevice;
     syncJobs_.insert(volume.volumeKey, job);
+    manifestRebuildReports_.remove(volume.volumeKey);
+    syncReports_.remove(volume.volumeKey);
+    if (currentVolume().volumeKey == volume.volumeKey) refreshSyncActivity();
     bool takeOver = false;
     if (!loaded.manifest.partnershipId.isEmpty() && loaded.manifest.partnershipId != device.partnershipId) {
         const auto answer = QMessageBox::question(
@@ -4629,20 +4649,13 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
             if (!self) {
                 return;
             }
-            const QString text = progress.currentItem;
-            const int percent = progress.percent;
-            QMetaObject::invokeMethod(self.data(), [self, text, percent, volumeKey, job] {
-                if (!self || self->syncJobs_.value(volumeKey) != job) {
-                    return;
-                }
-                self->syncJobs_.value(volumeKey)->percent = qMin(percent, 99);
-                if (self->currentVolume().volumeKey != volumeKey) return;
-                self->syncProgress_->setValue(qMin(percent, 99));
-                if (percent < 100) self->syncProgress_->setFormat(QStringLiteral("Syncing — %p%"));
-                if (percent >= 100) {
-                    self->syncProgress_->setFormat(QStringLiteral("Finalizing sync..."));
-                }
-                self->setStatus(text.isEmpty() ? QStringLiteral("Syncing...") : text);
+            QMetaObject::invokeMethod(self.data(), [self, progress, volumeKey, job] {
+                if (!self || self->syncJobs_.value(volumeKey) != job || job->cancel.load()) return;
+                job->percent = qBound(0, progress.percent, 99);
+                job->phase = progress.percent >= 100 ? QStringLiteral("Finalizing sync…")
+                    : QStringLiteral("Syncing music");
+                job->currentItem = progress.currentItem;
+                if (self->currentVolume().volumeKey == volumeKey) self->refreshSyncActivity();
             }, Qt::QueuedConnection);
         }, cancel);
     }));
@@ -4659,6 +4672,7 @@ void MainWindow::applySyncResult(const QString &deviceKey, const SyncReport &rep
     }
     syncReports_.insert(deviceKey, report);
     if (currentVolume().volumeKey != deviceKey) return;
+    refreshSyncActivity();
     showSyncReport(report, true);
 }
 
@@ -4681,9 +4695,14 @@ void MainWindow::showSyncReport(const SyncReport &report, bool notify)
             syncList_->item(row, 2)->setText(message.isEmpty() ? QStringLiteral("Pending") : message);
         }
     }
+    syncActivity_->setText(report.fatalError.isEmpty() ? QString()
+        : QStringLiteral("Sync stopped. %1").arg(report.fatalError));
+    syncActivity_->setVisible(!syncActivity_->text().isEmpty());
     const bool failed = !report.fatalError.isEmpty() || report.errors > 0;
     const QString color = failed ? QStringLiteral("#a52d35")
         : (report.cancelled || report.skipped > 0) ? QStringLiteral("#986600") : QStringLiteral("#187b43");
+    syncProgress_->setRange(0, 100);
+    syncProgress_->setValue(0);
     syncProgress_->setStyleSheet(QStringLiteral(
         "QProgressBar { background: %1; color: white; border: 1px solid %1; text-align: center; }"
         "QProgressBar::chunk { background: %1; }").arg(color));
@@ -4730,37 +4749,59 @@ void MainWindow::rebuildSyncManifest()
     if (QMessageBox::question(this, QStringLiteral("Rebuild Sync Manifest"),
         QStringLiteral("Rebuild the relationship from the backup and music that matches this library? "
                        "The next sync can manage the recovered tracks.")) != QMessageBox::Yes) return;
-    if (currentVolume().volumeKey != key || syncJobs_.contains(key)) return;
+    startManifestRebuild(volume);
+}
+
+void MainWindow::startManifestRebuild(const VolumeInfo &volume,
+                                      std::function<void(const ManifestLoad &)> retry)
+{
+    const QString key = volume.volumeKey;
+    const QString root = volume.mountPoint;
+    if (root.isEmpty() || syncJobs_.contains(key)) return;
     auto job = std::make_shared<DeviceSyncJob>();
     job->root = QDir(root).canonicalPath();
     job->parentDevice = volume.parentDevice;
     for (const auto &other : syncJobs_) if (syncTargetsOverlap(other->root, job->root)) return;
     job->watcher = new QFutureWatcher<SyncReport>(this);
+    job->rebuilding = true;
+    job->phase = QStringLiteral("Rebuilding sync manifest…");
     syncJobs_.insert(key, job);
+    syncReports_.remove(key);
+    manifestRebuildReports_.remove(key);
+    if (currentVolume().volumeKey == key) refreshSyncActivity();
+    auto recovered = std::make_shared<ManifestLoad>();
     DeviceRecord device = db_.device(key);
     device.volumeKey = key;
     device.mountHint = root;
     if (device.displayName.isEmpty()) device.displayName = volume.label;
     if (device.partnershipId.isEmpty()) device.partnershipId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    setStatus(QStringLiteral("Rebuilding sync manifest…"));
-    connect(job->watcher, &QFutureWatcher<SyncReport>::finished, this, [this, job, device, key] {
+    connect(job->watcher, &QFutureWatcher<SyncReport>::finished, this, [this, job, key, retry, recovered] {
         const auto result = job->watcher->result();
         job->watcher->deleteLater();
         syncJobs_.remove(key);
         if (closing_) return;
-        if (!result.fatalError.isEmpty()) {
-            QMessageBox::warning(this, QStringLiteral("Rebuild Sync Manifest"), result.fatalError);
-        } else if (!result.cancelled) {
-            auto updated = device;
+        if (result.fatalError.isEmpty() && !result.cancelled) {
+            auto updated = db_.device(key);
+            updated.volumeKey = key;
+            updated.mountHint = job->root;
+            if (updated.displayName.isEmpty()) updated.displayName = recovered->manifest.deviceName;
             updated.partnershipId = result.partnershipId;
             db_.saveDevice(updated);
-            setStatus(QStringLiteral("Rebuilt sync manifest with %1 music files.").arg(result.unchanged));
-            if (mode_ == ViewMode::Device && currentVolume().volumeKey == key) loadDeviceTracks();
+            if (retry) {
+                retry(*recovered);
+                return;
+            }
         }
-        updateSpaceLabel();
+        manifestRebuildReports_.insert(key, result);
+        if (currentVolume().volumeKey == key) {
+            refreshSyncActivity();
+            showManifestRebuildResult(result);
+            updateSpaceLabel();
+            if (!result.cancelled && result.fatalError.isEmpty() && mode_ == ViewMode::Device) loadDeviceTracks();
+        }
     });
     const QString databasePath = libraryDatabasePath();
-    job->watcher->setFuture(QtConcurrent::run([job, root, device, databasePath] {
+    job->watcher->setFuture(QtConcurrent::run([job, root, device, databasePath, recovered] {
         SyncReport report;
         Database workerDb;
         if (!workerDb.open(databasePath, &report.fatalError)) return report;
@@ -4793,6 +4834,8 @@ void MainWindow::rebuildSyncManifest()
         }
         const QString name = QFile::exists(QDir(root).filePath(hidden)) || (device.vehicleEnabled && device.vehicleHideRelationship) ? hidden : visible;
         if (!writeManifest(root, manifest, &report.fatalError, name)) return report;
+        recovered->manifest = manifest;
+        recovered->exists = true;
         report.partnershipId = manifest.partnershipId;
         for (const auto &track : manifest.tracks)
             if (!track.libraryKey.startsWith(QLatin1String("lmp:art:"))) ++report.unchanged;
@@ -4805,8 +4848,7 @@ void MainWindow::cancelSync()
     const auto job = syncJobs_.value(currentVolume().volumeKey);
     if (job) {
         job->cancel.store(true);
-        syncProgress_->setFormat(QStringLiteral("Cancelling…"));
-        setStatus(QStringLiteral("Cancelling sync…"));
+        refreshSyncActivity();
     }
 }
 
@@ -4856,15 +4898,51 @@ void MainWindow::ejectDevice()
     refreshDevices();
 }
 
+void MainWindow::refreshSyncActivity()
+{
+    const auto key = currentVolume().volumeKey;
+    const auto job = syncJobs_.value(key);
+    syncStart_->setEnabled(!key.isEmpty() && !job && syncJobs_.size() < 2);
+    syncCancelButton_->setEnabled(job && !job->cancel.load());
+    if (!job && (syncReports_.contains(key) || manifestRebuildReports_.contains(key))) return;
+    syncProgress_->setStyleSheet(QString());
+    const bool busy = job && job->percent < 0;
+    syncProgress_->setRange(0, busy ? 0 : 100);
+    syncProgress_->setValue(job ? qMax(0, job->percent) : 0);
+    syncProgress_->setFormat(job ? QStringLiteral("%p%") : QStringLiteral("Ready"));
+    QString activity;
+    if (job) {
+        activity = job->cancel.load()
+            ? (job->rebuilding ? QStringLiteral("Cancelling manifest rebuild…") : QStringLiteral("Cancelling sync…"))
+            : job->phase;
+        if (!job->cancel.load() && !job->currentItem.isEmpty())
+            activity += QStringLiteral(" — %1").arg(job->currentItem);
+    }
+    syncActivity_->setText(activity);
+    syncActivity_->setVisible(!activity.isEmpty());
+}
+
+void MainWindow::showManifestRebuildResult(const SyncReport &report)
+{
+    syncProgress_->setStyleSheet(QString());
+    syncProgress_->setRange(0, 100);
+    syncProgress_->setValue(0);
+    syncProgress_->setFormat(report.cancelled ? QStringLiteral("Manifest rebuild cancelled")
+        : report.fatalError.isEmpty() ? QStringLiteral("Manifest rebuilt") : QStringLiteral("Manifest rebuild failed"));
+    syncActivity_->setText(report.fatalError.isEmpty()
+        ? (report.cancelled ? QString() : QStringLiteral("Matched %1 music files. Ready to sync.").arg(report.unchanged))
+        : report.fatalError);
+    syncActivity_->setVisible(!syncActivity_->text().isEmpty());
+}
+
 void MainWindow::onDeviceCombo(int)
 {
-    const auto job = syncJobs_.value(currentVolume().volumeKey);
-    syncProgress_->setStyleSheet(QString());
-    syncProgress_->setValue(job ? job->percent : 0);
-    syncProgress_->setFormat(job ? QStringLiteral("Syncing — %p%") : QStringLiteral("Ready"));
     loadPlaylistsIntoSyncList();
+    refreshSyncActivity();
     const auto key = currentVolume().volumeKey;
-    if (!job && syncReports_.contains(key)) showSyncReport(syncReports_.value(key), false);
+    if (!syncJobs_.contains(key) && syncReports_.contains(key)) showSyncReport(syncReports_.value(key), false);
+    if (!syncJobs_.contains(key) && manifestRebuildReports_.contains(key))
+        showManifestRebuildResult(manifestRebuildReports_.value(key));
     updateSpaceLabel();
     if (mode_ == ViewMode::Device) {
         loadDeviceTracks();
