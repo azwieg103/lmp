@@ -21,6 +21,8 @@ EPEL 10 is required. Runtime dependencies are intended to resolve from BaseOS, A
 
 ## Changelog
 
+- **1.2.21** — Show manifest rebuild progress, reuse library checksums during recovery, and check for cancellation during file reads.
+
 - **1.2.20** — Show sync and manifest rebuild activity separately and offer to rebuild and retry a blocked sync.
 
 - **1.2.19** — Separate Buick IntelliLink profiles, default MP3 conversion, device manifest recovery, persistent media indexing, and music and video Play To.

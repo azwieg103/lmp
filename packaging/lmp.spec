@@ -105,6 +105,9 @@ update-desktop-database %{_datadir}/applications || :
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Sun Dec 06 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.21-1
+- Report recovery progress and avoid repeatedly reading library music during manifest rebuild.
+
 * Sun Dec 06 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.20-1
 - Show device sync and manifest rebuild status and retry sync after successful recovery.
 

@@ -277,7 +277,20 @@ private slots:
         writeBytes(device.filePath(QStringLiteral("WMPInfo.xml")), 12);
         writeBytes(device.filePath(QStringLiteral("Music/personal.jpg")), 32);
         QVERIFY(!lmp::readManifest(device.path()).error.isEmpty());
-        lmp::Manifest recovered = lmp::reconstructManifest(device.path(), {track}, {}, nullptr, options);
+        QList<int> progress;
+        lmp::Manifest recovered = lmp::reconstructManifest(device.path(), {track}, {}, nullptr, options,
+            [&](int percent, const QString &phase) {
+                QVERIFY(!phase.isEmpty());
+                if (!progress.isEmpty()) QVERIFY(percent >= progress.last());
+                progress.append(percent);
+            });
+        QVERIFY(progress.contains(40));
+        QCOMPARE(progress.last(), 95);
+        std::atomic<bool> cancel{false};
+        const auto interrupted = lmp::reconstructManifest(device.path(), {track}, {}, &cancel, options,
+            [&](int percent, const QString &) { if (percent == 40) cancel.store(true); });
+        QVERIFY(cancel.load());
+        QVERIFY(interrupted.tracks.isEmpty());
         QCOMPARE(recovered.tracks.size(), 3);
         QCOMPARE(recovered.playlists.size(), 1);
         QCOMPARE(recovered.tracks.first().relativePath, plan.copies.first().relativePath);

@@ -174,8 +174,15 @@ ManifestLoad readManifest(const QString &deviceRoot)
 }
 
 Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &library,
-                             Manifest backup, std::atomic<bool> *cancel, const SyncOptions &options)
+                             Manifest backup, std::atomic<bool> *cancel, const SyncOptions &options,
+                             const std::function<void(int, const QString &)> &progress)
 {
+    const auto cancelled = [cancel] { return cancel && cancel->load(); };
+    const auto update = [&](int percent, const QString &phase) {
+        if (progress && !cancelled()) progress(percent, phase);
+    };
+    update(20, QStringLiteral("Checking existing manifest entries"));
+    if (cancelled()) return backup;
     QSet<QString> knownPaths;
     QSet<QString> knownKeys;
     auto exists = [&](const QString &relative) {
@@ -183,12 +190,15 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
         return !path.isEmpty() && QFileInfo(path).isFile();
     };
     backup.tracks.removeIf([&](const ManifestTrack &track) {
+        if (cancelled()) return false;
         if (!exists(track.relativePath)) return true;
         knownPaths.insert(track.relativePath.toLower());
         knownKeys.insert(track.libraryKey);
         return false;
     });
-    backup.playlists.removeIf([&](const ManifestPlaylist &playlist) { return !exists(playlist.relativePath); });
+    backup.playlists.removeIf([&](const ManifestPlaylist &playlist) { return !cancelled() && !exists(playlist.relativePath); });
+    if (cancelled()) return backup;
+    update(25, QStringLiteral("Preparing library matches"));
     QHash<qint64, QList<const TrackMeta *>> bySize;
     for (const auto &track : library) {
         if (isAudioPath(track.sourcePath) && !knownKeys.contains(track.libraryKey))
@@ -201,26 +211,63 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
     if (options.vehicle.enabled) plan = applyVehicleProfile(std::move(plan), options.vehicle, cancel);
     for (const auto &copy : plan.copies)
         if (const auto *source = sources.value(copy.libraryKey)) expected.insert(copy.relativePath.toLower(), source);
-    auto digest = [](const QString &path) {
+    auto digest = [&](const QString &path) {
         QFile file(path);
         QCryptographicHash hash(QCryptographicHash::Sha256);
-        return file.open(QIODevice::ReadOnly) && hash.addData(&file) ? hash.result() : QByteArray{};
+        if (!file.open(QIODevice::ReadOnly)) return QByteArray{};
+        while (!file.atEnd()) {
+            if (cancelled()) return QByteArray{};
+            const auto chunk = file.read(256 * 1024);
+            if (chunk.isEmpty()) return QByteArray{};
+            hash.addData(chunk);
+        }
+        return hash.result();
     };
+    update(35, QStringLiteral("Scanning device folders"));
     const QDir root(deviceRoot);
     QDirIterator files(root.filePath(QStringLiteral("Music")), QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
-    while (files.hasNext() && !(cancel && cancel->load())) {
+    QList<QFileInfo> deviceFiles;
+    while (!cancelled() && files.hasNext()) {
         const QString path = files.next();
+        if (isAudioPath(path) && !knownPaths.contains(root.relativeFilePath(path).toLower()))
+            deviceFiles.append(files.fileInfo());
+    }
+    QHash<qint64, QHash<QByteArray, QList<const TrackMeta *>>> fingerprints;
+    for (qsizetype i = 0; i < deviceFiles.size() && !cancelled(); ++i) {
+        update(40 + int(50 * i / deviceFiles.size()),
+               QStringLiteral("Matching device music (%1 of %2)").arg(i + 1).arg(deviceFiles.size()));
+        if (cancelled()) return backup;
+        const auto &file = deviceFiles.at(i);
+        const QString path = file.absoluteFilePath();
         const QString relative = root.relativeFilePath(path);
-        if (!isAudioPath(path) || !exists(relative) || knownPaths.contains(relative.toLower())) continue;
-        const auto candidates = bySize.value(files.fileInfo().size());
-        const auto hash = candidates.isEmpty() ? QByteArray{} : digest(path);
+        if (!exists(relative)) continue;
         const TrackMeta *match = nullptr;
         bool ambiguous = false;
-        if (!hash.isEmpty()) {
-            for (const auto *candidate : candidates) {
-                if (knownKeys.contains(candidate->libraryKey) || digest(candidate->sourcePath) != hash) continue;
-                if (match) { ambiguous = true; break; }
-                match = candidate;
+        const auto candidates = bySize.constFind(file.size());
+        if (candidates != bySize.cend()) {
+            const auto hash = digest(path);
+            if (!hash.isEmpty()) {
+                auto found = fingerprints.find(file.size());
+                if (found == fingerprints.end()) {
+                    QHash<QByteArray, QList<const TrackMeta *>> bucket;
+                    QSet<QString> indexed;
+                    for (const auto *candidate : *candidates) {
+                        if (cancelled()) return backup;
+                        if (knownKeys.contains(candidate->libraryKey) || indexed.contains(candidate->libraryKey)) continue;
+                        indexed.insert(candidate->libraryKey);
+                        update(40 + int(50 * i / deviceFiles.size()),
+                               QStringLiteral("Indexing matching-size library files (%1 of %2)")
+                                   .arg(indexed.size()).arg(candidates->size()));
+                        const auto fingerprint = digest(candidate->sourcePath);
+                        if (!fingerprint.isEmpty()) bucket[fingerprint].append(candidate);
+                    }
+                    found = fingerprints.insert(file.size(), std::move(bucket));
+                }
+                for (const auto *candidate : found->value(hash)) {
+                    if (knownKeys.contains(candidate->libraryKey)) continue;
+                    if (match) { ambiguous = true; break; }
+                    match = candidate;
+                }
             }
         }
         int compression = 0;
@@ -253,7 +300,8 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
         backup.tracks.append(entry);
         knownKeys.insert(entry.libraryKey);
     }
-    if (cancel && cancel->load()) return backup;
+    if (cancelled()) return backup;
+    update(90, QStringLiteral("Checking album artwork"));
     QHash<QString, QString> recoveredMusic;
     QSet<QString> recoveredFolders;
     for (const auto &track : backup.tracks) {
@@ -279,6 +327,7 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
         entry.title = QFileInfo(art.relativePath).fileName();
         backup.tracks.append(entry);
     }
+    update(95, QStringLiteral("Checking playlists"));
     QSet<QString> existingPlaylists;
     for (const auto &playlist : backup.playlists) existingPlaylists.insert(playlist.relativePath.toLower());
     for (const auto &playlist : plan.playlists) {

@@ -4764,7 +4764,8 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
     for (const auto &other : syncJobs_) if (syncTargetsOverlap(other->root, job->root)) return;
     job->watcher = new QFutureWatcher<SyncReport>(this);
     job->rebuilding = true;
-    job->phase = QStringLiteral("Rebuilding sync manifest…");
+    job->phase = QStringLiteral("Rebuilding sync manifest — reading backup");
+    job->percent = 0;
     syncJobs_.insert(key, job);
     syncReports_.remove(key);
     manifestRebuildReports_.remove(key);
@@ -4801,7 +4802,23 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
         }
     });
     const QString databasePath = libraryDatabasePath();
-    job->watcher->setFuture(QtConcurrent::run([job, root, device, databasePath, recovered] {
+    const QPointer<MainWindow> self(this);
+    job->watcher->setFuture(QtConcurrent::run([self, job, key, root, device, databasePath, recovered] {
+        int lastPercent = 0;
+        QElapsedTimer progressThrottle;
+        progressThrottle.start();
+        auto progress = [&](int percent, const QString &phase) {
+            if (!self || job->cancel.load() || percent < lastPercent) return;
+            if (percent == lastPercent && progressThrottle.elapsed() < 300) return;
+            lastPercent = percent;
+            progressThrottle.restart();
+            QMetaObject::invokeMethod(self.data(), [self, job, key, percent, phase] {
+                if (!self || self->syncJobs_.value(key) != job || job->cancel.load()) return;
+                job->percent = percent;
+                job->phase = QStringLiteral("Rebuilding sync manifest — %1").arg(phase);
+                if (self->currentVolume().volumeKey == key) self->refreshSyncActivity();
+            }, Qt::QueuedConnection);
+        };
         SyncReport report;
         Database workerDb;
         if (!workerDb.open(databasePath, &report.fatalError)) return report;
@@ -4811,17 +4828,22 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
         options.vehicle = vehicleProfileFromDevice(device);
         QHash<QString, QByteArray> artworkCache;
         auto *artwork = options.vehicle.enabled && options.vehicle.skipArtwork ? nullptr : &artworkCache;
+        progress(5, QStringLiteral("Reading selected music"));
         auto library = collectSavedSyncTracks(workerDb, device.volumeKey, artwork, &job->cancel);
         QSet<QString> known;
         for (const auto &track : library) known.insert(track.libraryKey);
-        for (const auto &track : workerDb.allTracks()) {
+        const auto tracks = workerDb.allTracks();
+        for (qsizetype i = 0; i < tracks.size(); ++i) {
             if (job->cancel.load()) break;
+            progress(6 + int(14 * i / tracks.size()), QStringLiteral("Checking library music"));
+            const auto &track = tracks.at(i);
             if (!known.contains(track.path) && syncSourceIsMusic(track.path)) library.append(toMeta(track, artwork));
         }
-        Manifest manifest = reconstructManifest(root, library, loaded.manifest, &job->cancel, options);
+        Manifest manifest = reconstructManifest(root, library, loaded.manifest, &job->cancel, options, progress);
         if (job->cancel.load()) { report.cancelled = true; return report; }
         if (manifest.partnershipId.isEmpty()) manifest.partnershipId = device.partnershipId;
         manifest.deviceName = device.displayName;
+        progress(98, QStringLiteral("Backing up the old manifest"));
         const QString stamp = QUuid::createUuid().toString(QUuid::WithoutBraces);
         const QString hidden = QStringLiteral(".LMPSync.xml");
         const QString visible = QStringLiteral("WMPInfo.xml");
@@ -4833,6 +4855,8 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
             }
         }
         const QString name = QFile::exists(QDir(root).filePath(hidden)) || (device.vehicleEnabled && device.vehicleHideRelationship) ? hidden : visible;
+        if (job->cancel.load()) { report.cancelled = true; return report; }
+        progress(99, QStringLiteral("Saving the rebuilt manifest"));
         if (!writeManifest(root, manifest, &report.fatalError, name)) return report;
         recovered->manifest = manifest;
         recovered->exists = true;
@@ -4926,9 +4950,9 @@ void MainWindow::showManifestRebuildResult(const SyncReport &report)
 {
     syncProgress_->setStyleSheet(QString());
     syncProgress_->setRange(0, 100);
-    syncProgress_->setValue(0);
+    syncProgress_->setValue(!report.cancelled && report.fatalError.isEmpty() ? 100 : 0);
     syncProgress_->setFormat(report.cancelled ? QStringLiteral("Manifest rebuild cancelled")
-        : report.fatalError.isEmpty() ? QStringLiteral("Manifest rebuilt") : QStringLiteral("Manifest rebuild failed"));
+        : report.fatalError.isEmpty() ? QStringLiteral("Manifest rebuilt — %p%") : QStringLiteral("Manifest rebuild failed"));
     syncActivity_->setText(report.fatalError.isEmpty()
         ? (report.cancelled ? QString() : QStringLiteral("Matched %1 music files. Ready to sync.").arg(report.unchanged))
         : report.fatalError);
