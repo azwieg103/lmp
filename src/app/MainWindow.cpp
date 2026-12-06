@@ -4423,6 +4423,10 @@ void MainWindow::ejectDevice()
         return;
     }
     const VolumeInfo volume = currentVolume();
+    if (!volume.mountPoint.isEmpty() && !readManifest(volume.mountPoint).error.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("Eject"), QStringLiteral("Rebuild Sync Manifest before ejecting this device."));
+        return;
+    }
     if (volume.devicePath.isEmpty() || volume.volumeKey.startsWith(QLatin1String("folder:"))) {
         QMessageBox::information(this, QStringLiteral("Eject"), QStringLiteral("The current sync target is not a removable drive."));
         return;
