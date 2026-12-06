@@ -433,7 +433,7 @@ TrackMeta toMeta(const TrackRecord &track, bool includeArtwork = true)
             QByteArray jpeg;
             QBuffer buffer(&jpeg);
             buffer.open(QIODevice::WriteOnly);
-            if (image.save(&buffer, "JPEG", 85)) {
+            if (image.scaled(300, 300, Qt::KeepAspectRatio, Qt::SmoothTransformation).save(&buffer, "JPEG", 75)) {
                 meta.artworkJpeg = jpeg;
             }
         }

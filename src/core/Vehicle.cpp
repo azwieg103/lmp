@@ -270,7 +270,7 @@ VehicleProfile buickRegal2017Profile()
     profile.maxFolders = 0;
     profile.maxDepth = 5;
     profile.skipPlaylists = false;
-    profile.skipArtwork = true;
+    profile.skipArtwork = false;
     profile.sortForPlayback = false;
     return profile;
 }
@@ -326,7 +326,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
         return plan;
     }
 
-    const bool simplifyMp3 = profile.skipArtwork && profile.maxTracks == 14500 && profile.maxDepth == 5;
+    const bool simplifyMp3 = profile.maxTracks == 14500 && profile.maxDepth == 5;
     QHash<QString, int> revisions;
     if (simplifyMp3) {
         for (const auto &track : plan.baseline.tracks) revisions.insert(track.libraryKey, track.metadataRevision);
@@ -608,7 +608,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
     plan.bytesToCopy = bytes;
     plan.relationshipFile = profile.hideRelationship ? QStringLiteral(".LMPSync.xml") : QStringLiteral("WMPInfo.xml");
     plan.orderDirectories = profile.sortForPlayback;
-    plan.simplifyMp3Tags = profile.skipArtwork && profile.maxTracks == 14500 && profile.maxDepth == 5;
+    plan.simplifyMp3Tags = profile.maxTracks == 14500 && profile.maxDepth == 5;
 
     if (dropped > 0) {
         plan.notices.append(QStringLiteral(
