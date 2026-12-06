@@ -67,6 +67,7 @@ struct ManifestLoad {
 // reformat the drive.
 struct VehicleProfile {
     bool enabled = false;
+    int buickModelYear = 0;
     int maxFilesPerFolder = 255;
     int maxFolders = 512;
     int maxTracks = 2500;
@@ -80,6 +81,7 @@ struct VehicleProfile {
 
 struct SyncOptions {
     int compressionKbps = 0;
+    qint64 maxFileBytes = 0;
     qint64 capacityBytes = 0;
     qint64 unmanagedBytes = 0;
     int reservedPercent = 0;
@@ -147,6 +149,7 @@ struct SyncItemResult {
 
 struct SyncPlan {
     int compressionKbps = 0;
+    qint64 maxFileBytes = 0;
     QList<PlannedCopy> copies;
     QList<PlannedRemoval> removals;
     QList<PlannedArt> artwork;
@@ -159,10 +162,13 @@ struct SyncPlan {
     qint64 bytesToCopy = 0;
     qint64 budgetBytes = 0;
     Manifest baseline;
+    QStringList blockedRelativePaths;
+    QStringList selectionOrder;
     QString relationshipFile;
     QStringList notices;
     bool orderDirectories = false;
     bool simplifyMp3Tags = false;
+    QString filesystemNotice;
 };
 
 struct SyncProgress {

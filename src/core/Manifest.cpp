@@ -3,6 +3,16 @@
 #include "Manifest.h"
 
 #include "Naming.h"
+#include "TagReader.h"
+#include "SyncPlan.h"
+#include "Vehicle.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QDirIterator>
+#include <QFileInfo>
+#include <QHash>
+#include <QSet>
 
 #include <QFile>
 #include <QSaveFile>
@@ -59,6 +69,7 @@ ManifestLoad readManifestFile(const QString &path)
         return result;
     }
     QXmlStreamReader xml(&file);
+    bool rootSeen = false;
     while (!xml.atEnd()) {
         xml.readNext();
         if (!xml.isStartElement()) {
@@ -66,6 +77,7 @@ ManifestLoad readManifestFile(const QString &path)
         }
         const auto name = xml.name();
         if (name == QLatin1String("WMPInfo")) {
+            rootSeen = true;
             result.manifest.version = xml.attributes().value(QLatin1String("version")).toString();
             if (result.manifest.version.isEmpty()) {
                 result.manifest.version = QStringLiteral("1.0");
@@ -84,20 +96,26 @@ ManifestLoad readManifestFile(const QString &path)
             track.metadataRevision = attrs.value(QLatin1String("metadataRevision")).toInt();
             track.playlistName = attrs.value(QLatin1String("playlist")).toString();
             track.title = attrs.value(QLatin1String("title")).toString();
-            if (!track.libraryKey.isEmpty() && !track.relativePath.isEmpty()) {
+            const bool safeArtwork = track.libraryKey.startsWith(QLatin1String("lmp:art:"))
+                && (QFileInfo(track.relativePath).fileName() == QLatin1String("Folder.jpg")
+                    || QFileInfo(track.relativePath).fileName() == QLatin1String("AlbumArtSmall.jpg"));
+            if (!track.libraryKey.isEmpty() && (safeArtwork || isAudioPath(track.relativePath))) {
                 result.manifest.tracks.append(track);
             }
         } else if (name == QLatin1String("Playlist")) {
             ManifestPlaylist playlist;
             playlist.name = xml.attributes().value(QLatin1String("name")).toString();
             playlist.relativePath = xml.attributes().value(QLatin1String("relativePath")).toString();
-            if (!playlist.relativePath.isEmpty()) {
+            if (QFileInfo(playlist.relativePath).suffix().compare(QLatin1String("wpl"), Qt::CaseInsensitive) == 0) {
                 result.manifest.playlists.append(playlist);
             }
         }
     }
     if (xml.hasError()) {
         result.error = xml.errorString();
+        result.manifest = {};
+    } else if (!rootSeen || result.manifest.partnershipId.isEmpty()) {
+        result.error = QStringLiteral("Missing sync relationship.");
         result.manifest = {};
     } else if (result.manifest.version != QLatin1String("1.0")) {
         result.error = QStringLiteral("Unsupported sync relationship version %1.").arg(result.manifest.version);
@@ -108,25 +126,133 @@ ManifestLoad readManifestFile(const QString &path)
 
 } // namespace
 
+bool markManifestPending(const QString &deviceRoot, QString *error)
+{
+    const auto path = resolvedDevicePath(deviceRoot, QStringLiteral(".LMPSync.pending"), error);
+    if (path.isEmpty()) return false;
+    QFile file(path);
+    if (file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return true;
+    if (error) *error = QStringLiteral("Could not mark the sync relationship pending: %1").arg(file.errorString());
+    return false;
+}
+
 ManifestLoad readManifest(const QString &deviceRoot)
 {
     ManifestLoad failure;
+    const bool pending = QFileInfo::exists(QDir(deviceRoot).filePath(QStringLiteral(".LMPSync.pending")));
+    const QString incomplete = QStringLiteral("A sync was interrupted before its manifest was committed. Rebuild the sync manifest.");
     for (const QString &path : manifestCandidates(deviceRoot)) {
         if (!QFile::exists(path)) continue;
         const auto candidate = readManifestFile(path);
         if (!candidate.error.isEmpty()) {
             const auto backup = readManifestFile(path + QStringLiteral(".bak"));
-            if (backup.exists && backup.error.isEmpty() && !backup.manifest.partnershipId.isEmpty()) return backup;
+            if (backup.exists && backup.error.isEmpty()) {
+                auto recovery = backup;
+                recovery.error = QStringLiteral("The sync manifest is damaged. Rebuild it using the backup and device contents.");
+                return recovery;
+            }
         }
         if (candidate.error.isEmpty()) {
-            if (!failure.exists) return candidate;
+            if (!failure.exists) {
+                if (!pending) return candidate;
+                auto recovery = candidate;
+                recovery.error = incomplete;
+                return recovery;
+            }
             // Do not adopt a different or stale relationship automatically.
             break;
         }
         if (!failure.exists) failure = candidate;
     }
     if (failure.exists) failure.error = QStringLiteral("The device sync manifest is damaged or incomplete. Existing music has been left untouched. Back up the device before repairing its sync relationship. Details: %1").arg(failure.error);
+    if (!failure.exists && pending) {
+        failure.exists = true;
+        failure.error = incomplete;
+    }
     return failure;
+}
+
+Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &library,
+                             Manifest backup, std::atomic<bool> *cancel, const SyncOptions &options)
+{
+    QSet<QString> knownPaths;
+    QSet<QString> knownKeys;
+    auto exists = [&](const QString &relative) {
+        const QString path = resolvedDevicePath(deviceRoot, relative, nullptr);
+        return !path.isEmpty() && QFileInfo(path).isFile();
+    };
+    backup.tracks.removeIf([&](const ManifestTrack &track) {
+        if (!exists(track.relativePath)) return true;
+        knownPaths.insert(track.relativePath.toLower());
+        knownKeys.insert(track.libraryKey);
+        return false;
+    });
+    backup.playlists.removeIf([&](const ManifestPlaylist &playlist) { return !exists(playlist.relativePath); });
+    QHash<qint64, QList<const TrackMeta *>> bySize;
+    for (const auto &track : library) {
+        if (isAudioPath(track.sourcePath) && !knownKeys.contains(track.libraryKey))
+            bySize[track.sizeBytes].append(&track);
+    }
+    QHash<QString, const TrackMeta *> expected;
+    QHash<QString, const TrackMeta *> sources;
+    for (const auto &track : library) sources.insert(track.libraryKey, &track);
+    SyncPlan plan = buildSyncPlan(library, {}, options);
+    if (options.vehicle.enabled) plan = applyVehicleProfile(std::move(plan), options.vehicle);
+    for (const auto &copy : plan.copies)
+        if (const auto *source = sources.value(copy.libraryKey)) expected.insert(copy.relativePath.toLower(), source);
+    auto digest = [](const QString &path) {
+        QFile file(path);
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        return file.open(QIODevice::ReadOnly) && hash.addData(&file) ? hash.result() : QByteArray{};
+    };
+    const QDir root(deviceRoot);
+    QDirIterator files(root.filePath(QStringLiteral("Music")), QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
+    while (files.hasNext() && !(cancel && cancel->load())) {
+        const QString path = files.next();
+        const QString relative = root.relativeFilePath(path);
+        if (!isAudioPath(path) || !exists(relative) || knownPaths.contains(relative.toLower())) continue;
+        const auto candidates = bySize.value(files.fileInfo().size());
+        const auto hash = candidates.isEmpty() ? QByteArray{} : digest(path);
+        const TrackMeta *match = nullptr;
+        bool ambiguous = false;
+        if (!hash.isEmpty()) {
+            for (const auto *candidate : candidates) {
+                if (knownKeys.contains(candidate->libraryKey) || digest(candidate->sourcePath) != hash) continue;
+                if (match) { ambiguous = true; break; }
+                match = candidate;
+            }
+        }
+        int compression = 0;
+        if (!match && !ambiguous && plan.compressionKbps > 0) {
+            const auto *candidate = expected.value(relative.toLower());
+            if (candidate && !knownKeys.contains(candidate->libraryKey) && candidate->durationMs > 0
+                && !candidate->title.isEmpty() && !candidate->album.isEmpty() && !candidate->artist.isEmpty()) {
+                const auto tags = readTags(path);
+                const auto same = [](const QString &a, const QString &b) {
+                    return a.simplified().compare(b.simplified(), Qt::CaseInsensitive) == 0;
+                };
+                if (tags.ok && qAbs(tags.bitrate - plan.compressionKbps) <= 5 && qAbs(tags.durationMs - candidate->durationMs) <= 150
+                    && same(tags.title, candidate->title) && same(tags.artist, candidate->artist)
+                    && same(tags.album, candidate->album) && tags.trackNumber == candidate->trackNumber) {
+                    match = candidate;
+                    compression = plan.compressionKbps;
+                }
+            }
+        }
+        if (!match || ambiguous) continue;
+        ManifestTrack entry;
+        entry.libraryKey = match->libraryKey;
+        entry.relativePath = relative;
+        entry.sizeBytes = match->sizeBytes;
+        entry.sourceMtime = match->sourceMtime;
+        entry.title = match->title;
+        entry.compressionKbps = compression;
+        // Re-verify the bytes against the source before a future sync trusts a metadata-only match.
+        if (compression) entry.sourceMtime = 0;
+        backup.tracks.append(entry);
+        knownKeys.insert(entry.libraryKey);
+    }
+    return backup;
 }
 
 bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString *error, const QString &fileName)
@@ -200,6 +326,11 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
     }
     if (safeName.startsWith(QLatin1Char('.'))) {
         hideOnFat(path);
+    }
+    const QString pending = QDir(deviceRoot).filePath(QStringLiteral(".LMPSync.pending"));
+    if (QFileInfo::exists(pending) && !QFile::remove(pending)) {
+        if (error) *error = QStringLiteral("Could not clear the pending sync marker.");
+        return false;
     }
     return true;
 }

@@ -43,7 +43,7 @@ jobs:
             qt6-qtbase-devel \
             gstreamer1-devel gstreamer1-plugins-base-devel \
             gstreamer1-plugins-base gstreamer1-plugins-good \
-            desktop-file-utils libdav1d-devel \
+            desktop-file-utils libdav1d-devel lame \
             rpm-build git python3 \
             tar gzip findutils sed grep
           dnf clean all

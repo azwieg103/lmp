@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "StreamServer.h"
+#include "CastSession.h"
+
+#include <QDateTime>
+#include <QProcess>
+#include <QRegularExpression>
 
 #include "MediaLibrary.h"
 
@@ -219,6 +224,11 @@ DlnaHttpResult handleDlnaRequest(Database *database, const HttpRequest &request,
         return result;
     }
     const QString method = request.method;
+    if (method == QLatin1String("OPTIONS") &&
+        (request.path.startsWith(QLatin1String("/media/")) || request.path.startsWith(QLatin1String("/library/")))) {
+        result.status = 200;
+        return result;
+    }
     if (method != QLatin1String("GET") && method != QLatin1String("HEAD") && method != QLatin1String("POST")) {
         result.status = 405;
         result.body = "Linux Media Player serves media read-only.";
@@ -246,7 +256,8 @@ DlnaHttpResult handleDlnaRequest(Database *database, const HttpRequest &request,
             result.body = dlnaSimpleResponse(soap.action, {
                 {QStringLiteral("Source"),
                  QStringLiteral("http-get:*:audio/mpeg:*,http-get:*:audio/flac:*,http-get:*:audio/ogg:*,"
-                                "http-get:*:audio/mp4:*,http-get:*:audio/wav:*,http-get:*:audio/x-ms-wma:*")},
+                                "http-get:*:audio/mp4:*,http-get:*:audio/wav:*,http-get:*:audio/x-ms-wma:*,"
+                                "http-get:*:video/mp4:*,http-get:*:video/webm:*,http-get:*:video/x-matroska:*")},
                 {QStringLiteral("Sink"), QString()}}, connection);
             return result;
         }
@@ -467,9 +478,10 @@ bool StreamServer::start(quint16 port)
         connect(ssdp_, &QUdpSocket::readyRead, this, &StreamServer::onSsdp);
     }
     announce_ = new QTimer(this);
-    connect(announce_, &QTimer::timeout, this, [this] { advertise(true); });
+    connect(announce_, &QTimer::timeout, this, [this] { advertise(true); discoverRenderers(); });
     announce_->start(60000);
     advertise(true);
+    discoverRenderers();
     emit statusMessage(QStringLiteral("Media streaming is on as %1 at %2.").arg(friendlyName_, baseUrl()));
     return true;
 }
@@ -601,12 +613,14 @@ void StreamServer::readSocket(QTcpSocket *socket)
     } else {
         header += "Error";
     }
-    header += "\r\nContent-Type: " + result.contentType + "\r\nAccept-Ranges: bytes\r\nConnection: close\r\n";
+    header += "\r\nContent-Type: " + result.contentType + "\r\nAccept-Ranges: bytes\r\nConnection: close\r\n"
+              "Access-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges\r\n"
+              "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range\r\n";
     qint64 length = result.body.size();
-    QFile file;
+    QFile *file = nullptr;
     if (!result.filePath.isEmpty()) {
-        file.setFileName(result.filePath);
-        if (!file.open(QIODevice::ReadOnly)) {
+        file = new QFile(result.filePath, socket);
+        if (!file->open(QIODevice::ReadOnly) || !file->seek(result.offset)) {
             const QByteArray missing = "Not found";
             socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: " + QByteArray::number(missing.size())
                           + "\r\nConnection: close\r\n\r\n" + missing);
@@ -616,113 +630,180 @@ void StreamServer::readSocket(QTcpSocket *socket)
         length = result.length;
         if (result.status == 206) {
             header += "Content-Range: bytes " + QByteArray::number(result.offset) + "-"
-                + QByteArray::number(result.offset + result.length - 1) + "/" + QByteArray::number(file.size()) + "\r\n";
+                + QByteArray::number(result.offset + result.length - 1) + "/" + QByteArray::number(file->size()) + "\r\n";
         }
     }
     header += "Content-Length: " + QByteArray::number(length) + "\r\n\r\n";
     socket->write(header);
-    if (!result.headOnly) {
-        if (file.isOpen()) {
-            file.seek(result.offset);
-            qint64 left = result.length;
-            while (left > 0) {
-                const QByteArray chunk = file.read(qMin<qint64>(left, 64 * 1024));
-                if (chunk.isEmpty()) {
-                    break;
-                }
-                socket->write(chunk);
-                left -= chunk.size();
+    if (result.headOnly || !file) {
+        if (!result.headOnly) socket->write(result.body);
+        socket->disconnectFromHost();
+        return;
+    }
+    auto pump = [socket, file, left = result.length]() mutable {
+        if (socket->state() != QAbstractSocket::ConnectedState) return;
+        while (left > 0 && socket->bytesToWrite() < 256 * 1024) {
+            const QByteArray chunk = file->read(qMin<qint64>(left, 64 * 1024));
+            if (chunk.isEmpty() || socket->write(chunk) < 0) {
+                socket->disconnectFromHost();
+                return;
             }
-        } else {
-            socket->write(result.body);
+            left -= chunk.size();
+        }
+        if (!left) socket->disconnectFromHost();
+    };
+    // Kick off via the header's bytesWritten signal; later calls keep the socket buffer bounded.
+    connect(socket, &QTcpSocket::bytesWritten, file, std::move(pump));
+}
+
+void StreamServer::registerRenderer(DlnaRenderer renderer)
+{
+    renderer.lastSeen = QDateTime::currentSecsSinceEpoch();
+    for (auto &entry : renderers_) {
+        if (entry.location == renderer.location && entry.protocol == renderer.protocol) {
+            entry = renderer;
+            return;
         }
     }
-    socket->disconnectFromHost();
+    renderers_.append(renderer);
+    emit renderersChanged();
+}
+
+void StreamServer::discoverChromecasts()
+{
+    if (mdns_) return;
+    mdns_ = new QProcess(this);
+    auto *process = mdns_;
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;
+        mdns_ = nullptr;
+        process->deleteLater();
+    });
+    connect(process, &QProcess::finished, this, [this, process] {
+        const auto lines = QString::fromUtf8(process->readAllStandardOutput()).split(QLatin1Char('\n'));
+        for (const auto &line : lines) {
+            const auto fields = line.split(QLatin1Char(';'));
+            if (fields.size() < 9 || fields.at(0) != QLatin1String("=") || fields.at(2) != QLatin1String("IPv4")) continue;
+            const QString address = fields.at(7);
+            const auto port = fields.at(8).toUShort();
+            if (!port || !streamAccessAllowed(address, policy_)) continue;
+            const QRegularExpression capabilities(QStringLiteral("\\bca=(\\d+)"));
+            const auto match = capabilities.match(fields.mid(9).join(QLatin1Char(';')));
+            const int flags = match.hasMatch() ? match.captured(1).toInt() : 5;
+            DlnaRenderer renderer;
+            renderer.protocol = DlnaRenderer::Protocol::Chromecast;
+            renderer.name = fields.at(3);
+            renderer.name.replace(QStringLiteral("\\032"), QStringLiteral(" "));
+            renderer.location = address;
+            renderer.port = port;
+            renderer.video = flags & 1;
+            renderer.audio = flags & 4;
+            if (renderer.audio || renderer.video) registerRenderer(renderer);
+        }
+        mdns_ = nullptr;
+        process->deleteLater();
+    });
+    process->start(QStringLiteral("avahi-browse"), {QStringLiteral("-prt"), QStringLiteral("_googlecast._tcp")});
+    QTimer::singleShot(8000, process, [process] { if (process->state() != QProcess::NotRunning) process->kill(); });
 }
 
 void StreamServer::discoverRenderers()
 {
-    if (!search_) {
-        search_ = new QUdpSocket(this);
-        search_->bind(QHostAddress::AnyIPv4, 0, QUdpSocket::ShareAddress);
-    }
-    const QByteArray search =
-        "M-SEARCH * HTTP/1.1\r\n"
-        "HOST: 239.255.255.250:1900\r\n"
-        "MAN: \"ssdp:discover\"\r\n"
-        "MX: 2\r\n"
-        "ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n";
-    search_->writeDatagram(search, QHostAddress(QLatin1String(kSsdpAddress)), 1900);
+    const auto cutoff = QDateTime::currentSecsSinceEpoch() - 180;
+    if (renderers_.removeIf([=](const DlnaRenderer &renderer) { return renderer.lastSeen < cutoff; }))
+        emit renderersChanged();
+    discoverChromecasts();
+    if (!search_) search_ = new QUdpSocket(this);
     if (!search_->property("watching").toBool()) {
         search_->setProperty("watching", true);
         connect(search_, &QUdpSocket::readyRead, this, [this] {
-        while (search_->hasPendingDatagrams()) {
-            const QNetworkDatagram datagram = search_->receiveDatagram();
-            const QString text = QString::fromUtf8(datagram.data());
-            if (!text.contains(QLatin1String("MediaRenderer"), Qt::CaseInsensitive)) {
-                continue;
-            }
-            const QString location = text.section(QStringLiteral("LOCATION:"), 1, 1, QString::SectionCaseInsensitiveSeps)
-                                         .section('\n', 0, 0)
-                                         .trimmed();
-            if (location.isEmpty()) {
-                continue;
-            }
-            bool known = false;
-            for (const DlnaRenderer &renderer : renderers_) {
-                known = known || renderer.location == location;
-            }
-            if (known) {
-                continue;
-            }
-            if (!network_) {
-                network_ = new QNetworkAccessManager(this);
-            }
-            QNetworkReply *reply = network_->get(QNetworkRequest(QUrl(location)));
-            connect(reply, &QNetworkReply::finished, this, [this, reply, location] {
-                const QByteArray xml = reply->readAll();
-                reply->deleteLater();
-                QString name = QStringLiteral("DLNA renderer");
-                QString control;
-                QXmlStreamReader reader(xml);
-                bool inAv = false;
-                while (!reader.atEnd()) {
-                    reader.readNext();
-                    if (!reader.isStartElement()) {
-                        if (reader.isEndElement() && reader.name() == QLatin1String("service")) {
-                            inAv = false;
+            while (search_->hasPendingDatagrams()) {
+                const auto datagram = search_->receiveDatagram();
+                const QString peer = datagram.senderAddress().toString();
+                if (!streamAccessAllowed(peer, policy_)) continue;
+                const QString text = QString::fromUtf8(datagram.data());
+                const bool roku = text.contains(QLatin1String("roku:ecp"), Qt::CaseInsensitive);
+                if (!roku && !text.contains(QLatin1String("MediaRenderer"), Qt::CaseInsensitive)) continue;
+                const QUrl url(text.section(QStringLiteral("LOCATION:"), 1, 1, QString::SectionCaseInsensitiveSeps)
+                                   .section(QLatin1Char('\n'), 0, 0).trimmed());
+                if (url.scheme() != QLatin1String("http") || QHostAddress(url.host()) != datagram.senderAddress()
+                    || !url.userInfo().isEmpty()) continue;
+                const QString location = url.toString();
+                bool known = false;
+                for (auto &renderer : renderers_) {
+                    if (renderer.location != location) continue;
+                    renderer.lastSeen = QDateTime::currentSecsSinceEpoch();
+                    known = true;
+                }
+                if (known || pendingRenderers_.contains(location)) continue;
+                if (!network_) network_ = new QNetworkAccessManager(this);
+                QNetworkRequest request(roku ? url.resolved(QUrl(QStringLiteral("/query/apps"))) : url);
+                request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+                request.setTransferTimeout(5000);
+                auto *reply = network_->get(request);
+                pendingRenderers_.insert(location);
+                connect(reply, &QNetworkReply::finished, this, [this, reply, url, location, roku] {
+                    reply->deleteLater();
+                    pendingRenderers_.remove(location);
+                    if (reply->error() != QNetworkReply::NoError) return;
+                    QXmlStreamReader reader(reply->readAll());
+                    QString name;
+                    QString control;
+                    bool inAv = false;
+                    while (!reader.atEnd()) {
+                        reader.readNext();
+                        if (reader.isEndElement() && reader.name() == QLatin1String("service")) inAv = false;
+                        if (!reader.isStartElement()) continue;
+                        if (roku && reader.name() == QLatin1String("app")) {
+                            const QString id = reader.attributes().value(QLatin1String("id")).toString();
+                            if (reader.readElementText() == QLatin1String("Roku Media Player")
+                                && QRegularExpression(QStringLiteral("^[0-9]+$")).match(id).hasMatch()) {
+                                name = QStringLiteral("Roku Media Player (%1)").arg(url.host());
+                                control = QStringLiteral("/launch/") + id;
+                            }
+                        } else if (reader.name() == QLatin1String("friendlyName") && name.isEmpty()) {
+                            name = reader.readElementText().trimmed();
+                        } else if (reader.name() == QLatin1String("serviceType")) {
+                            inAv = reader.readElementText().trimmed() == QLatin1String("urn:schemas-upnp-org:service:AVTransport:1");
+                        } else if (inAv && reader.name() == QLatin1String("controlURL")) {
+                            control = reader.readElementText().trimmed();
                         }
-                        continue;
                     }
-                    if (reader.name() == QLatin1String("friendlyName") && name == QLatin1String("DLNA renderer")) {
-                        name = reader.readElementText().trimmed();
-                    } else if (reader.name() == QLatin1String("serviceType")
-                               && reader.readElementText().contains(QLatin1String("AVTransport"))) {
-                        inAv = true;
-                    } else if (inAv && reader.name() == QLatin1String("controlURL")) {
-                        control = reader.readElementText().trimmed();
-                    }
-                }
-                if (control.isEmpty()) {
-                    return;
-                }
-                const QUrl absolute = QUrl(location).resolved(QUrl(control));
-                DlnaRenderer renderer;
-                renderer.name = name;
-                renderer.location = location;
-                renderer.controlUrl = absolute.toString();
-                renderers_.append(renderer);
-                emit renderersChanged();
-                emit statusMessage(QStringLiteral("Play To found %1.").arg(name));
-            });
-        }
+                    const QUrl absolute = url.resolved(QUrl(control));
+                    if (reader.hasError() || control.isEmpty() || absolute.host() != url.host()
+                        || absolute.scheme() != url.scheme() || !absolute.userInfo().isEmpty()) return;
+                    DlnaRenderer renderer;
+                    renderer.name = name.isEmpty() ? QStringLiteral("DLNA renderer") : name;
+                    renderer.location = location;
+                    renderer.controlUrl = absolute.toString();
+                    renderer.protocol = roku ? DlnaRenderer::Protocol::Roku : DlnaRenderer::Protocol::Dlna;
+                    registerRenderer(renderer);
+                });
+            }
         });
+    }
+    for (const QByteArray &target : {QByteArray("urn:schemas-upnp-org:device:MediaRenderer:1"), QByteArray("roku:ecp")}) {
+        const QByteArray request = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
+            "MAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + target + "\r\n\r\n";
+        search_->writeDatagram(request, QHostAddress(QLatin1String(kSsdpAddress)), 1900);
     }
 }
 
 QVector<DlnaRenderer> StreamServer::renderers() const
 {
     return renderers_;
+}
+
+QString StreamServer::rendererBaseUrl(const DlnaRenderer &renderer) const
+{
+    const QString host = renderer.protocol == DlnaRenderer::Protocol::Chromecast
+        ? renderer.location : QUrl(renderer.controlUrl).host();
+    QUdpSocket route;
+    route.connectToHost(host, 1900);
+    const auto address = route.localAddress();
+    if (!address.isNull() && !address.isLoopback())
+        return QStringLiteral("http://%1:%2").arg(address.toString()).arg(port());
+    return baseUrl();
 }
 
 void StreamServer::playTo(const DlnaRenderer &renderer, qint64 trackId)
@@ -736,12 +817,52 @@ void StreamServer::playTo(const DlnaRenderer &renderer, qint64 trackId)
         emit statusMessage(QStringLiteral("Play To needs a song from the library."));
         return;
     }
-    DlnaObject object = trackObject(track, QStringLiteral("music"), baseUrl());
+    dispatchCast(renderer, trackObject(track, QStringLiteral("music"), rendererBaseUrl(renderer)));
+}
+
+void StreamServer::playVideoTo(const DlnaRenderer &renderer, const QString &path)
+{
+    if (!isRunning() || !isVideoPath(path) || !mediaFileAllowed(path, {}, videosFolder_, videoSubfolders_)) {
+        emit statusMessage(QStringLiteral("Select a video in the shared Videos library."));
+        return;
+    }
+    dispatchCast(renderer, fileObject(path, QStringLiteral("videos"), rendererBaseUrl(renderer), false));
+}
+
+void StreamServer::dispatchCast(const DlnaRenderer &renderer, const DlnaObject &object)
+{
+    const bool video = object.upnpClass == QLatin1String("object.item.videoItem");
+    if ((video && !renderer.video) || (!video && !renderer.audio)) {
+        emit statusMessage(QStringLiteral("%1 does not advertise this media type.").arg(renderer.name));
+        return;
+    }
+    if (renderer.protocol == DlnaRenderer::Protocol::Chromecast) {
+        if (!streamAccessAllowed(renderer.location, policy_)) return;
+        auto *session = new CastSession(renderer.location, renderer.port, object, http_);
+        connect(session, &CastSession::statusChanged, this, [this, renderer](bool playing, const QString &detail) {
+            emit statusMessage(playing ? QStringLiteral("Playing to %1.").arg(renderer.name)
+                                       : QStringLiteral("%1: %2").arg(renderer.name, detail));
+        });
+        return;
+    }
     const QByteArray metadata = dlnaDidl({object}).toUtf8();
     if (!network_) {
         network_ = new QNetworkAccessManager(this);
     }
     QNetworkRequest request{QUrl(renderer.controlUrl)};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setTransferTimeout(8000);
+    if (!streamAccessAllowed(request.url().host(), policy_)) return;
+    if (renderer.protocol == DlnaRenderer::Protocol::Roku) {
+        auto *reply = network_->post(request, QByteArray());
+        connect(reply, &QNetworkReply::finished, this, [this, reply, renderer] {
+            reply->deleteLater();
+            emit statusMessage(reply->error() == QNetworkReply::NoError
+                ? QStringLiteral("Opened %1. Choose LMP and select media on the Roku.").arg(renderer.name)
+                : QStringLiteral("The Roku refused network app launch.").arg(renderer.name));
+        });
+        return;
+    }
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("text/xml; charset=\"utf-8\""));
     request.setRawHeader("SOAPAction", "\"urn:schemas-upnp-org:service:AVTransport:1#SetAVTransportURI\"");
     QNetworkReply *reply = network_->post(request, dlnaSetAvTransportUri(object.resourceUrl, QString::fromUtf8(metadata)));
@@ -752,6 +873,8 @@ void StreamServer::playTo(const DlnaRenderer &renderer, qint64 trackId)
             return;
         }
         QNetworkRequest play{QUrl(renderer.controlUrl)};
+        play.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        play.setTransferTimeout(8000);
         play.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("text/xml; charset=\"utf-8\""));
         play.setRawHeader("SOAPAction", "\"urn:schemas-upnp-org:service:AVTransport:1#Play\"");
         QNetworkReply *playReply = network_->post(play, dlnaPlayEnvelope());

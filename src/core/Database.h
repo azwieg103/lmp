@@ -64,6 +64,7 @@ struct DeviceRecord {
     bool vehicleSkipArtwork = true;
     bool vehicleHideRelationship = true;
     bool vehicleSort = true;
+    int buickModelYear = 0;
     bool syncEntireLibrary = false;
     int compressionKbps = 128;
 };

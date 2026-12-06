@@ -78,10 +78,17 @@ private:
     void openLibrary();
     void rebuildLibraryTree();
     void refreshDevices();
+    void rebuildDeviceList();
     void reloadTracks();
     void refreshMediaFiles();
     void scanMediaLibraries(bool pictures, bool videos);
     void showMediaLibrary(bool pictures);
+    void loadVisibleMediaPreviews();
+    void showCategoryThumbnails();
+    void loadDeviceTracks();
+    void updateDeviceGroups();
+    QString deviceGroupValue(const TrackRecord &track, int group) const;
+    QList<qint64> playlistSelection();
     void showPictureViewer(int index);
     void playVideoPath(const QString &path);
     void playRow(int row);
@@ -93,10 +100,14 @@ private:
     void addTracksToSync(const QList<qint64> &ids, const QString &playlistName);
     void loadPlaylistsIntoSyncList();
     QList<qint64> selectedTrackIds() const;
-    void startSync(const QList<TrackMeta> &tracks, bool allowEmpty = false, bool collectSaved = false);
+    void startSync(const QList<TrackMeta> &tracks, bool allowEmpty = false, bool collectSaved = false, bool includeQueue = true);
     void rememberDevice(const VolumeInfo &volume);
     void syncEntireLibrary();
     void syncFolder(qint64 folderId, bool enabled);
+    void beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tracks, bool allowEmpty,
+                   bool collectSaved, const QList<QPair<qint64, QString>> &requestedRows,
+                   const ManifestLoad &loaded);
+    void showSyncReport(const SyncReport &report, bool notify);
     void applySyncResult(const QString &deviceKey, const SyncReport &report);
     void updateSpaceLabel();
     VolumeInfo currentVolume() const;
@@ -162,6 +173,7 @@ private:
     void startSync();
     void cancelSync();
     void ejectDevice();
+    void rebuildSyncManifest();
     void onDeviceCombo(int index);
     void movePlaylistBy(int delta);
     void movePlaylistItemUp();
@@ -259,9 +271,19 @@ private:
     StreamServer *stream_ = nullptr;
     QTableWidget *tracks_ = nullptr;
     QListWidget *mediaGrid_ = nullptr;
+    QListWidget *categoryGrid_ = nullptr;
+    bool categoryThumbnails_ = false;
+    QWidget *deviceFilterBar_ = nullptr;
+    QComboBox *deviceGroup_ = nullptr;
+    QComboBox *deviceValue_ = nullptr;
+    QString deviceBrowseKey_;
+    QList<TrackRecord> deviceTracks_;
+    int deviceBrowseGeneration_ = 0;
     QThreadPool *thumbPool_ = nullptr;
     int mediaGeneration_ = 0;
-    int mediaScanGeneration_ = 0;
+    int pictureScanGeneration_ = 0;
+    int videoScanGeneration_ = 0;
+    int previewsInFlight_ = 0;
     bool picturesScanStarted_ = false;
     bool videosScanStarted_ = false;
     QString audioFallback_;
@@ -314,9 +336,18 @@ private:
     qint64 positionMs_ = 0;
     QList<VolumeInfo> manualVolumes_;
     QList<VolumeInfo> probedVolumes_;
+    bool deviceProbeRunning_ = false;
     QSet<QString> autoSynced_;
     bool scanning_ = false;
-    bool syncing_ = false;
+    struct DeviceSyncJob {
+        QFutureWatcher<SyncReport> *watcher = nullptr;
+        std::atomic<bool> cancel{false};
+        int percent = 0;
+        QString root;
+        QString parentDevice;
+    };
+    QHash<QString, std::shared_ptr<DeviceSyncJob>> syncJobs_;
+    QHash<QString, SyncReport> syncReports_;
     bool closing_ = false;
     std::atomic<bool> cancelScan_{false};
     std::atomic<bool> cancelSync_{false};

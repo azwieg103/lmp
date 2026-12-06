@@ -3,6 +3,7 @@
 #include "SyncPlan.h"
 
 #include "Naming.h"
+#include "TagReader.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -94,10 +95,12 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
 {
     SyncPlan plan;
     plan.baseline = manifest;
-    plan.compressionKbps = options.compressionKbps;
+    plan.maxFileBytes = options.maxFileBytes;
+    plan.blockedRelativePaths = options.blockedRelativePaths;
+    plan.compressionKbps = options.vehicle.enabled && options.vehicle.buickModelYear == 2013 ? 128 : options.compressionKbps;
     const auto budgetSize = [&](const TrackMeta &track) -> qint64 {
-        if (options.compressionKbps > 0 && track.durationMs > 0 && track.bitrate > options.compressionKbps && QFileInfo(track.sourcePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0)
-            return qMin(track.sizeBytes, track.durationMs * options.compressionKbps / 8 + 16384);
+        if (plan.compressionKbps > 0 && track.durationMs > 0 && (track.bitrate > plan.compressionKbps || QFileInfo(track.sourcePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) != 0))
+            return track.durationMs * plan.compressionKbps / 8 + 16384;
         return qMax<qint64>(0, track.sizeBytes);
     };
     plan.deviceName = options.deviceName.isEmpty() ? manifest.deviceName : options.deviceName;
@@ -118,7 +121,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
 
     QHash<QString, QStringList> membership;
     for (const TrackMeta &track : tracks) {
-        if (!track.playlistName.isEmpty() && !track.libraryKey.isEmpty()) {
+        if (isAudioPath(track.sourcePath) && !track.playlistName.isEmpty() && !track.libraryKey.isEmpty()) {
             membership[track.playlistName].append(track.libraryKey);
         }
     }
@@ -128,7 +131,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     QList<TrackMeta> unique;
     QSet<QString> seen;
     for (const TrackMeta &track : ordered) {
-        if (track.libraryKey.isEmpty() || seen.contains(track.libraryKey)) {
+        if (!isAudioPath(track.sourcePath) || track.libraryKey.isEmpty() || seen.contains(track.libraryKey)) {
             continue;
         }
         seen.insert(track.libraryKey);
@@ -156,7 +159,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     qint64 used = unmanaged;
     for (const TrackMeta &track : unique) {
         const qint64 size = budgetSize(track);
-        if (used > plan.budgetBytes || size > plan.budgetBytes - used) {
+        if ((plan.maxFileBytes > 0 && size > plan.maxFileBytes) || used > plan.budgetBytes || size > plan.budgetBytes - used) {
             skipped.append(track);
         } else {
             selected.append(track);
@@ -187,7 +190,10 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     QSet<QString> artDirsWritten;
 
     for (const TrackMeta &track : namingOrder) {
-        const QString relative = assignTrackRelativePath(track, usedLower);
+        plan.selectionOrder.append(track.libraryKey);
+        TrackMeta destination = track;
+        if (plan.compressionKbps > 0) destination.extension = QStringLiteral("mp3");
+        const QString relative = assignTrackRelativePath(destination, usedLower);
         pathByKey.insert(track.libraryKey, relative);
         albumDirs.insert(parentDir(relative));
 
@@ -219,7 +225,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
             && found->relativePath.compare(relative, Qt::CaseInsensitive) == 0;
         const bool sameContent = found != previous.cend() && found->sizeBytes == track.sizeBytes
             && found->sourceMtime == track.sourceMtime
-            && found->compressionKbps == options.compressionKbps;
+            && found->compressionKbps == plan.compressionKbps;
         if (found != previous.cend() && samePath && sameContent) {
             SyncItemResult item;
             item.libraryKey = track.libraryKey;

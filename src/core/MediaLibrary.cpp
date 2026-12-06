@@ -5,6 +5,12 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
+#include <QDateTime>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -91,6 +97,64 @@ QString resolveMediaFolder(const QString &configured, bool pictures)
         return QFileInfo(trimmed).absoluteFilePath();
     }
     return pictures ? defaultPicturesFolder() : defaultVideosFolder();
+}
+
+QStringList indexMediaFiles(const QString &cacheRoot, const QString &root, const QStringList &extensions, bool recursive)
+{
+    if (root.isEmpty()) return {};
+    const QString absoluteRoot = QDir(root).absolutePath();
+    const auto key = QCryptographicHash::hash(
+        (absoluteRoot + QLatin1Char('|') + extensions.join(QLatin1Char(',')) + QString::number(recursive)).toUtf8(),
+        QCryptographicHash::Sha256).toHex();
+    const QDir cache(cacheRoot);
+    const QString indexPath = cache.filePath(QStringLiteral("media-index/") + QString::fromLatin1(key) + QStringLiteral(".json"));
+    QFile previous(indexPath);
+    QJsonObject existing;
+    if (previous.open(QIODevice::ReadOnly)) existing = QJsonDocument::fromJson(previous.readAll()).object();
+    previous.close();
+
+    QJsonObject updated;
+    QStringList pending{absoluteRoot};
+    QStringList found;
+    while (!pending.isEmpty()) {
+        const QString path = pending.takeLast();
+        const QFileInfo directory(path);
+        if (!directory.isDir() || directory.isSymLink() || !directory.isReadable()) continue;
+        const QString revision = QString::number(directory.lastModified().toMSecsSinceEpoch());
+        QJsonObject entry = existing.value(path).toObject();
+        if (entry.value(QStringLiteral("mtime")).toString() != revision) {
+            QJsonArray files;
+            QJsonArray subdirs;
+            const auto children = QDir(path).entryInfoList(
+                QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+            for (const auto &child : children) {
+                if (child.isDir() && recursive) subdirs.append(child.fileName());
+                if (child.isFile() && extensionMatches(child.fileName(), extensions)) files.append(child.fileName());
+            }
+            entry = {{QStringLiteral("mtime"), revision}, {QStringLiteral("files"), files},
+                     {QStringLiteral("subdirs"), subdirs}};
+        }
+        updated.insert(path, entry);
+        const QDir dir(path);
+        auto append = [&](const QString &field, QStringList &destination) {
+            const auto names = entry.value(field).toArray();
+            for (const auto &value : names) {
+                const QString name = value.toString();
+                if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String("..")
+                    || name.contains(QLatin1Char('/'))) continue;
+                destination.append(dir.filePath(name));
+            }
+        };
+        append(QStringLiteral("files"), found);
+        if (recursive) append(QStringLiteral("subdirs"), pending);
+    }
+    if (existing != updated && cache.mkpath(QStringLiteral("media-index"))) {
+        QSaveFile file(indexPath);
+        const auto bytes = QJsonDocument(updated).toJson(QJsonDocument::Compact);
+        if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size()) file.commit();
+    }
+    found.sort(Qt::CaseInsensitive);
+    return found;
 }
 
 QStringList listMediaFiles(const QString &root, const QStringList &extensions, bool recursive)
@@ -287,7 +351,9 @@ QString freedesktopThumbnail(const QString &path)
 
 QString lmpThumbnailPath(const QString &cacheRoot, const QString &path)
 {
-    return QDir(cacheRoot).filePath(QStringLiteral("thumbs/") + thumbnailMd5(path) + QStringLiteral(".png"));
+    const QFileInfo file(path);
+    const QString revision = QStringLiteral("-%1-%2").arg(file.lastModified().toMSecsSinceEpoch()).arg(file.size());
+    return QDir(cacheRoot).filePath(QStringLiteral("thumbs/") + thumbnailMd5(path) + revision + QStringLiteral(".png"));
 }
 
 } // namespace lmp

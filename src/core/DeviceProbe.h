@@ -14,10 +14,14 @@ struct VolumeInfo {
     QString devicePath;
     QString parentDevice;
     QString fsType;
+    QString fsVersion;
     qint64 capacityBytes = 0;
     qint64 usedBytes = 0;
     bool removable = false;
 };
+
+enum class Fat32Status { Verified, Incompatible, Unknown };
+Fat32Status fat32Status(const QString &filesystem, const QString &version);
 
 struct MountEntry {
     QString device;

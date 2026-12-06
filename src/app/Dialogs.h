@@ -64,6 +64,7 @@ private:
     QLabel *reserveLabel_ = nullptr;
     qint64 capacityBytes_ = 0;
     bool fillingPreset_ = false;
+    int buickModelYear_ = 0;
 };
 
 } // namespace lmp

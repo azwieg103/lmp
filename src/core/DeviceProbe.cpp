@@ -85,6 +85,7 @@ void walkLsblk(const QJsonObject &object, bool parentRemovable, const QString &p
             info.devicePath = path.isEmpty() ? name : path;
             info.parentDevice = parentPath.isEmpty() ? info.devicePath : parentPath;
             info.fsType = fs;
+            info.fsVersion = jsonString(object, "fsver");
             info.removable = true;
             qint64 capacity = 0;
             qint64 used = 0;
@@ -175,6 +176,17 @@ bool looksRemovable(bool removable, bool hotplug, const QString &transport,
         || parent == QLatin1String("usb") || parent == QLatin1String("mmc");
 }
 
+Fat32Status fat32Status(const QString &filesystem, const QString &version)
+{
+    const auto type = filesystem.trimmed().toLower();
+    const auto revision = version.trimmed().toUpper();
+    const bool fat = type == QLatin1String("vfat") || type == QLatin1String("msdos") || type == QLatin1String("fat");
+    if (!type.isEmpty() && !fat) return Fat32Status::Incompatible;
+    if (fat && revision == QLatin1String("FAT32")) return Fat32Status::Verified;
+    if (!revision.isEmpty()) return Fat32Status::Incompatible;
+    return Fat32Status::Unknown;
+}
+
 bool filesystemEligible(const QString &fsType)
 {
     const QString fs = fsType.toLower();
@@ -248,7 +260,7 @@ QList<VolumeInfo> probeVolumes()
     QProcess process;
     process.start(QStringLiteral("lsblk"),
                   {QStringLiteral("-J"), QStringLiteral("-o"),
-                   QStringLiteral("NAME,PATH,LABEL,UUID,FSTYPE,TRAN,RM,HOTPLUG,TYPE,MOUNTPOINT")});
+                   QStringLiteral("NAME,PATH,LABEL,UUID,FSTYPE,FSVER,TRAN,RM,HOTPLUG,TYPE,MOUNTPOINT")});
     if (process.waitForFinished(4000) && process.exitCode() == 0) {
         const QList<VolumeInfo> parsed = parseLsblkJson(process.readAllStandardOutput());
         if (!parsed.isEmpty() || process.readAllStandardError().isEmpty()) {

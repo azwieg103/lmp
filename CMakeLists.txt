@@ -40,6 +40,7 @@ set(LMP_CORE_SOURCES
     src/core/Metadata.cpp
     src/core/Visualizer.cpp
     src/core/Dlna.cpp
+    src/core/CastSession.cpp
     src/core/StreamServer.cpp
     src/core/Settings.cpp
     src/core/CdRip.cpp
@@ -49,7 +50,7 @@ set(LMP_CORE_SOURCES
 
 add_library(lmp-core STATIC ${LMP_CORE_SOURCES})
 target_include_directories(lmp-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/core")
-target_link_libraries(lmp-core PUBLIC Qt6::Core Qt6::Network Qt6::Sql PkgConfig::TAGLIB)
+target_link_libraries(lmp-core PUBLIC Qt6::Core Qt6::Network Qt6::Sql PkgConfig::TAGLIB PRIVATE PkgConfig::GST_VIDEO)
 target_compile_definitions(lmp-core PUBLIC LMP_VERSION="${PROJECT_VERSION}")
 
 set(LMP_APP_SOURCES

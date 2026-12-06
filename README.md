@@ -21,6 +21,8 @@ EPEL 10 is required. Runtime dependencies are intended to resolve from BaseOS, A
 
 ## Changelog
 
+- **1.2.19** — Separate Buick IntelliLink profiles, default MP3 conversion, device manifest recovery, persistent media indexing, and music and video Play To.
+
 - **1.2.10** — Video with a picture stream is drawn in the center instead of the album-art panel, with a thumbnail in Now Playing. The 10-second skip buttons fit their labels.
 - **1.2.9** — Volume to 200 percent with a soft limiter, and library video in the center with full-screen transport.
 - **1.2.8** — Fixed three-pane layout: navigation tree, center visualization or list, Now Playing on the right. Current logo in About and notifications.
@@ -40,13 +42,15 @@ On a Wayland session the package requires `qt6-qtwayland`, so the window is a na
 
 LMP uses **Qt 6 Widgets**, **GStreamer 1**, **TagLib**, and **SQLite**.
 
-AlmaLinux 10 ships these in AppStream, with TagLib's development files in CRB:
+For AlmaLinux 10, build and install dependencies come from BaseOS, AppStream, Extras and EPEL. The RPM build compiles the pinned TagLib 2.0.2 source.
 
 | Piece | Package | Role |
 | --- | --- | --- |
 | Qt 6 Widgets, SQL, Concurrent | `qt6-qtbase`, `qt6-qtbase-gui`, `qt6-qtwayland`, `qt6-qtbase-devel` | Classic menu bar, panes, the SQLite driver, and a native Wayland window |
 | GStreamer | `gstreamer1`, `gstreamer1-plugins-base`, `gstreamer1-plugins-good` | Playback. Base covers WAV, FLAC, and Ogg Vorbis. Good includes the mpg123 MP3 decoder |
-| TagLib 1.13 | `taglib`, `taglib-devel` (CRB) | Artist, album, album artist, genre, year, track, disc, and embedded art |
+| TagLib 2.0.2 | Built into the RPM | Artist, album, album artist, genre, year, track, disc, and embedded art |
+| LAME | `lame` from EPEL | CBR MP3 encoder for sync and CD ripping |
+| Avahi | `avahi-tools` | Chromecast discovery over mDNS |
 | SQLite | through Qt's `QSQLITE` driver | Library database |
 
 GTK 4 would also be packaged, but a Windows Media Player style menu bar, tree, and table is a closer fit for Qt Widgets than for a libadwaita layout. Qt Multimedia is not required; playback talks to GStreamer `playbin` directly, which is the plugin set already used by the EL desktop. Now Playing does not attach glimagesink, xvimagesink, or a Qt video sink. If that window cannot be created, or the stream errors, LMP logs the failure and keeps the album-art visualizer on screen.
@@ -55,8 +59,9 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 
 ## Features
 
+- Music categories open as lists. **View → Music category thumbnails** adds alphabetical tiles for Artist, Album and Genre. Open a tile to see its songs. Right-click songs to add them to a playlist. You can also drop selected songs on a saved playlist in the navigation pane and choose where to insert them.
 - The header search box sits at the top right, next to the view title, on every view. Typing filters the current view immediately: Music, Artist, Album, Genre, a playlist, Pictures, Videos, a device, Now Playing, and the Burn, Sync, or Rip list that is open. Choose **Library** in the box beside it to search the whole music library. Ctrl+F focuses the box.
-- Pictures and Videos sit in the navigation pane. Pictures reads the XDG Pictures folder (`~/Pictures` unless you choose another). Videos reads the XDG Videos folder and, unless **Include video subfolders** is on, only the top level. Double-click a picture for a viewer and slideshow. Double-click a video to play it in Now Playing. Video frames are drawn into that view with a GStreamer appsink, which does not need an X11 window handle, so it works on a KDE Wayland session. If the frame sink cannot be created, Now Playing stays on the visualizer. Neither view deletes or rewrites those files.
+- Pictures and Videos sit in the navigation pane. Pictures reads the XDG Pictures folder (`~/Pictures` unless you choose another). Videos reads the XDG Videos folder and, unless **Include video subfolders** is on, only the top level. Double-click a picture for a viewer and slideshow. Double-click a video to play it in Now Playing. Video frames are drawn into that view with a GStreamer appsink, which does not need an X11 window handle, so it works on a KDE Wayland session. If the frame sink cannot be created, Now Playing stays on the visualizer. Both views reuse a persistent folder index. LMP loads thumbnails as they scroll into view. Neither view deletes or rewrites its files.
 - Tags stored: title, artist, album artist, album, genre, year, track number, disc number, duration, and embedded artwork.
 - Missing covers can be filled from MusicBrainz and the Cover Art Archive. See below.
 - The library is a SQLite database at `$XDG_DATA_HOME/lmp/library.db` (normally `~/.local/share/lmp/library.db`). It is opened from that file on every launch. A scan updates changed files and does not throw the library away. With no folders configured yet, LMP watches `~/Music`, and `/data/Music` when that directory exists.
@@ -98,9 +103,14 @@ This is the Windows Media Player 11/12 mass-storage sync model, as documented by
 | Shuffle what syncs | When the selection does not fit, membership is a random subset that fills the budget. When it does fit, everything is synced |
 | Progress | The Sync list shows **Synchronized to device**, **Removed from device**, **Will not fit**, **Exceeds vehicle limit**, or an error. The progress bar follows bytes copied. The status bar reports copied, unchanged, removed, skipped, and error counts, and any car-stereo warning |
 | PC is the master | Deleting a synced file on the device causes the next sync to copy it again, as long as it is still in the sync set |
-| Original bytes | USB storage accepts the source format, so WMP does not transcode. LMP copies the original file |
+| Music compression | New device profiles default to 128 kbps CBR MP3. LMP converts other music formats and reduces higher-bitrate MP3s. Other devices can use a different bitrate or Original quality |
+| Media scope | Sync writes music, WPL playlists, and album artwork only. Artwork sidecars are JPEG at quality 75, up to 300 × 300 pixels |
 
 A manual **Start Sync** treats the Sync list as the whole desired set, in list order. One-off rows are labeled **Files you added**. An automatic sync uses only the playlists saved for that device, in the priority set in **Set Up Sync**. A track that appears in more than one of those playlists is stored once and is listed in each playlist file that included it and that fit.
+
+Two drives can sync at the same time. Select a drive in the Sync tab to see its progress, cancel its job, or review its result. Open a drive in Devices to browse its music by artist, album, genre or folder. When adding a track to a playlist, LMP uses the library original if it can identify it. A playlist entry for device-only music requires that drive to be mounted at the same path for playback.
+
+If LMP reports a damaged or interrupted sync relationship, right-click the drive and choose **Rebuild Sync Manifest**. LMP saves copies of the old XML, checks the backup against the files still on the device, and identifies additional tracks that match the library. Unidentified files stay unmanaged. LMP blocks eject for that drive until its sync or repair finishes and its relationship can be read.
 
 The relationship file on the device is `WMPInfo.xml`, or `.LMPSync.xml` when that device's vehicle profile is on. It records the partnership id, each managed relative path, the source size, and the source modification time. The same partnership id is stored in the library database, keyed by the filesystem UUID.
 
@@ -131,9 +141,11 @@ Many head units fail a Windows Media Player stick with "max index", "too many fi
 | Non-audio files | Playlists, `Folder.jpg`, `AlbumArtSmall.jpg`, `WMPInfo.xml`, and `desktop.ini` all count toward the index, and some units try to "play" them. | The vehicle profile skips playlists and artwork. The relationship file is `.LMPSync.xml`, and on a FAT filesystem LMP also sets the hidden attribute. |
 | Playback order | The radio walks the FAT directory in the order entries were created, not alphabetical order. | Audio files are copied in artist / album / track order, then each folder is rewritten in that order so a FAT directory matches playback. |
 
-Turn it on per device in **Set Up Sync → Vehicle / car stereo compatibility**. The checkbox is off until you enable it, so a phone or a drive you only use on the PC keeps the normal Windows Media Player layout. The three presets fill the limits above; Custom accepts any of them, and **No limit** (0) lifts a single cap. When the selection still does not fit, the extra tracks are not copied. Their sync status is **Exceeds vehicle limit**, and the status bar plus a warning say how many were left off and which cap they hit. That is deliberate: writing the overflow produces a stick the car cannot index.
+Turn it on per device in **Set Up Sync → Vehicle / car stereo compatibility**. The checkbox is off until you enable it, so a phone or a drive you only use on the PC keeps the normal Windows Media Player layout. The Typical, Strict and Large presets fill the limits above; Custom accepts any of them, and **No limit** (0) lifts a single cap. When the selection still does not fit, the extra tracks are not copied. Their sync status is **Exceeds vehicle limit**, and the status bar plus a warning say how many were left off and which cap they hit. That is deliberate: writing the overflow produces a stick the car cannot index.
 
 Right-click a folder under **Library → Folders**, or choose **Tools → Sync entire library**, to put that music in the device's sync set. The same Windows Media Player layout is used, and an enabled vehicle profile still applies its caps. The choice is stored with the device, so a later sync — including the one after a library scan while that device is selected — copies files added to the folder and removes device copies that are no longer in the set. **Stop syncing this folder** or **Stop syncing entire library** takes the music back out of the set. None of these actions delete the files on the computer. **Remove from library** only drops the database row.
+
+The **2013 Buick Regal IntelliLink** preset defaults to 9,500 tracks. The **2017 Buick Regal IntelliLink** preset defaults to 14,500. Both use five path levels, 255 tracks per folder, short names, compressed album art, and cleaned MP3 tags. The 2013 preset uses 128 kbps CBR for non-MP3 music. Its limits can be adjusted without changing the selected Buick model. LMP reports whether the filesystem metadata verifies FAT32 and reports the source and device music byte totals and net savings. When Linux only identifies a FAT-family filesystem, the report marks the FAT32 variant as unverified. LMP leaves formatting to the operating system.
 
 With the profile off, the relationship file remains `WMPInfo.xml`. With it on, LMP reads either name and writes `.LMPSync.xml`.
 
@@ -159,7 +171,7 @@ Windows Media Player's **Stream → Turn on media streaming** and **Play To** pu
 
 gupnp and gupnp-av are a GLib stack. They are not part of the AlmaLinux 10 base or CRB set this RPM is built from, and they would add a second HTTP and SSDP implementation. Qt Network is already linked for album-art downloads, so the server stays inside that stack and only implements the read-only pieces a TV needs: SSDP discovery, a MediaServer device, ContentDirectory browse, ConnectionManager, and HTTP GET of tracks and album art. Actions that create, delete, or import media are rejected. The process never opens a library file for writing.
 
-The server runs only while LMP is open and streaming is turned on. The default name is **Zwiegnet LMP**. **Stream → Allowed devices** allows every address on the local network (private IPv4, link-local, and local IPv6) and refuses public addresses. You can add extra addresses or block some. **Stream → Play To** looks for DLNA renderers and sends the current song with AVTransport `SetAVTransportURI` and `Play`.
+The server runs only while LMP is open and streaming is turned on. The default name is **Zwiegnet LMP**. **Stream → Allowed devices** allows every address on the local network (private IPv4, link-local, and local IPv6) and refuses public addresses. You can add extra addresses or block some. With streaming enabled, LMP periodically discovers DLNA renderers and Roku ECP receivers over SSDP and Chromecast receivers through Avahi. **Stream → Play To** sends music or the current library video. For another video, right-click its thumbnail and choose **Play To**. Receivers must support the file's codec and container. Chromecast uses its Default Media Receiver. For mDNS discovery, the local Avahi daemon and the network must allow mDNS. A Roku that advertises DLNA renderer control can receive Play To directly. On Roku models that expose Roku Media Player through ECP, LMP can launch it for browsing and playing the shared library on the Roku. Firmware and network-control settings determine whether the Roku exposes remote launch.
 
 TVs find the server by SSDP on UDP 1900 and then fetch media from TCP 50555. The RPM installs a firewalld service named `lmp`:
 
@@ -174,7 +186,7 @@ The service opens those two ports. Streaming stays off until you turn it on, so 
 
 **Tools → Options** is a tabbed window for every preference: player, library, album info, rip music, devices, streaming, appearance, privacy, performance, and an advanced raw editor with import, export, and reset. Settings are stored in `lmp.conf`. Invalid values are refused. LMP never deletes music files on this computer; that checkbox is shown and cannot be turned off.
 
-**Rip** reads an audio CD with `cdparanoia` (AppStream on AlmaLinux 10). MusicBrainz is asked for the disc when online album info is on. You can edit the track list, then rip to FLAC (`flac`), Ogg Vorbis (`oggenc` from `vorbis-tools`), WAV, or MP3 if `lame` is installed. AlmaLinux 10 base and EPEL do not ship an MP3 encoder; FLAC and Ogg are the formats the base repositories provide. The file name pattern defaults to `%albumartist%/%album%/%track% %title%`. Ripped files can be added to the library, album art can be fetched, and the disc can be ejected. Those choices are on the Rip Music tab.
+**Rip** reads an audio CD with `cdparanoia` (AppStream on AlmaLinux 10). MusicBrainz is asked for the disc when online album info is on. You can edit the track list, then rip to FLAC (`flac`), Ogg Vorbis (`oggenc` from `vorbis-tools`), WAV, or MP3 if `lame` is installed. The RPM includes LAME as an EPEL runtime dependency. The file name pattern defaults to `%albumartist%/%album%/%track% %title%`. Ripped files can be added to the library, album art can be fetched, and the disc can be ejected. Those choices are on the Rip Music tab.
 
 Browse containers are All Music, Artist, Album, Genre, and Playlists.
 

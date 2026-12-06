@@ -8,9 +8,11 @@
 #include <QByteArray>
 #include <QObject>
 #include <QString>
+#include <QSet>
 #include <QVector>
 
 class QNetworkAccessManager;
+class QProcess;
 class QTcpServer;
 class QTcpSocket;
 class QTimer;
@@ -36,9 +38,15 @@ DlnaHttpResult handleDlnaRequest(Database *database, const HttpRequest &request,
                                  const QString &videosFolder = QString(), bool videoSubfolders = false);
 
 struct DlnaRenderer {
+    enum class Protocol { Dlna, Chromecast, Roku };
     QString name;
     QString location;
     QString controlUrl;
+    Protocol protocol = Protocol::Dlna;
+    quint16 port = 0;
+    bool audio = true;
+    bool video = true;
+    qint64 lastSeen = 0;
 };
 
 class StreamServer : public QObject {
@@ -62,12 +70,17 @@ public:
     void discoverRenderers();
     QVector<DlnaRenderer> renderers() const;
     void playTo(const DlnaRenderer &renderer, qint64 trackId);
+    void playVideoTo(const DlnaRenderer &renderer, const QString &path);
 
 signals:
     void statusMessage(const QString &text);
     void renderersChanged();
 
 private:
+    void discoverChromecasts();
+    void registerRenderer(DlnaRenderer renderer);
+    void dispatchCast(const DlnaRenderer &renderer, const DlnaObject &object);
+    QString rendererBaseUrl(const DlnaRenderer &renderer) const;
     void acceptConnection();
     void readSocket(QTcpSocket *socket);
     void advertise(bool alive);
@@ -88,6 +101,8 @@ private:
     QTimer *announce_ = nullptr;
     QNetworkAccessManager *network_ = nullptr;
     QVector<DlnaRenderer> renderers_;
+    QProcess *mdns_ = nullptr;
+    QSet<QString> pendingRenderers_;
     int updateId_ = 1;
 };
 

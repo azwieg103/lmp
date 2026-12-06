@@ -15,10 +15,14 @@ BuildRequires:  qt6-qtbase-devel
 BuildRequires:  gstreamer1-devel
 BuildRequires:  gstreamer1-plugins-base-devel
 BuildRequires:  desktop-file-utils
+BuildRequires:  lame
+BuildRequires:  gstreamer1-plugins-base
+BuildRequires:  gstreamer1-plugins-good
 
 Requires:       epel-release
 Requires:       libdav1d
 Requires:       lame
+Requires:       avahi-tools
 Requires:       qt6-qtbase
 Requires:       qt6-qtbase-gui
 Requires:       qt6-qtwayland
@@ -101,6 +105,10 @@ update-desktop-database %{_datadir}/applications || :
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Sun Dec 06 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.19-1
+- Recover sync relationships from device contents and complete the Buick 2013 MP3 profile.
+- Add incremental media browsing, device filters, and DLNA video and Chromecast Play To.
+
 * Sat Dec 05 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.13-1
 - Expose per-device entire music library sync in Set Up Sync while retaining playlist priority.
 

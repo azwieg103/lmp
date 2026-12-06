@@ -19,6 +19,7 @@ QString resolveMediaFolder(const QString &configured, bool pictures);
 // Lists matching files. recursive is false for the video library unless the
 // user turns on subfolders. Hidden files and symlinks are skipped. Nothing
 // in this function creates, deletes, or rewrites a source file.
+QStringList indexMediaFiles(const QString &cacheRoot, const QString &root, const QStringList &extensions, bool recursive);
 QStringList listMediaFiles(const QString &root, const QStringList &extensions, bool recursive);
 
 // A DLNA or viewer path is allowed only when it is a real file inside the

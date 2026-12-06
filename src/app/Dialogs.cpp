@@ -123,6 +123,9 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
             break;
         }
     }
+    if (stored.buickModelYear == 2013) presetIndex = 4;
+    if (stored.buickModelYear == 2017) presetIndex = 3;
+    buickModelYear_ = stored.buickModelYear;
     preset_->setCurrentIndex(presetIndex);
     connect(preset_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) { applyPreset(index); });
     const auto spins = {maxFiles_, maxFolders_, maxTracks_, maxDepth_, maxName_};
@@ -149,7 +152,15 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     for (int rate : {256, 192, 160, 128, 96})
         compression_->addItem(QStringLiteral("MP3 compression: %1 kbps").arg(rate), rate);
     compression_->setCurrentIndex(qMax(0, compression_->findData(device.compressionKbps)));
-    compression_->setToolTip(QStringLiteral("Compress higher-bitrate MP3 copies on this device only. Original library files are untouched."));
+    compression_->setToolTip(QStringLiteral("Convert other music formats to CBR MP3 and reduce higher-bitrate MP3 copies. Only device copies are changed."));
+    auto refreshCompression = [this] {
+        const bool fixed = vehicle_->isChecked() && buickModelYear_ == 2013;
+        compression_->setEnabled(!fixed);
+        if (fixed) compression_->setCurrentIndex(compression_->findData(128));
+    };
+    connect(vehicle_, &QCheckBox::toggled, this, refreshCompression);
+    connect(preset_, &QComboBox::currentIndexChanged, this, refreshCompression);
+    refreshCompression();
     layout->addWidget(compression_);
     layout->addWidget(new QLabel(QStringLiteral("Playlists to sync, highest priority first"), this));
     auto *lists = new QHBoxLayout;
@@ -243,6 +254,7 @@ void DeviceSetupDialog::applyPreset(int index)
     const VehiclePreset ids[] = {VehiclePreset::Typical, VehiclePreset::Strict, VehiclePreset::Large, VehiclePreset::BuickRegal2017, VehiclePreset::BuickRegal2013};
     const VehicleProfile profile = vehicleProfileForPreset(ids[index]);
     fillingPreset_ = true;
+    buickModelYear_ = profile.buickModelYear;
     maxFiles_->setValue(profile.maxFilesPerFolder);
     maxFolders_->setValue(profile.maxFolders);
     maxTracks_->setValue(profile.maxTracks);
@@ -287,6 +299,7 @@ DeviceSetupResult DeviceSetupDialog::result() const
         setup.playlistIds.append(chosen_->item(i)->data(Qt::UserRole).toLongLong());
     }
     setup.vehicle.enabled = vehicle_->isChecked();
+    setup.vehicle.buickModelYear = buickModelYear_;
     setup.vehicle.maxFilesPerFolder = maxFiles_->value();
     setup.vehicle.maxFolders = maxFolders_->value();
     setup.vehicle.maxTracks = maxTracks_->value();

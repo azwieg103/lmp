@@ -8,6 +8,8 @@
 
 namespace lmp {
 
+bool syncSourceIsMusic(const QString &path);
+
 SyncReport executeSyncPlan(const QString &deviceRoot,
                            const SyncPlan &plan,
                            const std::function<void(const SyncProgress &)> &progress,

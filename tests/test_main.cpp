@@ -34,6 +34,7 @@
 #include <QDataStream>
 #include <QHostAddress>
 #include <QTcpSocket>
+#include <QTcpServer>
 #include <QDir>
 #include <QFile>
 #include <QDateTime>
@@ -47,8 +48,11 @@
 
 #include <textidentificationframe.h>
 #include <wavfile.h>
+#include <mpegfile.h>
+#include <mpegheader.h>
 
 #include <QStringEncoder>
+#include <future>
 
 class TestNaming : public QObject {
     Q_OBJECT
@@ -224,6 +228,121 @@ private slots:
 class TestSync : public QObject {
     Q_OBJECT
 private slots:
+    void concurrentJobsCancelIndependently()
+    {
+        QTemporaryDir library;
+        QTemporaryDir first;
+        QTemporaryDir second;
+        QVERIFY(library.isValid() && first.isValid() && second.isValid());
+        const QString source = library.filePath(QStringLiteral("song.mp3"));
+        writeBytes(source, 32768);
+        const auto track = meta(source, 32768);
+        lmp::SyncOptions a;
+        a.partnershipId = QStringLiteral("first");
+        lmp::SyncOptions b;
+        b.partnershipId = QStringLiteral("second");
+        std::atomic<bool> cancelA{true};
+        std::atomic<bool> cancelB{false};
+        auto runA = std::async(std::launch::async, [&] {
+            return lmp::executeSyncPlan(first.path(), lmp::buildSyncPlan({track}, {}, a), {}, &cancelA);
+        });
+        auto runB = std::async(std::launch::async, [&] {
+            return lmp::executeSyncPlan(second.path(), lmp::buildSyncPlan({track}, {}, b), {}, &cancelB);
+        });
+        QVERIFY(runA.get().cancelled);
+        const auto report = runB.get();
+        QCOMPARE(report.copied, 1);
+        QVERIFY(!report.cancelled);
+        QCOMPARE(lmp::readManifest(first.path()).manifest.tracks.size(), 0);
+        QCOMPARE(lmp::readManifest(second.path()).manifest.tracks.size(), 1);
+    }
+
+    void rebuildsCorruptManifestFromMusic()
+    {
+        QTemporaryDir library;
+        QTemporaryDir device;
+        QVERIFY(library.isValid() && device.isValid());
+        const QString source = library.filePath(QStringLiteral("song.mp3"));
+        writeBytes(source, 32);
+        const auto track = meta(source, 32);
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("partner");
+        const auto plan = lmp::buildSyncPlan({track}, {}, options);
+        QCOMPARE(lmp::executeSyncPlan(device.path(), plan, {}, nullptr).copied, 1);
+        const QString path = device.filePath(plan.copies.first().relativePath);
+        QVERIFY(lmp::markManifestPending(device.path(), nullptr));
+        QVERIFY(!lmp::readManifest(device.path()).error.isEmpty());
+        writeBytes(device.filePath(QStringLiteral("WMPInfo.xml")), 12);
+        writeBytes(device.filePath(QStringLiteral("Music/personal.jpg")), 32);
+        QVERIFY(!lmp::readManifest(device.path()).error.isEmpty());
+        lmp::Manifest recovered = lmp::reconstructManifest(device.path(), {track}, {});
+        QCOMPARE(recovered.tracks.size(), 1);
+        QCOMPARE(recovered.tracks.first().relativePath, plan.copies.first().relativePath);
+        QCOMPARE(recovered.tracks.first().libraryKey, track.libraryKey);
+        recovered.partnershipId = options.partnershipId;
+        QVERIFY(lmp::writeManifest(device.path(), recovered, nullptr));
+        QVERIFY(lmp::readManifest(device.path()).error.isEmpty());
+        QCOMPARE(readAll(path), readAll(source));
+        QVERIFY(QFile::exists(device.filePath(QStringLiteral("Music/personal.jpg"))));
+    }
+
+    void buickConvertsWavAndReusesShortenedTrack()
+    {
+        QTemporaryDir library;
+        QTemporaryDir device;
+        QVERIFY(library.isValid() && device.isValid());
+        const QString source = library.filePath(QStringLiteral("input sound.wav"));
+        QByteArray wav("RIFF");
+        QDataStream writer(&wav, QIODevice::Append);
+        writer.setByteOrder(QDataStream::LittleEndian);
+        const QByteArray samples(44100 * 2, char(0));
+        writer << quint32(36 + samples.size());
+        writer.writeRawData("WAVEfmt ", 8);
+        writer << quint32(16) << quint16(1) << quint16(1) << quint32(44100) << quint32(88200)
+               << quint16(2) << quint16(16);
+        writer.writeRawData("data", 4);
+        writer << quint32(samples.size());
+        writer.writeRawData(samples.constData(), samples.size());
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(wav), wav.size());
+        file.close();
+        auto track = meta(source, wav.size());
+        track.extension = QStringLiteral("wav");
+        track.durationMs = 1000;
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("buick");
+        options.vehicle = lmp::buickRegal2013Profile();
+        options.vehicle.maxNameLength = 16;
+        auto picture = track;
+        picture.sourcePath = library.filePath(QStringLiteral("personal.jpg"));
+        picture.libraryKey = picture.sourcePath;
+        writeBytes(picture.sourcePath, 32);
+        const auto plan = lmp::applyVehicleProfile(lmp::buildSyncPlan({track, picture}, {}, options), options.vehicle);
+        QCOMPARE(plan.compressionKbps, 128);
+        QCOMPARE(plan.copies.size(), 1);
+        QVERIFY(plan.copies.first().relativePath.endsWith(QStringLiteral(".mp3")));
+        const auto report = lmp::executeSyncPlan(device.path(), plan, {}, nullptr);
+        QVERIFY2(report.copied == 1, report.items.isEmpty() ? qPrintable(report.fatalError) : qPrintable(report.items.first().message));
+        const auto encodedPath = QFile::encodeName(device.filePath(plan.copies.first().relativePath));
+        TagLib::MPEG::File encoded(encodedPath.constData(), false);
+        int frames = 0;
+        for (auto offset = encoded.firstFrameOffset(); offset >= 0; offset = encoded.nextFrameOffset(offset + 1)) {
+            TagLib::MPEG::Header frame(&encoded, offset, false);
+            QVERIFY(frame.isValid());
+            QCOMPARE(frame.bitrate(), 128);
+            ++frames;
+        }
+        QVERIFY(frames > 20);
+        QCOMPARE(readAll(source), wav);
+        const auto loaded = lmp::readManifest(device.path());
+        QVERIFY(loaded.error.isEmpty());
+        const auto again = lmp::applyVehicleProfile(lmp::buildSyncPlan({track}, loaded.manifest, options), options.vehicle);
+        QCOMPARE(again.copies.size(), 0);
+        QCOMPARE(again.unchanged.size(), 1);
+        QVERIFY(again.removals.isEmpty());
+    }
+
     void copiesIntoWmpLayoutAndSkipsUnchanged()
     {
         QTemporaryDir library;
@@ -588,6 +707,15 @@ private slots:
         QCOMPARE(db.playlistItems(playlist).size(), 3);
         QVERIFY(db.movePlaylistItem(playlist, 2, 0));
         QCOMPARE(db.playlistItems(playlist).first().track.title, QStringLiteral("Alpha"));
+        const qint64 alpha = db.trackByPath(track.path).id;
+        const qint64 beta = db.trackByPath(other.path).id;
+        QVERIFY(db.insertPlaylistTracks(playlist, {beta, alpha}, true));
+        QVERIFY(db.insertPlaylistTracks(playlist, {alpha, beta}, false));
+        const auto items = db.playlistItems(playlist);
+        QCOMPARE(items.first().track.id, beta);
+        QCOMPARE(items.at(1).track.id, alpha);
+        QCOMPARE(items.at(items.size() - 2).track.id, alpha);
+        QCOMPARE(items.last().track.id, beta);
 
         QVERIFY(db.syncFolder(folder, {track}));
         QCOMPARE(db.allTracks().size(), 1);
@@ -725,7 +853,7 @@ private slots:
             "mountpoint": null,
             "children": [{
               "name": "sdb1", "path": "/dev/sdb1", "type": "part", "rm": true, "tran": "usb",
-              "fstype": "vfat", "label": "KINGSTON", "uuid": "ABCD-1234",
+              "fstype": "vfat", "fsver": "FAT32", "label": "KINGSTON", "uuid": "ABCD-1234",
               "mountpoint": "/run/media/user/KINGSTON"
             }]
           }]
@@ -734,6 +862,10 @@ private slots:
         QCOMPARE(volumes.size(), 1);
         QCOMPARE(volumes.first().volumeKey, QStringLiteral("ABCD-1234"));
         QCOMPARE(volumes.first().label, QStringLiteral("KINGSTON"));
+        QCOMPARE(lmp::fat32Status(volumes.first().fsType, volumes.first().fsVersion), lmp::Fat32Status::Verified);
+        QCOMPARE(lmp::fat32Status(QStringLiteral("vfat"), {}), lmp::Fat32Status::Unknown);
+        QCOMPARE(lmp::fat32Status(QStringLiteral("vfat"), QStringLiteral("FAT16")), lmp::Fat32Status::Incompatible);
+        QCOMPARE(lmp::fat32Status(QStringLiteral("exfat"), {}), lmp::Fat32Status::Incompatible);
         QCOMPARE(volumes.first().parentDevice, QStringLiteral("/dev/sdb"));
         QCOMPARE(volumes.first().mountPoint, QStringLiteral("/run/media/user/KINGSTON"));
     }
@@ -866,6 +998,46 @@ private slots:
 class TestDlna : public QObject {
     Q_OBJECT
 private slots:
+    void sendsVideoUriAndPlayToRenderer()
+    {
+        QTemporaryDir videos;
+        QVERIFY(videos.isValid());
+        const QString path = videos.filePath(QStringLiteral("sample video.mp4"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("video") > 0);
+        file.close();
+        QTcpServer receiver;
+        QVERIFY(receiver.listen(QHostAddress::LocalHost));
+        QList<lmp::HttpRequest> calls;
+        connect(&receiver, &QTcpServer::newConnection, &receiver, [&] {
+            auto *socket = receiver.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket, buffer = QByteArray()]() mutable {
+                buffer.append(socket->readAll());
+                const auto request = lmp::parseHttpRequest(buffer);
+                if (!request.complete) return;
+                calls.append(request);
+                socket->write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                socket->disconnectFromHost();
+            });
+        });
+        lmp::StreamServer server(nullptr);
+        server.setMediaFolders({}, videos.path(), false);
+        QVERIFY(server.start(0));
+        lmp::DlnaRenderer renderer;
+        renderer.name = QStringLiteral("Test renderer");
+        renderer.controlUrl = QStringLiteral("http://127.0.0.1:%1/control").arg(receiver.serverPort());
+        QSignalSpy messages(&server, &lmp::StreamServer::statusMessage);
+        server.playVideoTo(renderer, path);
+        QTRY_COMPARE(calls.size(), 2);
+        QVERIFY(lmp::httpHeader(calls.first(), QStringLiteral("soapaction")).contains(QStringLiteral("SetAVTransportURI")));
+        QVERIFY(calls.first().body.contains("video/mp4"));
+        QVERIFY(calls.first().body.contains("sample%20video.mp4"));
+        QVERIFY(lmp::httpHeader(calls.at(1), QStringLiteral("soapaction")).contains(QStringLiteral("#Play")));
+        QTRY_VERIFY(!messages.isEmpty());
+        server.stop();
+    }
+
     void allowsOnlyLocalDevicesUnlessListed()
     {
         lmp::StreamPolicy policy;
@@ -1451,6 +1623,26 @@ private:
 class TestMediaLibrary : public QObject {
     Q_OBJECT
 private slots:
+    void incrementalIndexRefreshesNestedDirectories()
+    {
+        QTemporaryDir media;
+        QTemporaryDir cache;
+        QVERIFY(media.isValid() && cache.isValid());
+        QVERIFY(QDir(media.path()).mkpath(QStringLiteral("nested")));
+        const auto first = media.filePath(QStringLiteral("nested/first.jpg"));
+        const auto second = media.filePath(QStringLiteral("nested/second.jpg"));
+        auto touch = [](const QString &path) { QFile file(path); return file.open(QIODevice::WriteOnly); };
+        QVERIFY(touch(first));
+        const auto extensions = lmp::pictureExtensions();
+        QCOMPARE(lmp::indexMediaFiles(cache.path(), media.path(), extensions, true), QStringList{first});
+        QCOMPARE(lmp::indexMediaFiles(cache.path(), media.path(), extensions, true), QStringList{first});
+        QTest::qWait(10);
+        QVERIFY(QFile::remove(first));
+        QVERIFY(touch(second));
+        QCOMPARE(lmp::indexMediaFiles(cache.path(), media.path(), extensions, true), QStringList{second});
+        QVERIFY(lmp::indexMediaFiles(cache.path(), media.path(), extensions, false).isEmpty());
+    }
+
     void videosStayAtTheTopLevelUnlessAsked()
     {
         QTemporaryDir dir;

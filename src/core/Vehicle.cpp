@@ -266,6 +266,7 @@ VehicleProfile largeVehicleProfile()
 VehicleProfile buickRegal2017Profile()
 {
     VehicleProfile profile = typicalVehicleProfile();
+    profile.buickModelYear = 2017;
     profile.maxTracks = 14500;
     profile.maxFolders = 0;
     profile.maxDepth = 5;
@@ -278,6 +279,7 @@ VehicleProfile buickRegal2017Profile()
 VehicleProfile buickRegal2013Profile()
 {
     VehicleProfile profile = buickRegal2017Profile();
+    profile.buickModelYear = 2013;
     profile.maxTracks = 9500;
     return profile;
 }
@@ -303,6 +305,12 @@ VehicleProfile vehicleProfileFromDevice(const DeviceRecord &device)
 {
     VehicleProfile profile;
     profile.enabled = device.vehicleEnabled;
+    profile.buickModelYear = device.buickModelYear;
+    if (!profile.buickModelYear && device.vehicleMaxFolders == 0 && device.vehicleMaxDepth == 5
+        && device.vehicleMaxFiles == 255) {
+        if (device.vehicleMaxTracks == 9500) profile.buickModelYear = 2013;
+        if (device.vehicleMaxTracks == 14500) profile.buickModelYear = 2017;
+    }
     profile.maxFilesPerFolder = device.vehicleMaxFiles;
     profile.maxFolders = device.vehicleMaxFolders;
     profile.maxTracks = device.vehicleMaxTracks;
@@ -318,6 +326,7 @@ VehicleProfile vehicleProfileFromDevice(const DeviceRecord &device)
 void storeVehicleProfile(DeviceRecord &device, const VehicleProfile &profile)
 {
     device.vehicleEnabled = profile.enabled;
+    device.buickModelYear = profile.buickModelYear;
     device.vehicleMaxFiles = profile.maxFilesPerFolder;
     device.vehicleMaxFolders = profile.maxFolders;
     device.vehicleMaxTracks = profile.maxTracks;
@@ -335,7 +344,9 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
         return plan;
     }
 
-    const bool simplifyMp3 = profile.maxFolders == 0 && profile.maxDepth == 5 && profile.maxFilesPerFolder == 255;
+    const bool simplifyMp3 = profile.buickModelYear != 0;
+    QHash<QString, ManifestTrack> previous;
+    for (const auto &track : plan.baseline.tracks) previous.insert(track.libraryKey, track);
     QHash<QString, int> revisions;
     if (simplifyMp3) {
         for (const auto &track : plan.baseline.tracks) revisions.insert(track.libraryKey, track.metadataRevision);
@@ -424,11 +435,14 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
         items.append(slot);
     }
 
+    QHash<QString, int> priority;
+    for (int i = 0; i < plan.selectionOrder.size(); ++i) priority.insert(plan.selectionOrder.at(i), i);
+    for (auto &slot : items) slot.originalIndex = priority.value(slot.libraryKey, slot.originalIndex);
     int unsupported = 0;
-    if (profile.maxFolders == 0 && profile.maxDepth == 5 && profile.maxFilesPerFolder == 255) {
+    if (simplifyMp3) {
         const QSet<QString> supported = {QStringLiteral("mp3"), QStringLiteral("wma"), QStringLiteral("aac"), QStringLiteral("m4a"), QStringLiteral("aif"), QStringLiteral("aiff")};
         for (auto &slot : items) {
-            if (!supported.contains(QFileInfo(slot.sourcePath).suffix().toLower())) {
+            if (!supported.contains(QFileInfo(slot.newPath).suffix().toLower())) {
                 slot.drop = true;
                 ++unsupported;
             }
@@ -485,6 +499,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
     }
 
     QSet<QString> used;
+    for (const auto &path : plan.blockedRelativePaths) used.insert(path.toLower());
     QList<int> order;
     order.reserve(items.size());
     for (int i = 0; i < items.size(); ++i) {
@@ -582,13 +597,30 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
     if (profile.sortForPlayback) {
         std::sort(writeOrder.begin(), writeOrder.end(), [&](int a, int b) { return playbackLess(items.at(a), items.at(b)); });
     }
+    QHash<QString, QList<PlannedArt>> artworkByFolder;
+    for (const auto &art : plan.artwork) artworkByFolder[parentOf(art.relativePath)].append(art);
+    plan.artwork.clear();
+    QSet<QString> finalArtwork;
     for (int index : writeOrder) {
         const Slot &slot = items.at(index);
-        if (slot.onDevice && slot.newPath.compare(slot.oldPath, Qt::CaseInsensitive) != 0) {
-            addRemoval(plan, removing, slot.libraryKey, slot.oldPath, slot.title);
+        const auto prior = previous.value(slot.libraryKey);
+        for (auto art : artworkByFolder.value(parentOf(slot.oldPath))) {
+            const QString folder = parentOf(slot.newPath);
+            const QString file = fileNameOf(art.relativePath);
+            art.relativePath = folder.isEmpty() ? file : folder + QLatin1Char('/') + file;
+            const QString lower = art.relativePath.toLower();
+            if (used.contains(lower) || finalArtwork.contains(lower)) continue;
+            art.libraryKey = QStringLiteral("lmp:art:") + art.relativePath;
+            finalArtwork.insert(lower);
+            plan.artwork.append(art);
         }
-        const bool needsOptimization = simplifyMp3 && QFileInfo(slot.sourcePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0 && revisions.value(slot.libraryKey) < 1;
-        const bool stay = slot.wasUnchanged && slot.newPath == slot.oldPath && !needsOptimization;
+        const bool samePath = prior.relativePath.compare(slot.newPath, Qt::CaseInsensitive) == 0;
+        const bool needsOptimization = simplifyMp3 && QFileInfo(slot.newPath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0 && revisions.value(slot.libraryKey) < 1;
+        const bool stay = samePath && prior.sizeBytes == slot.sizeBytes && prior.sourceMtime == slot.sourceMtime
+            && prior.compressionKbps == plan.compressionKbps && !needsOptimization;
+        if (!prior.relativePath.isEmpty() && !samePath) {
+            addRemoval(plan, removing, slot.libraryKey, prior.relativePath, slot.title);
+        }
         if (stay) {
             SyncItemResult item;
             item.libraryKey = slot.libraryKey;
@@ -614,10 +646,17 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile)
         plan.copies.append(copy);
         bytes += copy.sizeBytes;
     }
+    for (const auto &art : plan.baseline.tracks)
+        if (art.libraryKey.startsWith(QLatin1String("lmp:art:")) && !finalArtwork.contains(art.relativePath.toLower()))
+            addRemoval(plan, removing, art.libraryKey, art.relativePath, art.title);
+    QSet<QString> finalPaths = finalArtwork;
+    for (const auto &item : plan.copies) finalPaths.insert(item.relativePath.toLower());
+    for (const auto &item : plan.unchanged) finalPaths.insert(item.relativePath.toLower());
+    plan.removals.removeIf([&](const PlannedRemoval &item) { return finalPaths.contains(item.relativePath.toLower()); });
     plan.bytesToCopy = bytes;
     plan.relationshipFile = profile.hideRelationship ? QStringLiteral(".LMPSync.xml") : QStringLiteral("WMPInfo.xml");
     plan.orderDirectories = profile.sortForPlayback;
-    plan.simplifyMp3Tags = profile.maxFolders == 0 && profile.maxDepth == 5 && profile.maxFilesPerFolder == 255;
+    plan.simplifyMp3Tags = simplifyMp3;
 
     if (dropped > 0) {
         plan.notices.append(QStringLiteral(

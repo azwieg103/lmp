@@ -6,6 +6,9 @@
 #include "Naming.h"
 #include "Playlists.h"
 #include "Vehicle.h"
+#include "TagReader.h"
+
+#include <gst/pbutils/pbutils.h>
 
 #include <QDir>
 #include <QDirIterator>
@@ -13,8 +16,12 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QProcess>
+#include <QSaveFile>
+#include <QUrl>
+#include <fileref.h>
 #include <QTemporaryFile>
 #include <QStorageInfo>
+#include <cstdio>
 
 #include <algorithm>
 #include <mpegfile.h>
@@ -29,43 +36,64 @@ bool cancelled(std::atomic<bool> *cancel)
     return cancel && cancel->load();
 }
 
-void cleanupPartials(const QString &root)
+bool runEncoder(const QString &program, const QStringList &arguments, std::atomic<bool> *cancel, QString *error)
 {
-    QDirIterator it(root, QDir::Files, QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        const QString path = it.next();
-        if (!path.endsWith(QLatin1String(".lmp-partial"))) {
-            continue;
-        }
-        const QString relative = QDir(root).relativeFilePath(path);
-        if (pathContained(root, relative)) {
-            QFile::remove(path);
+    QProcess process;
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.start(program, arguments);
+    if (!process.waitForStarted()) {
+        if (error) *error = process.errorString();
+        return false;
+    }
+    while (!process.waitForFinished(200)) {
+        if (cancelled(cancel)) {
+            process.kill();
+            process.waitForFinished();
+            if (error) *error = QStringLiteral("Sync cancelled.");
+            return false;
         }
     }
+    if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) return true;
+    if (error) *error = QStringLiteral("%1 failed: %2").arg(program, QString::fromLocal8Bit(process.readAllStandardError()));
+    return false;
 }
 
-bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags, int compressionKbps)
+bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags, int compressionKbps, qint64 maxFileBytes)
 {
     QTemporaryFile encoded;
     QString input = source;
-    if (compressionKbps > 0 && QFileInfo(source).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) {
+    const bool mp3 = QFileInfo(source).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0;
+    if (compressionKbps > 0) {
         const QByteArray name = QFile::encodeName(source);
-        TagLib::MPEG::File original(name.constData(), true);
-        if (original.isValid() && original.audioProperties() && original.audioProperties()->bitrate() > compressionKbps) {
+        TagLib::FileRef original(name.constData(), mp3);
+        if (!mp3 || (!original.isNull() && original.audioProperties() && original.audioProperties()->bitrate() > compressionKbps)) {
             if (!encoded.open()) { if (error) *error = encoded.errorString(); return false; }
             encoded.close();
-            QProcess encoder;
-            encoder.start(QStringLiteral("/usr/bin/lame"), {QStringLiteral("--silent"), QStringLiteral("--mp3input"), QStringLiteral("--cbr"), QStringLiteral("-b"), QString::number(compressionKbps), source, encoded.fileName()});
-            if (!encoder.waitForStarted()) { if (error) *error = encoder.errorString(); return false; }
-            while (!encoder.waitForFinished(200)) {
-                if (cancelled(cancel)) { encoder.kill(); encoder.waitForFinished(); if (error) *error = QStringLiteral("Sync cancelled."); return false; }
+            QTemporaryFile pcm;
+            QStringList args = {QStringLiteral("--silent"), QStringLiteral("--cbr"), QStringLiteral("-b"),
+                                QString::number(compressionKbps)};
+            if (mp3) {
+                args.append(QStringLiteral("--mp3input"));
+            } else {
+                if (!pcm.open()) { if (error) *error = pcm.errorString(); return false; }
+                pcm.close();
+                if (!runEncoder(QStringLiteral("/usr/bin/gst-launch-1.0"),
+                    {QStringLiteral("-q"), QStringLiteral("uridecodebin"),
+                     QStringLiteral("uri=") + QUrl::fromLocalFile(source).toString(QUrl::FullyEncoded),
+                     QStringLiteral("!"), QStringLiteral("audioconvert"), QStringLiteral("!"),
+                     QStringLiteral("audioresample"), QStringLiteral("!"),
+                     QStringLiteral("audio/x-raw,format=S16LE,channels=2,rate=44100"), QStringLiteral("!"),
+                     QStringLiteral("wavenc"), QStringLiteral("!"), QStringLiteral("filesink"),
+                     QStringLiteral("location=") + pcm.fileName()}, cancel, error)) return false;
             }
-            if (encoder.exitStatus() != QProcess::NormalExit || encoder.exitCode() != 0) { if (error) *error = QStringLiteral("MP3 compression failed: ") + QString::fromLocal8Bit(encoder.readAllStandardError()); return false; }
+            args.append(mp3 ? source : pcm.fileName());
+            args.append(encoded.fileName());
+            if (!runEncoder(QStringLiteral("/usr/bin/lame"), args, cancel, error)) return false;
             {
                 const QByteArray outputName = QFile::encodeName(encoded.fileName());
                 TagLib::MPEG::File output(outputName.constData(), false);
                 TagLib::PropertyMap basic;
-                const auto originalTags = original.properties();
+                const auto originalTags = original.isNull() ? TagLib::PropertyMap{} : original.file()->properties();
                 for (const char *key : {"TITLE", "ARTIST", "ALBUMARTIST", "ALBUM", "GENRE", "DATE", "TRACKNUMBER", "DISCNUMBER"}) {
                     const auto values = originalTags[key];
                     if (!values.isEmpty()) basic.replace(key, values);
@@ -73,8 +101,12 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                 output.setProperties(basic);
                 if (!output.isValid() || !output.save(TagLib::MPEG::File::ID3v2, TagLib::File::StripOthers, TagLib::ID3v2::v3)) { if (error) *error = QStringLiteral("Could not preserve compressed MP3 metadata."); return false; }
             }
-            if (QFileInfo(encoded.fileName()).size() < QFileInfo(source).size()) input = encoded.fileName();
+            input = encoded.fileName();
         }
+    }
+    if (maxFileBytes > 0 && QFileInfo(input).size() > maxFileBytes) {
+        if (error) *error = QStringLiteral("The encoded file exceeds the filesystem's maximum file size.");
+        return false;
     }
     QFile in(input);
     if (!in.open(QIODevice::ReadOnly)) {
@@ -83,14 +115,14 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
         }
         return false;
     }
-    const QString temporary = destination + QStringLiteral(".lmp-partial");
-    QFile out(temporary);
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    QTemporaryFile out(destination + QStringLiteral(".lmp-partial-XXXXXX"));
+    if (!out.open()) {
         if (error) {
             *error = out.errorString();
         }
         return false;
     }
+    const QString temporary = out.fileName();
     while (!in.atEnd()) {
         if (cancelled(cancel)) {
             out.close();
@@ -126,7 +158,7 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
         out.close(); QFile::remove(temporary); return false;
     }
     out.close();
-    if (simplifyMp3Tags && QFileInfo(source).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) {
+    if (simplifyMp3Tags && QFileInfo(destination).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) {
         bool ok = false;
         {
             const QByteArray name = QFile::encodeName(temporary);
@@ -152,10 +184,8 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
             return false;
         }
     }
-    if (QFile::exists(destination)) {
-        QFile::remove(destination);
-    }
-    if (!QFile::rename(temporary, destination)) {
+    // The staging file lives on the same filesystem. Rename replaces the old copy atomically.
+    if (std::rename(QFile::encodeName(temporary).constData(), QFile::encodeName(destination).constData()) != 0) {
         QFile::remove(temporary);
         if (error) {
             *error = QStringLiteral("Could not place the file on the device.");
@@ -185,19 +215,34 @@ void pruneEmptyParents(const QString &root, const QString &removedFile)
     }
 }
 
-void dropPath(QHash<QString, ManifestTrack> &saved, const QString &relative)
-{
-    const QString needle = relative.toLower();
-    for (auto it = saved.begin(); it != saved.end();) {
-        if (it->relativePath.compare(needle, Qt::CaseInsensitive) == 0) {
-            it = saved.erase(it);
-        } else {
-            ++it;
-        }
-    }
-}
-
 } // namespace
+
+bool syncSourceIsMusic(const QString &path)
+{
+    if (!isAudioPath(path)) return false;
+    const QString extension = QFileInfo(path).suffix().toLower();
+    if (extension != QLatin1String("mp4") && extension != QLatin1String("m4a")
+        && extension != QLatin1String("asf") && extension != QLatin1String("wma")) return true;
+    if (!gst_is_initialized()) gst_init(nullptr, nullptr);
+    GstDiscoverer *discoverer = gst_discoverer_new(3 * GST_SECOND, nullptr);
+    if (!discoverer) return false;
+    const auto uri = QUrl::fromLocalFile(QFileInfo(path).absoluteFilePath()).toEncoded();
+    GstDiscovererInfo *info = gst_discoverer_discover_uri(discoverer, uri.constData(), nullptr);
+    bool music = false;
+    if (info && gst_discoverer_info_get_result(info) == GST_DISCOVERER_OK) {
+        GList *audio = gst_discoverer_info_get_audio_streams(info);
+        GList *video = gst_discoverer_info_get_video_streams(info);
+        music = audio != nullptr;
+        for (const GList *stream = video; stream; stream = stream->next) {
+            if (!gst_discoverer_video_info_is_image(GST_DISCOVERER_VIDEO_INFO(stream->data))) music = false;
+        }
+        gst_discoverer_stream_info_list_free(audio);
+        gst_discoverer_stream_info_list_free(video);
+    }
+    if (info) gst_discoverer_info_unref(info);
+    g_object_unref(discoverer);
+    return music;
+}
 
 SyncReport executeSyncPlan(const QString &deviceRoot,
                            const SyncPlan &plan,
@@ -221,6 +266,8 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         return report;
     }
 
+    if (!markManifestPending(deviceRoot, &report.fatalError)) return report;
+
     const int total = plan.removals.size() + plan.copies.size() + plan.artwork.size() + plan.playlists.size() + 1;
     int completed = 0;
     qint64 bytesCopied = 0;
@@ -243,8 +290,6 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         }
     };
 
-    cleanupPartials(deviceRoot);
-
     QHash<QString, ManifestTrack> saved;
     for (const ManifestTrack &track : plan.baseline.tracks) {
         QString error;
@@ -255,12 +300,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     }
 
     bool stop = false;
-    for (const PlannedRemoval &removal : plan.removals) {
-        if (cancelled(cancel)) {
-            stop = true;
-            report.cancelled = true;
-            break;
-        }
+    auto remove = [&](const PlannedRemoval &removal) {
         QString error;
         const QString full = resolvedDevicePath(deviceRoot, removal.relativePath, &error);
         SyncItemResult item;
@@ -275,12 +315,16 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             item.status = SyncStatus::Removed;
             item.message = syncStatusText(SyncStatus::Removed);
             report.removed++;
-            dropPath(saved, removal.relativePath);
+            const auto found = saved.find(removal.libraryKey);
+            if (found != saved.end() && found->relativePath.compare(removal.relativePath, Qt::CaseInsensitive) == 0)
+                saved.erase(found);
         } else if (QFile::remove(full)) {
             item.status = SyncStatus::Removed;
             item.message = syncStatusText(SyncStatus::Removed);
             report.removed++;
-            dropPath(saved, removal.relativePath);
+            const auto found = saved.find(removal.libraryKey);
+            if (found != saved.end() && found->relativePath.compare(removal.relativePath, Qt::CaseInsensitive) == 0)
+                saved.erase(found);
             pruneEmptyParents(deviceRoot, full);
         } else {
             item.status = SyncStatus::Error;
@@ -290,6 +334,18 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         report.items.append(item);
         ++completed;
         emitProgress(QStringLiteral("Removing"), removal.relativePath);
+    };
+    QSet<QString> replacing;
+    for (const auto &copy : plan.copies) replacing.insert(copy.libraryKey);
+    QList<PlannedRemoval> deferred;
+    for (const auto &removal : plan.removals) {
+        if (cancelled(cancel)) {
+            stop = true;
+            report.cancelled = true;
+            break;
+        }
+        if (replacing.contains(removal.libraryKey)) deferred.append(removal);
+        else remove(removal);
     }
 
     QHash<QString, QString> pathByKey;
@@ -342,10 +398,14 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             item.status = SyncStatus::Error;
             item.message = QStringLiteral("Source file is missing.");
             report.errors++;
+        } else if (!syncSourceIsMusic(copy.sourcePath)) {
+            item.status = SyncStatus::Error;
+            item.message = QStringLiteral("The source could not be verified as music.");
+            report.errors++;
         } else {
             QDir().mkpath(QFileInfo(full).absolutePath());
             QString copyError;
-            if (copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags, plan.compressionKbps)) {
+            if (copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags, plan.compressionKbps, plan.maxFileBytes)) {
                 item.status = SyncStatus::Copied;
                 item.message = syncStatusText(SyncStatus::Copied);
                 report.copied++;
@@ -355,7 +415,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 track.sizeBytes = QFileInfo(copy.sourcePath).size();
                 track.sourceMtime = copy.sourceMtime;
                 track.compressionKbps = plan.compressionKbps;
-                if (plan.simplifyMp3Tags && QFileInfo(copy.sourcePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 1;
+                if (plan.simplifyMp3Tags && QFileInfo(copy.relativePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 1;
                 track.playlistName = copy.playlistName;
                 track.title = copy.title;
                 saved.insert(track.libraryKey, track);
@@ -380,6 +440,12 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         }
     }
 
+    for (const auto &removal : deferred) {
+        const auto replacement = pathByKey.value(removal.libraryKey);
+        if (!replacement.isEmpty() && replacement.compare(removal.relativePath, Qt::CaseInsensitive) != 0)
+            remove(removal);
+    }
+
     if (!stop) {
         for (const PlannedArt &art : plan.artwork) {
             if (cancelled(cancel)) {
@@ -393,22 +459,31 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 continue;
             }
             QDir().mkpath(QFileInfo(full).absolutePath());
-            QFile file(full);
-            if (file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(art.jpeg) == art.jpeg.size()) {
-                file.close();
+            QFile current(full);
+            const bool unchanged = current.open(QIODevice::ReadOnly) && current.size() == art.jpeg.size()
+                && current.readAll() == art.jpeg;
+            current.close();
+            QSaveFile file(full);
+            if (unchanged || (file.open(QIODevice::WriteOnly) && file.write(art.jpeg) == art.jpeg.size() && file.commit())) {
                 ManifestTrack track;
                 track.libraryKey = art.libraryKey;
                 track.relativePath = art.relativePath;
                 track.sizeBytes = art.jpeg.size();
                 track.title = QFileInfo(art.relativePath).fileName();
                 saved.insert(track.libraryKey, track);
+            } else {
+                ++report.errors;
             }
             ++completed;
             emitProgress(QStringLiteral("Artwork"), art.relativePath);
         }
     }
 
-    QList<ManifestPlaylist> playlists;
+    QHash<QString, ManifestPlaylist> playlists;
+    for (const auto &entry : plan.baseline.playlists) {
+        const QString full = resolvedDevicePath(deviceRoot, entry.relativePath, nullptr);
+        if (!full.isEmpty() && QFileInfo(full).isFile()) playlists.insert(entry.relativePath.toLower(), entry);
+    }
     if (!stop) {
         for (const PlannedPlaylist &playlist : plan.playlists) {
             if (cancelled(cancel)) {
@@ -429,12 +504,16 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 report.errors++;
             } else {
                 QDir().mkpath(QFileInfo(full).absolutePath());
-                QString writeError;
-                if (writeWplFile(full, playlist.name, srcs, &writeError)) {
+                const auto bytes = wplDocument(playlist.name, srcs).toUtf8();
+                QFile old(full);
+                const bool unchanged = old.open(QIODevice::ReadOnly) && old.size() == bytes.size() && old.readAll() == bytes;
+                old.close();
+                QSaveFile file(full);
+                if (unchanged || (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit())) {
                     ManifestPlaylist savedPlaylist;
                     savedPlaylist.name = playlist.name;
                     savedPlaylist.relativePath = playlist.relativePath;
-                    playlists.append(savedPlaylist);
+                    playlists.insert(savedPlaylist.relativePath.toLower(), savedPlaylist);
                 } else {
                     report.errors++;
                 }
@@ -485,10 +564,14 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     manifest.version = QStringLiteral("1.0");
     manifest.partnershipId = plan.partnershipId;
     manifest.deviceName = plan.deviceName;
-    manifest.playlists = playlists.isEmpty() && stop ? plan.baseline.playlists : playlists;
-    for (const ManifestTrack &track : saved) {
-        manifest.tracks.append(track);
-    }
+    manifest.playlists = playlists.values();
+    manifest.tracks = saved.values();
+    std::sort(manifest.tracks.begin(), manifest.tracks.end(), [](const auto &a, const auto &b) {
+        return a.relativePath < b.relativePath;
+    });
+    std::sort(manifest.playlists.begin(), manifest.playlists.end(), [](const auto &a, const auto &b) {
+        return a.relativePath < b.relativePath;
+    });
     const QString relationship = plan.relationshipFile.isEmpty() ? QStringLiteral("WMPInfo.xml") : plan.relationshipFile;
     QString manifestError;
     if (!writeManifest(deviceRoot, manifest, &manifestError, relationship)) {
@@ -522,9 +605,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         report.notices.append(QStringLiteral("Buick sync: %1 copied, %2 unchanged, %3 skipped, %4 errors. Music source bytes: %5; device bytes: %6; net savings: %7.")
             .arg(report.copied).arg(report.unchanged).arg(report.skipped).arg(report.errors)
             .arg(sourceBytes).arg(deviceBytes).arg(sourceBytes - deviceBytes));
-        const QStorageInfo storage(deviceRoot);
-        if (storage.fileSystemType().toLower() != QByteArray("vfat") && storage.fileSystemType().toLower() != QByteArray("msdos"))
-            report.notices.append(QStringLiteral("Buick compatibility: FAT32 is recommended; detected filesystem: %1.").arg(QString::fromLatin1(storage.fileSystemType())));
+        if (!plan.filesystemNotice.isEmpty()) report.notices.append(plan.filesystemNotice);
     }
     report.notices.append(plan.notices);
     ++completed;

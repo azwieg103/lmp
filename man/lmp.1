@@ -1,4 +1,4 @@
-.TH LMP 1 "December 2026" "lmp 1.2.10" "Linux Media Player"
+.TH LMP 1 "December 2026" "lmp 1.2.19" "Linux Media Player"
 .SH NAME
 lmp \- play a music library and sync it to a USB drive
 .SH SYNOPSIS
@@ -16,6 +16,19 @@ is Linux Media Player, a desktop music player with a Windows Media Player
 library layout. It scans folders of audio files, stores the library in SQLite,
 plays common audio formats through GStreamer, and copies music to a USB mass-storage
 device using Windows Media Player's folder layout and sync relationship rules.
+.PP
+New device profiles default to 128 kbps MP3 conversion and JPEG album
+artwork up to 300 by 300 pixels at quality 75. Sync writes only music,
+playlists, and album artwork. Source library files are preserved.
+The separate 2013 and 2017 Buick IntelliLink profiles report FAT32
+verification and device storage savings.
+.PP
+Select a drive in the Sync tab to view its progress or cancel its job.
+The Devices menu can rebuild damaged sync manifests from files on the drive.
+.PP
+With streaming enabled, Play To discovers DLNA and Chromecast receivers
+for music and video. Roku Media Player can browse the DLNA server and
+can be launched from LMP when the receiver exposes that capability.
 .PP
 The window carries the Zwiegnet arch logo and a blue library chrome. The left
 pane is always the full-height navigation tree (Library, Recently Played,
