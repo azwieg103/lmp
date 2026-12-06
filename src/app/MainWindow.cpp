@@ -635,7 +635,7 @@ MainWindow::MainWindow(QWidget *parent)
         rebuildLibraryTree();
         setStatus(QStringLiteral("Library updated"));
         const VolumeInfo volume = currentVolume();
-        if (!volume.volumeKey.isEmpty() && !syncing_) {
+        if (!volume.volumeKey.isEmpty() && !syncJobs_.contains(volume.volumeKey) && syncJobs_.size() < 2) {
             const DeviceRecord device = db_.device(volume.volumeKey);
             if (device.syncEntireLibrary || !db_.deviceSyncFolders(volume.volumeKey).isEmpty()) {
                 startSync({}, true, true);
@@ -649,12 +649,6 @@ MainWindow::MainWindow(QWidget *parent)
             metadata_->setWriteTags(preferences_.writeTagsToFiles);
             metadata_->setAcoustidClient(preferences_.acoustidClient);
             metadata_->updateAll();
-        }
-    });
-    connect(&syncWatcher_, &QFutureWatcher<SyncReport>::finished, this, [this] {
-        syncing_ = false;
-        if (!closing_) {
-            applySyncResult();
         }
     });
     rebuildLibraryTree();
@@ -685,13 +679,11 @@ void MainWindow::closeEvent(QCloseEvent *event)
 {
     closing_ = true;
     cancelScan_.store(true);
-    cancelSync_.store(true);
+    for (const auto &job : syncJobs_) job->cancel.store(true);
     if (scanWatcher_.isRunning()) {
         scanWatcher_.waitForFinished();
     }
-    if (syncWatcher_.isRunning()) {
-        syncWatcher_.waitForFinished();
-    }
+    for (const auto &job : syncJobs_) job->watcher->waitForFinished();
     saveSettings();
     if (stream_) {
         stream_->stop();
@@ -1268,24 +1260,24 @@ void MainWindow::buildUi()
                                     || !db_.deviceSyncFolders(key).isEmpty();
             auto *sync = menu.addAction(QStringLiteral("Sync Device"), this, [this, key] {
                 const int index = deviceCombo_->findData(key);
-                if (index < 0 || syncing_) {
+                if (index < 0 || syncJobs_.contains(key)) {
                     return;
                 }
                 deviceCombo_->setCurrentIndex(index);
                 loadPlaylistsIntoSyncList();
                 startSync({}, false, true);
             });
-            sync->setEnabled(configured && !syncing_);
+            sync->setEnabled(configured && !syncJobs_.contains(key) && syncJobs_.size() < 2);
             menu.addSeparator();
             auto *eject = menu.addAction(QStringLiteral("Safely Eject Device"), this, [this, key] {
                 const int index = deviceCombo_->findData(key);
-                if (index < 0 || syncing_) {
+                if (index < 0 || !syncJobs_.isEmpty()) {
                     return;
                 }
                 deviceCombo_->setCurrentIndex(index);
                 ejectDevice();
             });
-            eject->setEnabled(!syncing_ && !key.startsWith(QLatin1String("folder:")));
+            eject->setEnabled(syncJobs_.isEmpty() && !key.startsWith(QLatin1String("folder:")));
         } else if (role == QLatin1String("folder")) {
             const qint64 folderId = item->data(0, Qt::UserRole + 1).toLongLong();
             const VolumeInfo volume = currentVolume();
@@ -1762,13 +1754,13 @@ void MainWindow::refreshDevices()
         item->setData(0, Qt::UserRole + 1, volume.volumeKey);
         deviceCombo_->addItem(label, volume.volumeKey);
         if (qEnvironmentVariable("LMP_NO_RESCAN") != QLatin1String("1")
-            && !autoSynced_.contains(volume.volumeKey) && !syncing_) {
+            && !autoSynced_.contains(volume.volumeKey) && !syncJobs_.contains(volume.volumeKey) && syncJobs_.size() < 2) {
             const DeviceRecord device = db_.device(volume.volumeKey);
             if (device.autoSync) {
                 if (device.syncEntireLibrary || !db_.devicePlaylists(volume.volumeKey).isEmpty() || !db_.deviceSyncFolders(volume.volumeKey).isEmpty()) {
-                    autoSynced_.insert(volume.volumeKey);
                     deviceCombo_->setCurrentIndex(deviceCombo_->count() - 1);
                     startSync({}, false, true);
+                    if (syncJobs_.contains(volume.volumeKey)) autoSynced_.insert(volume.volumeKey);
                 }
             }
         }
@@ -2225,7 +2217,7 @@ void MainWindow::reloadTracks()
         header_->setText(nowPlayingTitle_.isEmpty() ? QStringLiteral("Now Playing") : nowPlayingTitle_);
     }
     refreshCover();
-    if (!syncing_) {
+    if (syncJobs_.isEmpty()) {
         if (!query.isEmpty()) {
             setStatus(QStringLiteral("%1 shown").arg(rows.size()));
         } else {
@@ -4158,10 +4150,8 @@ void MainWindow::startSync()
 
 void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool collectSaved)
 {
-    if (syncing_) {
-        return;
-    }
     const VolumeInfo volume = currentVolume();
+    if (syncJobs_.contains(volume.volumeKey) || syncJobs_.size() >= 2) return;
     if (volume.mountPoint.isEmpty()) {
         QMessageBox::information(this, QStringLiteral("Sync"), QStringLiteral("Choose a device or folder to sync to."));
         return;
@@ -4222,10 +4212,16 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool
     options.takeOver = takeOver;
     options.vehicle = vehicleProfileFromDevice(device);
     options.compressionKbps = device.compressionKbps;
-    pendingDeviceKey_ = volume.volumeKey;
-    pendingPartnership_ = device.partnershipId;
-    syncing_ = true;
-    cancelSync_.store(false);
+    auto job = std::make_shared<DeviceSyncJob>();
+    job->watcher = new QFutureWatcher<SyncReport>(this);
+    syncJobs_.insert(volume.volumeKey, job);
+    const QString jobKey = volume.volumeKey;
+    connect(job->watcher, &QFutureWatcher<SyncReport>::finished, this, [this, job, jobKey] {
+        const auto report = job->watcher->result();
+        syncJobs_.remove(jobKey);
+        job->watcher->deleteLater();
+        if (!closing_) applySyncResult(jobKey, report);
+    });
     syncProgress_->setStyleSheet(QString());
     syncProgress_->setFormat(QStringLiteral("Preparing sync..."));
     syncProgress_->setValue(0);
@@ -4234,10 +4230,10 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool
     const QString root = volume.mountPoint;
     const Manifest manifest = loaded.manifest;
     const qint64 used = volume.usedBytes;
-    std::atomic<bool> *cancel = &cancelSync_;
+    std::atomic<bool> *cancel = &job->cancel;
     const QString databasePath = libraryDatabasePath();
     const QString volumeKey = volume.volumeKey;
-    syncWatcher_.setFuture(QtConcurrent::run([root, tracks, manifest, options, used, cancel, self, databasePath, volumeKey, collectSaved, allowEmpty, requestedRows] {
+    job->watcher->setFuture(QtConcurrent::run([root, tracks, manifest, options, used, cancel, self, databasePath, volumeKey, collectSaved, allowEmpty, requestedRows] {
         QList<TrackMeta> prepared = tracks;
         if (collectSaved) {
             Database workerDb;
@@ -4273,7 +4269,7 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool
         }
         QElapsedTimer throttle;
         throttle.start();
-        return runSyncJob(root, prepared, manifest, options, used, [self, &throttle](const SyncProgress &progress) {
+        return runSyncJob(root, prepared, manifest, options, used, [self, &throttle, volumeKey](const SyncProgress &progress) {
             if (progress.percent < 100 && throttle.elapsed() < 250) {
                 return;
             }
@@ -4283,10 +4279,12 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool
             }
             const QString text = progress.currentItem;
             const int percent = progress.percent;
-            QMetaObject::invokeMethod(self.data(), [self, text, percent] {
-                if (!self || !self->syncing_) {
+            QMetaObject::invokeMethod(self.data(), [self, text, percent, volumeKey] {
+                if (!self || !self->syncJobs_.contains(volumeKey)) {
                     return;
                 }
+                self->syncJobs_.value(volumeKey)->percent = qMin(percent, 99);
+                if (self->currentVolume().volumeKey != volumeKey) return;
                 self->syncProgress_->setValue(qMin(percent, 99));
                 if (percent < 100) self->syncProgress_->setFormat(QStringLiteral("Syncing — %p%"));
                 if (percent >= 100) {
@@ -4298,15 +4296,19 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool
     }));
 }
 
-void MainWindow::applySyncResult()
+void MainWindow::applySyncResult(const QString &deviceKey, const SyncReport &report)
 {
-    const SyncReport report = syncWatcher_.result();
-    if (!pendingDeviceKey_.isEmpty() && !report.partnershipId.isEmpty()) {
-        DeviceRecord device = db_.device(pendingDeviceKey_);
+    if (!deviceKey.isEmpty() && !report.partnershipId.isEmpty()) {
+        DeviceRecord device = db_.device(deviceKey);
         device.partnershipId = report.partnershipId;
         if (!device.volumeKey.isEmpty()) {
             db_.saveDevice(device);
         }
+    }
+    if (currentVolume().volumeKey != deviceKey) {
+        setStatus(QStringLiteral("Sync finished for %1: %2 errors").arg(deviceKey).arg(report.errors));
+        if (!report.fatalError.isEmpty()) QMessageBox::warning(this, QStringLiteral("Sync"), report.fatalError);
+        return;
     }
     QHash<QString, QString> statusByKey;
     for (const SyncItemResult &item : report.items) {
@@ -4369,15 +4371,13 @@ void MainWindow::applySyncResult()
 
 void MainWindow::cancelSync()
 {
-    if (syncing_) {
-        cancelSync_.store(true);
-        setStatus(QStringLiteral("Cancelling sync..."));
-    }
+    const auto job = syncJobs_.value(currentVolume().volumeKey);
+    if (job) { job->cancel.store(true); setStatus(QStringLiteral("Cancelling sync...")); }
 }
 
 void MainWindow::ejectDevice()
 {
-    if (syncing_) {
+    if (!syncJobs_.isEmpty()) {
         QMessageBox::information(this, QStringLiteral("Eject"), QStringLiteral("Wait for synchronization to finish before ejecting the device."));
         return;
     }
@@ -4413,6 +4413,11 @@ void MainWindow::ejectDevice()
 
 void MainWindow::onDeviceCombo(int)
 {
+    const auto job = syncJobs_.value(currentVolume().volumeKey);
+    syncProgress_->setStyleSheet(QString());
+    syncProgress_->setValue(job ? job->percent : 0);
+    syncProgress_->setFormat(job ? QStringLiteral("Syncing — %p%") : QStringLiteral("Ready"));
+    loadPlaylistsIntoSyncList();
     updateSpaceLabel();
     if (mode_ == ViewMode::Device) {
         reloadTracks();

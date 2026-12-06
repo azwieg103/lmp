@@ -18,6 +18,8 @@
 #include <QSet>
 
 #include <atomic>
+#include <memory>
+#include <QHash>
 
 class QAction;
 class QComboBox;
@@ -95,7 +97,7 @@ private:
     void rememberDevice(const VolumeInfo &volume);
     void syncEntireLibrary();
     void syncFolder(qint64 folderId, bool enabled);
-    void applySyncResult();
+    void applySyncResult(const QString &deviceKey, const SyncReport &report);
     void updateSpaceLabel();
     VolumeInfo currentVolume() const;
     void setStatus(const QString &text);
@@ -319,9 +321,9 @@ private:
     std::atomic<bool> cancelScan_{false};
     std::atomic<bool> cancelSync_{false};
     QFutureWatcher<QList<ScanResult>> scanWatcher_;
-    QFutureWatcher<SyncReport> syncWatcher_;
-    QString pendingPartnership_;
-    QString pendingDeviceKey_;
+
+
+
 };
 
 } // namespace lmp
