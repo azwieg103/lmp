@@ -17,6 +17,11 @@
 
 #include <QFile>
 #include <QSaveFile>
+#include <QTemporaryFile>
+
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 
@@ -412,7 +417,19 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
             else backup.cancelWriting();
         }
     }
-    QSaveFile file(path);
+    // A forced replacement needs directory write access. Stage beside the old XML
+    // so the final rename can replace it even when its own mode is read-only.
+    QTemporaryFile staging(path + QStringLiteral(".force-XXXXXX"));
+    QString destination = path;
+    if (!keepPrevious) {
+        if (!staging.open()) {
+            if (error) *error = QStringLiteral("Could not stage the rebuilt manifest: %1").arg(staging.errorString());
+            return false;
+        }
+        destination = staging.fileName();
+        staging.close();
+    }
+    QSaveFile file(destination);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly)) {
         if (error) {
@@ -456,6 +473,11 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
     }
     if (!file.commit()) {
         if (error) *error = QStringLiteral("Could not safely save sync manifest: %1").arg(file.errorString());
+        return false;
+    }
+    if (!keepPrevious && std::rename(QFile::encodeName(destination).constData(), QFile::encodeName(path).constData()) != 0) {
+        const int reason = errno;
+        if (error) *error = QStringLiteral("Could not replace the old manifest: %1").arg(QString::fromLocal8Bit(std::strerror(reason)));
         return false;
     }
     if (safeName.startsWith(QLatin1Char('.'))) {

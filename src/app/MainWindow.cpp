@@ -4904,7 +4904,7 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
             const QFileInfo marker(QDir(root).filePath(QStringLiteral(".LMPSync.pending")));
             if (!force || current.isReadOnly() || current.bytesAvailable() == 0
                 || !QFileInfo(root).isWritable() || target.isDir() || target.isSymLink()
-                || (target.exists() && !target.isWritable()) || marker.isDir()) {
+                || marker.isDir()) {
                 report.fatalError = QStringLiteral("Could not save the rebuilt manifest on %1. %2").arg(root, report.fatalError);
                 if (!localCopies.isEmpty()) {
                     report.fatalError += QStringLiteral("\nOriginal manifest backed up locally to %1.").arg(localBackups.path());

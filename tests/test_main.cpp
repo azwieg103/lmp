@@ -287,6 +287,7 @@ private slots:
         lmp::Manifest previous;
         previous.partnershipId = QStringLiteral("old");
         QVERIFY(lmp::writeManifest(drive.path(), previous, nullptr));
+        QVERIFY(QFile::setPermissions(drive.filePath(QStringLiteral("WMPInfo.xml")), QFileDevice::ReadOwner));
         lmp::Manifest replacement;
         replacement.partnershipId = QStringLiteral("new");
         QVERIFY(lmp::writeManifest(drive.path(), replacement, nullptr, QStringLiteral("WMPInfo.xml"), false));
