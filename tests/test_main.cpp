@@ -287,6 +287,7 @@ private slots:
         QCOMPARE(report.items.first().status, lmp::SyncStatus::SkippedNoSpace);
         QVERIFY(lmp::readManifest(drive.path()).error.isEmpty());
         QVERIFY(!QFile::exists(drive.filePath(plan.copies.first().relativePath)));
+        QVERIFY(!QFile::exists(drive.filePath(QStringLiteral("Music"))));
     }
 
     void backsUpManifestLocallyWhenDeviceBackupFails()

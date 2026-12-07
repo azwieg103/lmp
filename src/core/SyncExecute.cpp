@@ -61,10 +61,22 @@ bool runEncoder(const QString &program, const QStringList &arguments, std::atomi
 
 bool canStageMedia(const QString &directory, qint64 bytes, qint64 reservedBytes)
 {
-    const QStorageInfo storage(directory);
+    QDir existing(directory);
+    qint64 directoryBlocks = 1; // Allow room for the staged file's directory entry.
+    while (!existing.exists()) {
+        const auto absolute = existing.absolutePath();
+        const auto parent = QFileInfo(absolute).absolutePath();
+        if (parent == absolute) return false;
+        existing.setPath(parent);
+        ++directoryBlocks;
+    }
+    const QStorageInfo storage(existing.absolutePath());
     if (reservedBytes <= 0) reservedBytes = manifestReserveBytes(storage.bytesTotal());
     const qint64 available = storage.bytesAvailable();
-    return available >= reservedBytes && bytes <= available - reservedBytes;
+    if (available < reservedBytes) return false;
+    const qint64 block = qMax<qint64>(4096, storage.blockSize());
+    const qint64 fileBlocks = bytes / block + (bytes % block != 0);
+    return fileBlocks + directoryBlocks <= (available - reservedBytes) / block;
 }
 
 bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags, int compressionKbps, qint64 maxFileBytes,
@@ -128,6 +140,10 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
     if (!canStageMedia(QFileInfo(destination).absolutePath(), in.size(), reservedBytes)) {
         *spaceLimited = true;
         if (error) *error = QStringLiteral("Skipped to keep space free for manifest recovery.");
+        return false;
+    }
+    if (!QDir().mkpath(QFileInfo(destination).absolutePath())) {
+        if (error) *error = QStringLiteral("Could not create the destination directory.");
         return false;
     }
     QTemporaryFile out(destination + QStringLiteral(".lmp-partial-XXXXXX"));
@@ -415,7 +431,6 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             item.message = QStringLiteral("The source could not be verified as music.");
             report.errors++;
         } else {
-            QDir().mkpath(QFileInfo(full).absolutePath());
             QString copyError;
             bool spaceLimited = false;
             if (copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags,
@@ -476,7 +491,6 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             if (full.isEmpty()) {
                 continue;
             }
-            QDir().mkpath(QFileInfo(full).absolutePath());
             QFile current(full);
             const bool unchanged = current.open(QIODevice::ReadOnly) && current.size() == art.jpeg.size()
                 && current.readAll() == art.jpeg;
@@ -484,7 +498,8 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             QSaveFile file(full);
             if (!unchanged && !canStageMedia(QFileInfo(full).absolutePath(), art.jpeg.size(), plan.reservedBytes)) {
                 ++report.skipped;
-            } else if (unchanged || (file.open(QIODevice::WriteOnly) && file.write(art.jpeg) == art.jpeg.size() && file.commit())) {
+            } else if (unchanged || (QDir().mkpath(QFileInfo(full).absolutePath())
+                                     && file.open(QIODevice::WriteOnly) && file.write(art.jpeg) == art.jpeg.size() && file.commit())) {
                 ManifestTrack track;
                 track.libraryKey = art.libraryKey;
                 track.relativePath = art.relativePath;
@@ -523,7 +538,6 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             if (full.isEmpty()) {
                 report.errors++;
             } else {
-                QDir().mkpath(QFileInfo(full).absolutePath());
                 const auto bytes = wplDocument(playlist.name, srcs).toUtf8();
                 QFile old(full);
                 const bool unchanged = old.open(QIODevice::ReadOnly) && old.size() == bytes.size() && old.readAll() == bytes;
@@ -531,7 +545,8 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 QSaveFile file(full);
                 if (!unchanged && !canStageMedia(QFileInfo(full).absolutePath(), bytes.size(), plan.reservedBytes)) {
                     ++report.skipped;
-                } else if (unchanged || (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit())) {
+                } else if (unchanged || (QDir().mkpath(QFileInfo(full).absolutePath())
+                                         && file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit())) {
                     ManifestPlaylist savedPlaylist;
                     savedPlaylist.name = playlist.name;
                     savedPlaylist.relativePath = playlist.relativePath;
