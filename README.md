@@ -21,7 +21,7 @@ EPEL 10 is required. Runtime dependencies are intended to resolve from BaseOS, A
 
 ## Changelog
 
-- **1.2.24** — Reserve 5% on new devices and enforce manifest recovery headroom on every device.
+- **1.2.24** — Reserve 1% of device capacity, capped at 1 GB, for manifest recovery.
 
 - **1.2.23** — Force a fresh sync manifest from device contents and retry failed saves without repeating the scan.
 
@@ -108,7 +108,7 @@ This is the Windows Media Player 11/12 mass-storage sync model, as documented by
 | Sync relationship | Only files LMP recorded are eligible for deletion. A file copied onto the stick by hand is left alone. If that file already occupies the target name, the synced copy is written beside it as ` (2)` |
 | Incremental sync | A managed file is copied again when its source size or modification time changed, when the tag-derived path changed (the old path is then removed), or when the file is missing from the device. Unchanged files are not copied again |
 | Removal | A managed file, playlist, or album-art file that is no longer in the sync set is deleted. Empty directories left behind are removed. The device root is not |
-| Reserve space | New devices default to 5%. The effective reserve is at least 64 MiB on drives of 640 MiB or larger, or 10% on smaller drives if their configured reserve is lower. Set Up Sync shows the effective reserve |
+| Reserve space | LMP reserves 1% of capacity or 1 GB, whichever is smaller. Set Up Sync shows the reserved amount |
 | Priority when the set does not fit | Lower priority number is synced first (the top of the list). Items that do not fit are skipped and later, smaller items can still be copied. Their status is **Will not fit** |
 | Shuffle what syncs | When the selection does not fit, membership is a random subset that fills the budget. When it does fit, everything is synced |
 | Progress | The Sync list shows **Synchronized to device**, **Removed from device**, **Will not fit**, **Exceeds vehicle limit**, or an error. The progress bar follows completed sync operations. The status bar reports copied, unchanged, removed, skipped, and error counts, and any car-stereo warning |
@@ -308,5 +308,5 @@ The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop e
 - **File** adds folders, files, and playlists, and imports or exports `.wpl` and `.m3u` / `.m3u8`.
 - **Play** is play/pause, stop, next, previous, shuffle, and repeat.
 - **Tools → Options** edits watched folders and whether they are rescanned at startup. Folders are also watched while the application is open.
-- **Tools → Set up sync** sets the device name, reserved percent, shuffle, automatic sync, and playlist priority.
+- **Tools → Set up sync** shows the recovery reserve and sets the device name, shuffle, automatic sync, and playlist priority.
 - The manual page is `man lmp`.

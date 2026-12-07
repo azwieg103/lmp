@@ -74,7 +74,6 @@ private:
     QCheckBox *ripLibrary_ = nullptr;
     QCheckBox *ripArt_ = nullptr;
     QCheckBox *ripEject_ = nullptr;
-    QSpinBox *reserved_ = nullptr;
     QCheckBox *shuffleFill_ = nullptr;
     QCheckBox *autoSync_ = nullptr;
     QCheckBox *vehicleDefault_ = nullptr;

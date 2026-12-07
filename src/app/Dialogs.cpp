@@ -15,7 +15,6 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
-#include <QSlider>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -40,7 +39,6 @@ QString formatBytes(qint64 bytes)
 DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<PlaylistRecord> &playlists,
                                      const QList<qint64> &selectedIds, qint64 capacityBytes, QWidget *parent)
     : QDialog(parent)
-    , capacityBytes_(capacityBytes)
 {
     setWindowTitle(QStringLiteral("Set Up Sync"));
     resize(640, 720);
@@ -51,14 +49,11 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     nameRow->addWidget(name_, 1);
     layout->addLayout(nameRow);
 
-    reserveLabel_ = new QLabel(this);
-    layout->addWidget(reserveLabel_);
-    reserve_ = new QSlider(Qt::Horizontal, this);
-    reserve_->setRange(0, 100);
-    reserve_->setValue(qBound(0, device.reservedPercent, 100));
-    layout->addWidget(reserve_);
-    connect(reserve_, &QSlider::valueChanged, this, [this] { updateReserveLabel(); });
-    updateReserveLabel();
+    const auto reserve = capacityBytes > 0 ? formatBytes(manifestReserveBytes(capacityBytes))
+                                            : QStringLiteral("1% of capacity, up to 1 GB");
+    auto *reserveLabel = new QLabel(QStringLiteral("Reserved for manifest recovery: %1").arg(reserve), this);
+    reserveLabel->setWordWrap(true);
+    layout->addWidget(reserveLabel);
 
     shuffle_ = new QCheckBox(QStringLiteral("Shuffle what syncs when the selection does not fit"), this);
     shuffle_->setChecked(device.shuffleWhatSyncs);
@@ -276,22 +271,10 @@ void DeviceSetupDialog::markCustom()
     preset_->setCurrentIndex(5);
 }
 
-void DeviceSetupDialog::updateReserveLabel()
-{
-    const int percent = reserve_->value();
-    const qint64 reserved = syncReserveBytes(capacityBytes_, percent, manifestReserveBytes(capacityBytes_));
-    const QString amount = formatBytes(reserved);
-    reserveLabel_->setWordWrap(true);
-    reserveLabel_->setText(QStringLiteral("Reserve setting: %1%. Effective reserve: %2, including space for manifest recovery.")
-                               .arg(percent)
-                               .arg(amount));
-}
-
 DeviceSetupResult DeviceSetupDialog::result() const
 {
     DeviceSetupResult setup;
     setup.displayName = name_->text().trimmed();
-    setup.reservedPercent = reserve_->value();
     setup.shuffleWhatSyncs = shuffle_->isChecked();
     setup.autoSync = autoSync_->isChecked();
     setup.syncEntireLibrary = syncEntireLibrary_->isChecked();

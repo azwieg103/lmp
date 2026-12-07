@@ -9,8 +9,6 @@
 
 namespace lmp {
 
-inline constexpr int defaultSyncReservePercent = 5;
-
 struct TrackMeta {
     qint64 durationMs = 0;
     int bitrate = 0;
@@ -86,8 +84,6 @@ struct SyncOptions {
     qint64 maxFileBytes = 0;
     qint64 capacityBytes = 0;
     qint64 unmanagedBytes = 0;
-    qint64 minimumFreeBytes = 0;
-    int reservedPercent = 0;
     bool shuffleWhatSyncs = false;
     quint32 shuffleSeed = 1;
     QString partnershipId;

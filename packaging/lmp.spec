@@ -106,7 +106,7 @@ update-desktop-database %{_datadir}/applications || :
 
 %changelog
 * Sun Dec 06 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.24-1
-- Reserve recovery space by default and check it before staging sync writes.
+- Reserve 1% of device capacity, capped at 1 GB, and enforce it before staging sync writes.
 
 * Sun Dec 06 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.23-1
 - Add Force Rebuild and retry manifest saves against the same mounted device.

@@ -516,7 +516,6 @@ SyncReport runSyncJob(const QString &root, const QList<TrackMeta> &tracks, const
 {
     qint64 usedBytes = volume.usedBytes;
     readDeviceSpace(root, &options.capacityBytes, &usedBytes);
-    options.minimumFreeBytes = manifestReserveBytes(options.capacityBytes);
     qint64 managed = 0;
     options.blockedRelativePaths = blockedFiles(root, manifest, &managed, cancel);
     if (cancel->load()) { SyncReport report; report.cancelled = true; return report; }
@@ -1969,13 +1968,12 @@ void MainWindow::updateSpaceLabel()
         return;
     }
     const DeviceRecord device = db_.device(volume.volumeKey);
-    const int percent = device.volumeKey.isEmpty() ? preferences_.defaultReservedPercent : device.reservedPercent;
-    const auto reserved = syncReserveBytes(volume.capacityBytes, percent, manifestReserveBytes(volume.capacityBytes));
+    const auto reserved = manifestReserveBytes(volume.capacityBytes);
     const qint64 free = volume.capacityBytes > volume.usedBytes ? volume.capacityBytes - volume.usedBytes : 0;
     spaceLabel_->setText(QStringLiteral("%1 — %2 free of %3, %4 reserved")
                              .arg(device.displayName.isEmpty() ? volume.label : device.displayName)
                              .arg(formatBytes(free), formatBytes(volume.capacityBytes))
-                             .arg(formatBytes(reserved)) + (device.syncEntireLibrary ? QStringLiteral(" — All music") : QString()));
+                             .arg((volume.capacityBytes > 0 ? formatBytes(reserved) : QStringLiteral("1% up to 1 GB"))) + (device.syncEntireLibrary ? QStringLiteral(" — All music") : QString()));
 }
 
 void MainWindow::refreshMediaFiles()
@@ -4313,7 +4311,6 @@ void MainWindow::setupSync()
     }
     DeviceRecord device = db_.device(volume.volumeKey);
     if (device.volumeKey.isEmpty()) {
-        device.reservedPercent = preferences_.defaultReservedPercent;
         device.volumeKey = volume.volumeKey;
         device.displayName = volume.label;
         device.mountHint = volume.mountPoint;
@@ -4328,7 +4325,6 @@ void MainWindow::setupSync()
     }
     const DeviceSetupResult setup = dialog.result();
     device.displayName = setup.displayName.isEmpty() ? volume.label : setup.displayName;
-    device.reservedPercent = setup.reservedPercent;
     device.shuffleWhatSyncs = setup.shuffleWhatSyncs;
     device.autoSync = setup.autoSync;
     device.syncEntireLibrary = setup.syncEntireLibrary;
@@ -4426,7 +4422,6 @@ void MainWindow::rememberDevice(const VolumeInfo &volume)
 {
     DeviceRecord device = db_.device(volume.volumeKey);
     if (device.volumeKey.isEmpty()) {
-        device.reservedPercent = preferences_.defaultReservedPercent;
         device.volumeKey = volume.volumeKey;
         device.displayName = volume.label;
     }
@@ -4549,7 +4544,6 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
     }
     DeviceRecord device = db_.device(volume.volumeKey);
     if (device.volumeKey.isEmpty()) {
-        device.reservedPercent = preferences_.defaultReservedPercent;
         device.volumeKey = volume.volumeKey;
         device.displayName = volume.label;
         device.mountHint = volume.mountPoint;
@@ -4587,7 +4581,6 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
     db_.saveDevice(device);
     SyncOptions options;
     options.capacityBytes = volume.capacityBytes;
-    options.reservedPercent = device.reservedPercent;
     options.shuffleWhatSyncs = device.shuffleWhatSyncs;
     options.shuffleSeed = QRandomGenerator::global()->generate();
     if (options.shuffleSeed == 0) {
@@ -4805,7 +4798,6 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
         if (closing_) return;
         if (result.fatalError.isEmpty() && !result.cancelled) {
             auto updated = db_.device(key);
-            if (updated.volumeKey.isEmpty()) updated.reservedPercent = preferences_.defaultReservedPercent;
             updated.volumeKey = key;
             updated.mountHint = job->root;
             if (updated.displayName.isEmpty()) updated.displayName = recovered->manifest.deviceName;

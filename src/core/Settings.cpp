@@ -83,7 +83,6 @@ Settings Settings::load(QSettings &store)
     settings.ripFetchArt = store.value(QStringLiteral("ripFetchArt"), true).toBool();
     settings.ripEject = store.value(QStringLiteral("ripEject"), false).toBool();
 
-    settings.defaultReservedPercent = bounded(store.value(QStringLiteral("defaultReservedPercent"), defaultSyncReservePercent), 0, 0, 100);
     settings.defaultShuffleFill = store.value(QStringLiteral("defaultShuffleFill"), false).toBool();
     settings.defaultAutoSync = store.value(QStringLiteral("defaultAutoSync"), false).toBool();
     settings.defaultVehicleProfile = store.value(QStringLiteral("defaultVehicleProfile"), false).toBool();
@@ -156,7 +155,6 @@ void Settings::save(QSettings &store) const
     store.setValue(QStringLiteral("ripAddToLibrary"), settings.ripAddToLibrary);
     store.setValue(QStringLiteral("ripFetchArt"), settings.ripFetchArt);
     store.setValue(QStringLiteral("ripEject"), settings.ripEject);
-    store.setValue(QStringLiteral("defaultReservedPercent"), settings.defaultReservedPercent);
     store.setValue(QStringLiteral("defaultShuffleFill"), settings.defaultShuffleFill);
     store.setValue(QStringLiteral("defaultAutoSync"), settings.defaultAutoSync);
     store.setValue(QStringLiteral("defaultVehicleProfile"), settings.defaultVehicleProfile);
@@ -215,9 +213,6 @@ QStringList Settings::validate() const
     }
     if (ripQuality < 0 || ripQuality > 10) {
         errors.append(QStringLiteral("Rip quality must be from 0 to 10."));
-    }
-    if (defaultReservedPercent < 0 || defaultReservedPercent > 100) {
-        errors.append(QStringLiteral("Reserved space must be from 0 to 100 percent."));
     }
     if (streamName.trimmed().isEmpty() || streamName.size() > 64) {
         errors.append(QStringLiteral("The streaming name must be 1 to 64 characters."));

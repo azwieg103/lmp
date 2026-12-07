@@ -13,14 +13,12 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
-class QSlider;
 class QSpinBox;
 
 namespace lmp {
 
 struct DeviceSetupResult {
     QString displayName;
-    int reservedPercent = 0;
     bool shuffleWhatSyncs = false;
     bool autoSync = false;
     bool syncEntireLibrary = false;
@@ -38,12 +36,10 @@ public:
 
 private:
     void moveSelected(bool up);
-    void updateReserveLabel();
     void applyPreset(int index);
     void markCustom();
 
     QLineEdit *name_ = nullptr;
-    QSlider *reserve_ = nullptr;
     QCheckBox *shuffle_ = nullptr;
     QCheckBox *autoSync_ = nullptr;
     QCheckBox *syncEntireLibrary_ = nullptr;
@@ -61,8 +57,6 @@ private:
     QCheckBox *sortOrder_ = nullptr;
     QListWidget *available_ = nullptr;
     QListWidget *chosen_ = nullptr;
-    QLabel *reserveLabel_ = nullptr;
-    qint64 capacityBytes_ = 0;
     bool fillingPreset_ = false;
     int buickModelYear_ = 0;
 };

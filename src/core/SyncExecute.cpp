@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "SyncExecute.h"
+#include "SyncPlan.h"
 
 #include "Manifest.h"
 #include "Naming.h"
@@ -60,8 +61,9 @@ bool runEncoder(const QString &program, const QStringList &arguments, std::atomi
 
 bool canStageMedia(const QString &directory, qint64 bytes, qint64 reservedBytes)
 {
-    if (reservedBytes <= 0) return true;
-    const qint64 available = QStorageInfo(directory).bytesAvailable();
+    const QStorageInfo storage(directory);
+    if (reservedBytes <= 0) reservedBytes = manifestReserveBytes(storage.bytesTotal());
+    const qint64 available = storage.bytesAvailable();
     return available >= reservedBytes && bytes <= available - reservedBytes;
 }
 

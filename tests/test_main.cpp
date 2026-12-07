@@ -260,13 +260,12 @@ private slots:
 
     void leavesRoomForManifestWhenPlanningAndStagingCopies()
     {
-        constexpr qint64 MiB = 1024 * 1024;
-        constexpr qint64 GiB = 1024 * MiB;
-        QCOMPARE(lmp::Settings::defaults().defaultReservedPercent, 5);
-        QCOMPARE(lmp::manifestReserveBytes(32 * GiB), 64 * MiB);
-        QCOMPARE(lmp::manifestReserveBytes(100 * MiB), 10 * MiB);
-        QCOMPARE(lmp::syncReserveBytes(32 * GiB, 0, 64 * MiB), 64 * MiB);
-        QVERIFY(lmp::syncReserveBytes(32 * GiB, 5, 64 * MiB) > GiB);
+        constexpr qint64 GB = 1000000000;
+        QCOMPARE(lmp::manifestReserveBytes(32 * GB), 320000000LL);
+        QCOMPARE(lmp::manifestReserveBytes(100 * GB), GB);
+        QCOMPARE(lmp::manifestReserveBytes(128 * GB), GB);
+        QCOMPARE(lmp::manifestReserveBytes(101), 2);
+        QCOMPARE(lmp::manifestReserveBytes(0), 0);
 
         QTemporaryDir drive;
         QTemporaryDir library;
@@ -275,10 +274,9 @@ private slots:
         writeBytes(source, 32);
         const auto track = meta(source, 32);
         lmp::SyncOptions options;
-        options.capacityBytes = 32 * GiB;
-        options.minimumFreeBytes = lmp::manifestReserveBytes(options.capacityBytes);
+        options.capacityBytes = 32 * GB;
         auto plan = lmp::buildSyncPlan({track}, {}, options);
-        QCOMPARE(plan.budgetBytes, 32 * GiB - 64 * MiB);
+        QCOMPARE(plan.budgetBytes, 32 * GB - 320000000LL);
         QCOMPARE(plan.copies.size(), 1);
         // Simulate losing the planned headroom between planning and staging.
         plan.reservedBytes = QStorageInfo(drive.path()).bytesAvailable();
@@ -605,11 +603,10 @@ private slots:
         second.playlistPriority = 1;
         second.playlistName = QStringLiteral("Second");
         lmp::SyncOptions options;
-        options.capacityBytes = 1000;
-        options.reservedPercent = 50;
+        options.capacityBytes = 600;
         options.partnershipId = QStringLiteral("partner-1");
         const lmp::SyncPlan plan = lmp::buildSyncPlan({second, first}, {}, options);
-        QCOMPARE(plan.budgetBytes, 500);
+        QCOMPARE(plan.budgetBytes, 594);
         QCOMPARE(plan.copies.size(), 1);
         QCOMPARE(plan.copies.first().libraryKey, QStringLiteral("small"));
         QCOMPARE(plan.skipped.size(), 1);

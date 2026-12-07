@@ -75,17 +75,10 @@ QString syncStatusText(SyncStatus status)
 
 qint64 manifestReserveBytes(qint64 capacityBytes)
 {
-    constexpr qint64 minimumForTypicalDrive = 64 * 1024 * 1024;
-    if (capacityBytes <= 0) return minimumForTypicalDrive;
-    return qMin(minimumForTypicalDrive, capacityBytes / 10);
-}
-
-qint64 syncReserveBytes(qint64 capacityBytes, int reservedPercent, qint64 minimumFreeBytes)
-{
-    if (capacityBytes <= 0) return qMax<qint64>(0, minimumFreeBytes);
-    const int usedPercent = 100 - qBound(0, reservedPercent, 100);
-    const qint64 usable = (capacityBytes / 100) * usedPercent + (capacityBytes % 100) * usedPercent / 100;
-    return qMin(capacityBytes, qMax(minimumFreeBytes, capacityBytes - usable));
+    constexpr qint64 oneGigabyte = 1000000000;
+    if (capacityBytes <= 0) return 0;
+    const qint64 onePercent = capacityBytes / 100 + (capacityBytes % 100 != 0);
+    return qMin(oneGigabyte, onePercent);
 }
 
 SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest, const SyncOptions &options)
@@ -101,7 +94,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
         return qMax<qint64>(0, track.sizeBytes);
     };
     plan.deviceName = options.deviceName.isEmpty() ? manifest.deviceName : options.deviceName;
-    plan.reservedBytes = syncReserveBytes(options.capacityBytes, options.reservedPercent, options.minimumFreeBytes);
+    plan.reservedBytes = manifestReserveBytes(options.capacityBytes);
     plan.budgetBytes = options.capacityBytes > 0
         ? options.capacityBytes - plan.reservedBytes : std::numeric_limits<qint64>::max();
 

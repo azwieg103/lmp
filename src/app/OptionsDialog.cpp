@@ -126,7 +126,6 @@ void OptionsDialog::load(const Settings &settings)
     ripLibrary_->setChecked(settings.ripAddToLibrary);
     ripArt_->setChecked(settings.ripFetchArt);
     ripEject_->setChecked(settings.ripEject);
-    reserved_->setValue(settings.defaultReservedPercent);
     shuffleFill_->setChecked(settings.defaultShuffleFill);
     autoSync_->setChecked(settings.defaultAutoSync);
     vehicleDefault_->setChecked(settings.defaultVehicleProfile);
@@ -185,7 +184,6 @@ Settings OptionsDialog::collect() const
     settings.ripAddToLibrary = ripLibrary_->isChecked();
     settings.ripFetchArt = ripArt_->isChecked();
     settings.ripEject = ripEject_->isChecked();
-    settings.defaultReservedPercent = reserved_->value();
     settings.defaultShuffleFill = shuffleFill_->isChecked();
     settings.defaultAutoSync = autoSync_->isChecked();
     settings.defaultVehicleProfile = vehicleDefault_->isChecked();
@@ -395,13 +393,10 @@ void OptionsDialog::addRip(QTabWidget *tabs)
 void OptionsDialog::addDevices(QTabWidget *tabs)
 {
     auto *form = new QFormLayout(page(tabs, QStringLiteral("Devices / Sync")));
-    reserved_ = new QSpinBox(this);
-    reserved_->setRange(0, 100);
-    reserved_->setSuffix(QStringLiteral(" %"));
     shuffleFill_ = new QCheckBox(QStringLiteral("Shuffle-fill when the selection does not fit"), this);
     autoSync_ = new QCheckBox(QStringLiteral("Start sync automatically when a new device is set up"), this);
     vehicleDefault_ = new QCheckBox(QStringLiteral("Start new devices in the car-stereo profile"), this);
-    form->addRow(QStringLiteral("Default reserved space"), reserved_);
+    form->addRow(new QLabel(QStringLiteral("Each device reserves 1% of capacity, up to 1 GB."), this));
     form->addRow(shuffleFill_);
     form->addRow(autoSync_);
     form->addRow(vehicleDefault_);
