@@ -389,7 +389,7 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
     return backup;
 }
 
-bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString *error, const QString &fileName)
+bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString *error, const QString &fileName, bool keepPrevious)
 {
     const QString safeName = fileName.isEmpty() ? QStringLiteral("WMPInfo.xml") : fileName;
     QString pathError;
@@ -401,7 +401,7 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
         return false;
     }
     // Keep the previous complete manifest for recovery; never replace it with damaged XML.
-    const auto previous = readManifestFile(path);
+    const auto previous = keepPrevious ? readManifestFile(path) : ManifestLoad{};
     if (previous.exists && previous.error.isEmpty()) {
         QFile source(path);
         QSaveFile backup(path + QStringLiteral(".bak"));
@@ -450,7 +450,7 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
     xml.writeEndDocument();
     if (xml.hasError() || file.error() != QFile::NoError) {
         if (error) {
-            *error = QStringLiteral("Could not write %1.").arg(safeName);
+            *error = QStringLiteral("Could not write %1: %2").arg(safeName, file.errorString());
         }
         return false;
     }
@@ -462,8 +462,9 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
         hideOnFat(path);
     }
     const QString pending = QDir(deviceRoot).filePath(QStringLiteral(".LMPSync.pending"));
-    if (QFileInfo::exists(pending) && !QFile::remove(pending)) {
-        if (error) *error = QStringLiteral("Could not clear the pending sync marker.");
+    QFile marker(pending);
+    if (marker.exists() && !marker.remove()) {
+        if (error) *error = QStringLiteral("Could not clear the pending sync marker: %1").arg(marker.errorString());
         return false;
     }
     return true;

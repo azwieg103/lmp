@@ -18,6 +18,6 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
                              const SyncOptions &options = {},
                              const std::function<void(int, const QString &)> &progress = {});
 bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString *error,
-                   const QString &fileName = QStringLiteral("WMPInfo.xml"));
+                   const QString &fileName = QStringLiteral("WMPInfo.xml"), bool keepPrevious = true);
 
 } // namespace lmp

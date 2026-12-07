@@ -278,6 +278,23 @@ private slots:
         QCOMPARE(readAll(source).size(), 32);
     }
 
+    void forceReplacesTheOldManifestWithoutDeletingMusic()
+    {
+        QTemporaryDir drive;
+        QVERIFY(drive.isValid());
+        const QString music = drive.filePath(QStringLiteral("song.mp3"));
+        writeBytes(music, 32);
+        lmp::Manifest previous;
+        previous.partnershipId = QStringLiteral("old");
+        QVERIFY(lmp::writeManifest(drive.path(), previous, nullptr));
+        lmp::Manifest replacement;
+        replacement.partnershipId = QStringLiteral("new");
+        QVERIFY(lmp::writeManifest(drive.path(), replacement, nullptr, QStringLiteral("WMPInfo.xml"), false));
+        QCOMPARE(lmp::readManifest(drive.path()).manifest.partnershipId, replacement.partnershipId);
+        QVERIFY(!QFile::exists(drive.filePath(QStringLiteral("WMPInfo.xml.bak"))));
+        QCOMPARE(readAll(music).size(), 32);
+    }
+
     void rebuildsCorruptManifestFromMusic()
     {
         QTemporaryDir library;

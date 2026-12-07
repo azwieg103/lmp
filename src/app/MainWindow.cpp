@@ -1386,6 +1386,13 @@ void MainWindow::buildUi()
                 rebuildSyncManifest();
             });
             rebuild->setEnabled(!syncJobs_.contains(key));
+            auto *forceRebuild = menu.addAction(QStringLiteral("Force Rebuild Sync Manifest…"), this, [this, key] {
+                const int index = deviceCombo_->findData(key);
+                if (index < 0) return;
+                deviceCombo_->setCurrentIndex(index);
+                rebuildSyncManifest(true);
+            });
+            forceRebuild->setEnabled(!syncJobs_.contains(key));
             menu.addSeparator();
             auto *eject = menu.addAction(QStringLiteral("Safely Eject Device"), this, [this, key] {
                 const int index = deviceCombo_->findData(key);
@@ -4522,11 +4529,17 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
         QMessageBox dialog(QMessageBox::Warning, QStringLiteral("Sync needs manifest recovery"),
                            loaded.error, QMessageBox::Cancel, this);
         auto *retry = dialog.addButton(QStringLiteral("Rebuild and Retry"), QMessageBox::AcceptRole);
+        auto *force = dialog.addButton(QStringLiteral("Force Rebuild and Retry…"), QMessageBox::ActionRole);
         dialog.exec();
-        if (dialog.clickedButton() == retry) {
+        const bool forced = dialog.clickedButton() == force;
+        if (forced && QMessageBox::question(this, QStringLiteral("Replace sync manifest"),
+            QStringLiteral("Reconstruct a fresh sync manifest from this device's files and replace its old manifest? "
+                           "This rebuild only writes the manifest. Sync then resumes with your original selection."),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+        if (forced || dialog.clickedButton() == retry) {
             startManifestRebuild(volume, [=](const ManifestLoad &recovered) {
                 beginSync(volume, tracks, allowEmpty, collectSaved, requestedRows, recovered);
-            });
+            }, forced);
         }
         return;
     }
@@ -4740,20 +4753,23 @@ void MainWindow::showSyncReport(const SyncReport &report, bool notify)
     if (notify && mode_ == ViewMode::Device) loadDeviceTracks();
 }
 
-void MainWindow::rebuildSyncManifest()
+void MainWindow::rebuildSyncManifest(bool force)
 {
     const auto volume = currentVolume();
     const QString key = volume.volumeKey;
     const QString root = volume.mountPoint;
     if (root.isEmpty() || syncJobs_.contains(key)) return;
     if (QMessageBox::question(this, QStringLiteral("Rebuild Sync Manifest"),
-        QStringLiteral("Rebuild the relationship from the backup and music that matches this library? "
-                       "The next sync can manage the recovered tracks.")) != QMessageBox::Yes) return;
-    startManifestRebuild(volume);
+        force ? QStringLiteral("Reconstruct a fresh sync manifest from this device's files and replace its old manifest? "
+                               "This rebuild only writes the manifest.")
+              : QStringLiteral("Rebuild the relationship from the backup and music that matches this library? "
+                               "The next sync can manage the recovered tracks."),
+        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+    startManifestRebuild(volume, {}, force);
 }
 
 void MainWindow::startManifestRebuild(const VolumeInfo &volume,
-                                      std::function<void(const ManifestLoad &)> retry)
+                                      std::function<void(const ManifestLoad &)> retry, bool force)
 {
     const QString key = volume.volumeKey;
     const QString root = volume.mountPoint;
@@ -4764,7 +4780,8 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
     for (const auto &other : syncJobs_) if (syncTargetsOverlap(other->root, job->root)) return;
     job->watcher = new QFutureWatcher<SyncReport>(this);
     job->rebuilding = true;
-    job->phase = QStringLiteral("Rebuilding sync manifest — reading backup");
+    job->phase = force ? QStringLiteral("Rebuilding sync manifest from device files…")
+                       : QStringLiteral("Rebuilding sync manifest — reading backup");
     job->percent = 0;
     syncJobs_.insert(key, job);
     syncReports_.remove(key);
@@ -4803,7 +4820,7 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
     });
     const QString databasePath = libraryDatabasePath();
     const QPointer<MainWindow> self(this);
-    job->watcher->setFuture(QtConcurrent::run([self, job, key, root, device, databasePath, recovered] {
+    job->watcher->setFuture(QtConcurrent::run([self, job, key, root, device, databasePath, recovered, force] {
         int lastPercent = 0;
         QElapsedTimer progressThrottle;
         progressThrottle.start();
@@ -4822,7 +4839,8 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
         SyncReport report;
         Database workerDb;
         if (!workerDb.open(databasePath, &report.fatalError)) return report;
-        if (QStorageInfo(root).isReadOnly()) {
+        const QStorageInfo mounted(root);
+        if (mounted.isReadOnly()) {
             report.fatalError = QStringLiteral("The device is mounted read-only at %1. LMP needs write access to save the rebuilt manifest.").arg(root);
             return report;
         }
@@ -4831,20 +4849,22 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
         const QString visible = QStringLiteral("WMPInfo.xml");
         const QDir localBackups(QDir(dataDirectory()).filePath(QStringLiteral("manifest-backups/") + stamp));
         QStringList localCopies;
-        progress(2, QStringLiteral("Backing up the old manifest"));
-        for (const auto &name : {hidden, visible}) {
-            if (job->cancel.load()) { report.cancelled = true; return report; }
-            const QFileInfo source(QDir(root).filePath(name));
-            if (!source.exists() && !source.isSymLink()) continue;
-            const QString path = resolvedDevicePath(root, name, &report.fatalError);
-            if (path.isEmpty()) return report;
-            const QString localPath = localBackups.filePath(name);
-            const QString backupPath = backupManifestFile(path, path + QStringLiteral(".rebuild-") + stamp,
-                                                          localPath, &report.fatalError);
-            if (backupPath.isEmpty()) return report;
-            if (backupPath == localPath) localCopies.append(localPath);
+        if (!force) {
+            progress(2, QStringLiteral("Backing up the old manifest"));
+            for (const auto &name : {hidden, visible}) {
+                if (job->cancel.load()) { report.cancelled = true; return report; }
+                const QFileInfo source(QDir(root).filePath(name));
+                if (!source.exists() && !source.isSymLink()) continue;
+                const QString path = resolvedDevicePath(root, name, &report.fatalError);
+                if (path.isEmpty()) return report;
+                const QString localPath = localBackups.filePath(name);
+                const QString backupPath = backupManifestFile(path, path + QStringLiteral(".rebuild-") + stamp,
+                                                              localPath, &report.fatalError);
+                if (backupPath.isEmpty()) return report;
+                if (backupPath == localPath) localCopies.append(localPath);
+            }
         }
-        const auto loaded = readManifest(root);
+        const auto loaded = force ? ManifestLoad{} : readManifest(root);
         SyncOptions options;
         options.compressionKbps = device.compressionKbps;
         options.vehicle = vehicleProfileFromDevice(device);
@@ -4865,16 +4885,36 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
         if (job->cancel.load()) { report.cancelled = true; return report; }
         if (manifest.partnershipId.isEmpty()) manifest.partnershipId = device.partnershipId;
         manifest.deviceName = device.displayName;
-        const QString name = QFile::exists(QDir(root).filePath(hidden)) || (device.vehicleEnabled && device.vehicleHideRelationship) ? hidden : visible;
+        const QDir deviceDirectory(root);
+        const bool useHidden = QFile::exists(deviceDirectory.filePath(hidden))
+            || (!(force && QFile::exists(deviceDirectory.filePath(visible))) && device.vehicleEnabled && device.vehicleHideRelationship);
+        const QString name = useHidden ? hidden : visible;
         if (job->cancel.load()) { report.cancelled = true; return report; }
         progress(99, QStringLiteral("Saving the rebuilt manifest"));
-        if (!writeManifest(root, manifest, &report.fatalError, name)) {
-            report.fatalError = QStringLiteral("Could not save the rebuilt manifest on %1. %2").arg(root, report.fatalError);
-            if (!localCopies.isEmpty()) {
-                report.fatalError += QStringLiteral("\nOriginal manifest backed up locally to %1.").arg(localBackups.path());
+        while (true) {
+            if (job->cancel.load()) { report.cancelled = true; return report; }
+            const QStorageInfo current(root);
+            if (!QFileInfo(root).isDir() || current.device() != mounted.device() || current.rootPath() != mounted.rootPath()) {
+                report.fatalError = QStringLiteral("The sync device was disconnected. Reconnect it and rebuild again.");
+                return report;
             }
-            return report;
+            if (writeManifest(root, manifest, &report.fatalError, name, !force)) break;
+            const QString manifestPath = QDir(root).filePath(name);
+            const QFileInfo target(manifestPath);
+            const QFileInfo marker(QDir(root).filePath(QStringLiteral(".LMPSync.pending")));
+            if (!force || current.isReadOnly() || current.bytesAvailable() == 0
+                || !QFileInfo(root).isWritable() || target.isDir() || target.isSymLink()
+                || (target.exists() && !target.isWritable()) || marker.isDir()) {
+                report.fatalError = QStringLiteral("Could not save the rebuilt manifest on %1. %2").arg(root, report.fatalError);
+                if (!localCopies.isEmpty()) {
+                    report.fatalError += QStringLiteral("\nOriginal manifest backed up locally to %1.").arg(localBackups.path());
+                }
+                return report;
+            }
+            progress(99, QStringLiteral("Retrying manifest save — %1").arg(report.fatalError));
+            for (int step = 0; step < 20 && !job->cancel.load(); ++step) QThread::msleep(250);
         }
+        report.fatalError.clear();
         if (!localCopies.isEmpty())
             report.notices.append(QStringLiteral("Original manifest backed up locally to %1.").arg(localBackups.path()));
         recovered->manifest = manifest;

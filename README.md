@@ -21,6 +21,8 @@ EPEL 10 is required. Runtime dependencies are intended to resolve from BaseOS, A
 
 ## Changelog
 
+- **1.2.23** — Force a fresh sync manifest from device contents and retry failed saves without repeating the scan.
+
 - **1.2.22** — Back up manifests before matching tracks, fall back to local storage, and show the file error when recovery is blocked.
 
 - **1.2.21** — Show manifest rebuild progress, reuse library checksums during recovery, and check for cancellation during file reads.
