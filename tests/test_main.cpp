@@ -257,6 +257,27 @@ private slots:
         QCOMPARE(lmp::readManifest(second.path()).manifest.tracks.size(), 1);
     }
 
+    void backsUpManifestLocallyWhenDeviceBackupFails()
+    {
+        QTemporaryDir drive;
+        QTemporaryDir local;
+        QVERIFY(drive.isValid() && local.isValid());
+        const QString source = drive.filePath(QStringLiteral("WMPInfo.xml"));
+        const QString occupied = drive.filePath(QStringLiteral("WMPInfo.xml.rebuild-test"));
+        const QString fallback = local.filePath(QStringLiteral("backups/WMPInfo.xml"));
+        writeBytes(source, 32);
+        writeBytes(occupied, 64);
+        QString error;
+        QCOMPARE(lmp::backupManifestFile(source, occupied, fallback, &error), fallback);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(readAll(fallback), readAll(source));
+        QCOMPARE(readAll(occupied).size(), 64);
+        QVERIFY(lmp::backupManifestFile(source, occupied, fallback, &error).isEmpty());
+        QVERIFY(error.contains(QStringLiteral("Device backup")));
+        QVERIFY(error.contains(QStringLiteral("Local backup")));
+        QCOMPARE(readAll(source).size(), 32);
+    }
+
     void rebuildsCorruptManifestFromMusic()
     {
         QTemporaryDir library;

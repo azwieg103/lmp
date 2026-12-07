@@ -21,6 +21,8 @@ EPEL 10 is required. Runtime dependencies are intended to resolve from BaseOS, A
 
 ## Changelog
 
+- **1.2.22** — Back up manifests before matching tracks, fall back to local storage, and show the file error when recovery is blocked.
+
 - **1.2.21** — Show manifest rebuild progress, reuse library checksums during recovery, and check for cancellation during file reads.
 
 - **1.2.20** — Show sync and manifest rebuild activity separately and offer to rebuild and retry a blocked sync.
@@ -114,7 +116,7 @@ A manual **Start Sync** treats the Sync list as the whole desired set, in list o
 
 Two drives can sync at the same time. Select a drive in the Sync tab to see its progress, cancel its job, or review its result. Open a drive in Devices to browse its music by artist, album, genre or folder. When adding a track to a playlist, LMP uses the library original if it can identify it. A playlist entry for device-only music requires that drive to be mounted at the same path for playback.
 
-If Start Sync finds a damaged or interrupted manifest, choose **Rebuild and Retry** to repair it and continue with the same selection. To repair the manifest on its own, right-click the drive and choose **Rebuild Sync Manifest**. The Sync pane shows which operation is active and its outcome. LMP saves copies of the old XML, checks the backup against the files still on the device, and identifies additional tracks that match the library. Unidentified files stay unmanaged. LMP blocks eject for that drive until its sync or repair finishes and its relationship can be read.
+If Start Sync finds a damaged or interrupted manifest, choose **Rebuild and Retry** to repair it and continue with the same selection. To repair the manifest on its own, right-click the drive and choose **Rebuild Sync Manifest**. The Sync pane shows which operation is active and its outcome. LMP backs up the old XML on the drive or in its local data directory before it checks the backup against the files still on the device, and identifies additional tracks that match the library. Unidentified files stay unmanaged. LMP blocks eject for that drive until its sync or repair finishes and its relationship can be read.
 
 The relationship file on the device is `WMPInfo.xml`, or `.LMPSync.xml` when that device's vehicle profile is on. It records the partnership id, each managed relative path, the source size, and the source modification time. The same partnership id is stored in the library database, keyed by the filesystem UUID.
 

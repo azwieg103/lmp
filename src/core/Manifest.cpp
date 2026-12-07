@@ -127,6 +127,51 @@ ManifestLoad readManifestFile(const QString &path)
 
 } // namespace
 
+QString backupManifestFile(const QString &sourcePath, const QString &deviceBackupPath,
+                           const QString &localBackupPath, QString *error)
+{
+    if (error) error->clear();
+    QFile source(sourcePath);
+    if (!source.open(QIODevice::ReadOnly)) {
+        if (error) *error = QStringLiteral("Could not read %1: %2").arg(sourcePath, source.errorString());
+        return {};
+    }
+
+    const auto copyTo = [&](const QString &path) -> QString {
+        if (!source.seek(0)) return source.errorString();
+        QFile target(path);
+        if (!target.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return target.errorString();
+        QString failure;
+        while (!source.atEnd()) {
+            const auto bytes = source.read(64 * 1024);
+            if (bytes.isEmpty()) {
+                failure = source.errorString();
+                break;
+            }
+            if (target.write(bytes) != bytes.size()) {
+                failure = target.errorString();
+                break;
+            }
+        }
+        if (failure.isEmpty() && !target.flush()) failure = target.errorString();
+        target.close();
+        if (failure.isEmpty() && target.error() != QFileDevice::NoError) failure = target.errorString();
+        if (!failure.isEmpty()) target.remove();
+        return failure;
+    };
+
+    const auto deviceError = copyTo(deviceBackupPath);
+    if (deviceError.isEmpty()) return deviceBackupPath;
+    const auto localError = QDir().mkpath(QFileInfo(localBackupPath).absolutePath())
+        ? copyTo(localBackupPath) : QStringLiteral("Could not create the local backup directory.");
+    if (localError.isEmpty()) return localBackupPath;
+    if (error) {
+        *error = QStringLiteral("Could not back up %1. Device backup (%2): %3. Local backup (%4): %5")
+                     .arg(QFileInfo(sourcePath).fileName(), deviceBackupPath, deviceError, localBackupPath, localError);
+    }
+    return {};
+}
+
 bool markManifestPending(const QString &deviceRoot, QString *error)
 {
     const auto path = resolvedDevicePath(deviceRoot, QStringLiteral(".LMPSync.pending"), error);

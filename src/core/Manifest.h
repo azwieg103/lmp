@@ -8,6 +8,9 @@
 
 namespace lmp {
 
+// Returns the backup path, or an empty string with details if both destinations fail.
+QString backupManifestFile(const QString &sourcePath, const QString &deviceBackupPath,
+                           const QString &localBackupPath, QString *error);
 bool markManifestPending(const QString &deviceRoot, QString *error);
 ManifestLoad readManifest(const QString &deviceRoot);
 Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &library,
