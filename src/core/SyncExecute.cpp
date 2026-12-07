@@ -58,7 +58,15 @@ bool runEncoder(const QString &program, const QStringList &arguments, std::atomi
     return false;
 }
 
-bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags, int compressionKbps, qint64 maxFileBytes)
+bool canStageMedia(const QString &directory, qint64 bytes, qint64 reservedBytes)
+{
+    if (reservedBytes <= 0) return true;
+    const qint64 available = QStorageInfo(directory).bytesAvailable();
+    return available >= reservedBytes && bytes <= available - reservedBytes;
+}
+
+bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags, int compressionKbps, qint64 maxFileBytes,
+                  qint64 reservedBytes, bool *spaceLimited)
 {
     QTemporaryFile encoded;
     QString input = source;
@@ -113,6 +121,11 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
         if (error) {
             *error = in.errorString();
         }
+        return false;
+    }
+    if (!canStageMedia(QFileInfo(destination).absolutePath(), in.size(), reservedBytes)) {
+        *spaceLimited = true;
+        if (error) *error = QStringLiteral("Skipped to keep space free for manifest recovery.");
         return false;
     }
     QTemporaryFile out(destination + QStringLiteral(".lmp-partial-XXXXXX"));
@@ -402,7 +415,9 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         } else {
             QDir().mkpath(QFileInfo(full).absolutePath());
             QString copyError;
-            if (copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags, plan.compressionKbps, plan.maxFileBytes)) {
+            bool spaceLimited = false;
+            if (copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags,
+                             plan.compressionKbps, plan.maxFileBytes, plan.reservedBytes, &spaceLimited)) {
                 item.status = SyncStatus::Copied;
                 item.message = syncStatusText(SyncStatus::Copied);
                 report.copied++;
@@ -417,6 +432,10 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 track.title = copy.title;
                 saved.insert(track.libraryKey, track);
                 pathByKey.insert(copy.libraryKey, copy.relativePath);
+            } else if (spaceLimited) {
+                item.status = SyncStatus::SkippedNoSpace;
+                item.message = copyError;
+                report.skipped++;
             } else if (copyError == QLatin1String("Sync cancelled.")) {
                 item.status = SyncStatus::Error;
                 item.message = copyError;
@@ -461,7 +480,9 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 && current.readAll() == art.jpeg;
             current.close();
             QSaveFile file(full);
-            if (unchanged || (file.open(QIODevice::WriteOnly) && file.write(art.jpeg) == art.jpeg.size() && file.commit())) {
+            if (!unchanged && !canStageMedia(QFileInfo(full).absolutePath(), art.jpeg.size(), plan.reservedBytes)) {
+                ++report.skipped;
+            } else if (unchanged || (file.open(QIODevice::WriteOnly) && file.write(art.jpeg) == art.jpeg.size() && file.commit())) {
                 ManifestTrack track;
                 track.libraryKey = art.libraryKey;
                 track.relativePath = art.relativePath;
@@ -506,7 +527,9 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 const bool unchanged = old.open(QIODevice::ReadOnly) && old.size() == bytes.size() && old.readAll() == bytes;
                 old.close();
                 QSaveFile file(full);
-                if (unchanged || (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit())) {
+                if (!unchanged && !canStageMedia(QFileInfo(full).absolutePath(), bytes.size(), plan.reservedBytes)) {
+                    ++report.skipped;
+                } else if (unchanged || (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit())) {
                     ManifestPlaylist savedPlaylist;
                     savedPlaylist.name = playlist.name;
                     savedPlaylist.relativePath = playlist.relativePath;

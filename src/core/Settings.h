@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "SyncTypes.h"
+
 #include <QString>
 #include <QStringList>
 
@@ -48,7 +50,7 @@ struct Settings {
     bool ripFetchArt = true;
     bool ripEject = false;
 
-    int defaultReservedPercent = 0;
+    int defaultReservedPercent = defaultSyncReservePercent;
     bool defaultShuffleFill = false;
     bool defaultAutoSync = false;
     bool defaultVehicleProfile = false;

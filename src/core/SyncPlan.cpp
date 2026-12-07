@@ -33,24 +33,6 @@ bool lessPriority(const TrackMeta &a, const TrackMeta &b)
     return a.libraryKey < b.libraryKey;
 }
 
-qint64 syncBudget(const SyncOptions &options)
-{
-    if (options.capacityBytes <= 0) {
-        return std::numeric_limits<qint64>::max();
-    }
-    int percent = options.reservedPercent;
-    if (percent < 0) {
-        percent = 0;
-    }
-    if (percent > 100) {
-        percent = 100;
-    }
-    if (options.capacityBytes > std::numeric_limits<qint64>::max() / 100) {
-        return options.capacityBytes;
-    }
-    return (options.capacityBytes * (100 - percent)) / 100;
-}
-
 void fisherYates(QList<TrackMeta> &items, quint32 seed)
 {
     QRandomGenerator rng(seed);
@@ -91,6 +73,21 @@ QString syncStatusText(SyncStatus status)
     return {};
 }
 
+qint64 manifestReserveBytes(qint64 capacityBytes)
+{
+    constexpr qint64 minimumForTypicalDrive = 64 * 1024 * 1024;
+    if (capacityBytes <= 0) return minimumForTypicalDrive;
+    return qMin(minimumForTypicalDrive, capacityBytes / 10);
+}
+
+qint64 syncReserveBytes(qint64 capacityBytes, int reservedPercent, qint64 minimumFreeBytes)
+{
+    if (capacityBytes <= 0) return qMax<qint64>(0, minimumFreeBytes);
+    const int usedPercent = 100 - qBound(0, reservedPercent, 100);
+    const qint64 usable = (capacityBytes / 100) * usedPercent + (capacityBytes % 100) * usedPercent / 100;
+    return qMin(capacityBytes, qMax(minimumFreeBytes, capacityBytes - usable));
+}
+
 SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest, const SyncOptions &options)
 {
     SyncPlan plan;
@@ -104,7 +101,9 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
         return qMax<qint64>(0, track.sizeBytes);
     };
     plan.deviceName = options.deviceName.isEmpty() ? manifest.deviceName : options.deviceName;
-    plan.budgetBytes = syncBudget(options);
+    plan.reservedBytes = syncReserveBytes(options.capacityBytes, options.reservedPercent, options.minimumFreeBytes);
+    plan.budgetBytes = options.capacityBytes > 0
+        ? options.capacityBytes - plan.reservedBytes : std::numeric_limits<qint64>::max();
 
     if (!manifest.partnershipId.isEmpty() && manifest.partnershipId != options.partnershipId && !options.takeOver) {
         plan.fatalError = QStringLiteral(

@@ -83,7 +83,7 @@ Settings Settings::load(QSettings &store)
     settings.ripFetchArt = store.value(QStringLiteral("ripFetchArt"), true).toBool();
     settings.ripEject = store.value(QStringLiteral("ripEject"), false).toBool();
 
-    settings.defaultReservedPercent = bounded(store.value(QStringLiteral("defaultReservedPercent"), 0), 0, 0, 100);
+    settings.defaultReservedPercent = bounded(store.value(QStringLiteral("defaultReservedPercent"), defaultSyncReservePercent), 0, 0, 100);
     settings.defaultShuffleFill = store.value(QStringLiteral("defaultShuffleFill"), false).toBool();
     settings.defaultAutoSync = store.value(QStringLiteral("defaultAutoSync"), false).toBool();
     settings.defaultVehicleProfile = store.value(QStringLiteral("defaultVehicleProfile"), false).toBool();

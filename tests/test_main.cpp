@@ -43,6 +43,7 @@
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
+#include <QStorageInfo>
 #include <QUrlQuery>
 #include <QtTest>
 
@@ -255,6 +256,39 @@ private slots:
         QVERIFY(!report.cancelled);
         QCOMPARE(lmp::readManifest(first.path()).manifest.tracks.size(), 0);
         QCOMPARE(lmp::readManifest(second.path()).manifest.tracks.size(), 1);
+    }
+
+    void leavesRoomForManifestWhenPlanningAndStagingCopies()
+    {
+        constexpr qint64 MiB = 1024 * 1024;
+        constexpr qint64 GiB = 1024 * MiB;
+        QCOMPARE(lmp::Settings::defaults().defaultReservedPercent, 5);
+        QCOMPARE(lmp::manifestReserveBytes(32 * GiB), 64 * MiB);
+        QCOMPARE(lmp::manifestReserveBytes(100 * MiB), 10 * MiB);
+        QCOMPARE(lmp::syncReserveBytes(32 * GiB, 0, 64 * MiB), 64 * MiB);
+        QVERIFY(lmp::syncReserveBytes(32 * GiB, 5, 64 * MiB) > GiB);
+
+        QTemporaryDir drive;
+        QTemporaryDir library;
+        QVERIFY(drive.isValid() && library.isValid());
+        const QString source = library.filePath(QStringLiteral("song.mp3"));
+        writeBytes(source, 32);
+        const auto track = meta(source, 32);
+        lmp::SyncOptions options;
+        options.capacityBytes = 32 * GiB;
+        options.minimumFreeBytes = lmp::manifestReserveBytes(options.capacityBytes);
+        auto plan = lmp::buildSyncPlan({track}, {}, options);
+        QCOMPARE(plan.budgetBytes, 32 * GiB - 64 * MiB);
+        QCOMPARE(plan.copies.size(), 1);
+        // Simulate losing the planned headroom between planning and staging.
+        plan.reservedBytes = QStorageInfo(drive.path()).bytesAvailable();
+        QVERIFY(plan.reservedBytes > 0);
+        const auto report = lmp::executeSyncPlan(drive.path(), plan, {}, nullptr);
+        QCOMPARE(report.copied, 0);
+        QCOMPARE(report.skipped, 1);
+        QCOMPARE(report.items.first().status, lmp::SyncStatus::SkippedNoSpace);
+        QVERIFY(lmp::readManifest(drive.path()).error.isEmpty());
+        QVERIFY(!QFile::exists(drive.filePath(plan.copies.first().relativePath)));
     }
 
     void backsUpManifestLocallyWhenDeviceBackupFails()

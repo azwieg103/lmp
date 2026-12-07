@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "Dialogs.h"
+#include "SyncPlan.h"
 
 #include "Vehicle.h"
 
@@ -278,10 +279,10 @@ void DeviceSetupDialog::markCustom()
 void DeviceSetupDialog::updateReserveLabel()
 {
     const int percent = reserve_->value();
-    const qint64 reserved = capacityBytes_ > 0 ? (capacityBytes_ * percent) / 100 : 0;
-    const QString amount = capacityBytes_ > 0 ? formatBytes(reserved) : QStringLiteral("unknown size");
-    reserveLabel_->setText(QStringLiteral("Reserve space for other files: %1% (%2). "
-                                          "This is Windows Media Player's PercentSpaceReserved.")
+    const qint64 reserved = syncReserveBytes(capacityBytes_, percent, manifestReserveBytes(capacityBytes_));
+    const QString amount = formatBytes(reserved);
+    reserveLabel_->setWordWrap(true);
+    reserveLabel_->setText(QStringLiteral("Reserve setting: %1%. Effective reserve: %2, including space for manifest recovery.")
                                .arg(percent)
                                .arg(amount));
 }
