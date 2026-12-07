@@ -4824,9 +4824,9 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
         int lastPercent = 0;
         QElapsedTimer progressThrottle;
         progressThrottle.start();
-        auto progress = [&](int percent, const QString &phase) {
+        auto progress = [&](int percent, const QString &phase, bool immediate = false) {
             if (!self || job->cancel.load() || percent < lastPercent) return;
-            if (percent == lastPercent && progressThrottle.elapsed() < 300) return;
+            if (!immediate && percent == lastPercent && progressThrottle.elapsed() < 300) return;
             lastPercent = percent;
             progressThrottle.restart();
             QMetaObject::invokeMethod(self.data(), [self, job, key, percent, phase] {
@@ -4881,7 +4881,8 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
             const auto &track = tracks.at(i);
             if (!known.contains(track.path) && syncSourceIsMusic(track.path)) library.append(toMeta(track, artwork));
         }
-        Manifest manifest = reconstructManifest(root, library, loaded.manifest, &job->cancel, options, progress);
+        Manifest manifest = reconstructManifest(root, library, loaded.manifest, &job->cancel, options,
+            [&](int percent, const QString &phase) { progress(percent, phase); });
         if (job->cancel.load()) { report.cancelled = true; return report; }
         if (manifest.partnershipId.isEmpty()) manifest.partnershipId = device.partnershipId;
         manifest.deviceName = device.displayName;
@@ -4911,7 +4912,7 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
                 }
                 return report;
             }
-            progress(99, QStringLiteral("Retrying manifest save — %1").arg(report.fatalError));
+            progress(99, QStringLiteral("Retrying manifest save — %1").arg(report.fatalError), true);
             for (int step = 0; step < 20 && !job->cancel.load(); ++step) QThread::msleep(250);
         }
         report.fatalError.clear();
