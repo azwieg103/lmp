@@ -145,18 +145,10 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     layout->addWidget(syncEntireLibrary_);
     compression_ = new QComboBox(this);
     compression_->addItem(QStringLiteral("Original quality (no compression)"), 0);
-    for (int rate : {256, 192, 160, 128, 96})
+    for (int rate : {320, 256, 192, 160, 128, 96})
         compression_->addItem(QStringLiteral("MP3 compression: %1 kbps").arg(rate), rate);
     compression_->setCurrentIndex(qMax(0, compression_->findData(device.compressionKbps)));
     compression_->setToolTip(QStringLiteral("Convert other music formats to CBR MP3 and reduce higher-bitrate MP3 copies. Only device copies are changed."));
-    auto refreshCompression = [this] {
-        const bool fixed = vehicle_->isChecked() && buickModelYear_ == 2013;
-        compression_->setEnabled(!fixed);
-        if (fixed) compression_->setCurrentIndex(compression_->findData(128));
-    };
-    connect(vehicle_, &QCheckBox::toggled, this, refreshCompression);
-    connect(preset_, &QComboBox::currentIndexChanged, this, refreshCompression);
-    refreshCompression();
     layout->addWidget(compression_);
     layout->addWidget(new QLabel(QStringLiteral("Playlists to sync, highest priority first"), this));
     auto *lists = new QHBoxLayout;
