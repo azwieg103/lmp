@@ -210,7 +210,7 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
         {
             const QByteArray name = QFile::encodeName(temporary);
             TagLib::MPEG::File file(name.constData(), true);
-            if (file.isValid()) {
+            if (file.isValid() && file.audioProperties() && file.audioProperties()->lengthInMilliseconds() > 0) {
                 const auto original = file.properties();
                 TagLib::PropertyMap basic;
                 for (const char *key : {"TITLE", "ARTIST", "ALBUMARTIST", "ALBUM", "GENRE", "DATE", "TRACKNUMBER", "DISCNUMBER"}) {
@@ -236,6 +236,9 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                 preserveLevel("PeakValue", peakPayload);
                 preserveLevel("AverageLevel", averagePayload);
                 ok = file.save(TagLib::MPEG::File::ID3v2, TagLib::File::StripOthers, TagLib::ID3v2::v3);
+            } else {
+                // Do not mutate files that have no readable MPEG audio frames.
+                ok = true;
             }
         }
         if (!ok) {
