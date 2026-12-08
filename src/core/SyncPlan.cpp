@@ -90,7 +90,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     plan.simplifyMp3Tags = true;
     plan.maxFileBytes = options.maxFileBytes;
     plan.blockedRelativePaths = options.blockedRelativePaths;
-    plan.compressionKbps = options.vehicle.enabled && options.vehicle.buickModelYear == 2013 ? 128 : options.compressionKbps;
+    plan.compressionKbps = options.compressionKbps;
     const auto budgetSize = [&](const TrackMeta &track) -> qint64 {
         if (plan.compressionKbps > 0 && track.durationMs > 0 && (track.bitrate > plan.compressionKbps || QFileInfo(track.sourcePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) != 0))
             return track.durationMs * plan.compressionKbps / 8 + 16384;
