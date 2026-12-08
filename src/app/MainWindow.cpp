@@ -992,10 +992,60 @@ void MainWindow::buildUi()
     refreshSyncActivity();
     auto *load = new QPushButton(QStringLiteral("Load playlists"), syncPage);
     auto *setup = new QPushButton(QStringLiteral("Set Up Sync"), syncPage);
+    auto *compatibility = new QPushButton(QStringLiteral("Compatibility Report"), syncPage);
+    connect(compatibility, &QPushButton::clicked, this, [this] {
+        const auto key = currentVolume().volumeKey;
+        if (!syncReports_.contains(key)) {
+            QMessageBox::information(this, QStringLiteral("Compatibility Report"),
+                QStringLiteral("Complete a sync for this device to view its report."));
+            return;
+        }
+        const auto report = syncReports_.value(key);
+        QDialog dialog(this);
+        dialog.setWindowTitle(QStringLiteral("USB Compatibility Report"));
+        dialog.resize(760, 480);
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *details = new QPlainTextEdit(&dialog);
+        details->setReadOnly(true);
+        QString summary = QStringLiteral("Copied: %1 | Unchanged: %2 | Removed: %3 | Skipped: %4 | Errors: %5")
+            .arg(report.copied).arg(report.unchanged).arg(report.removed).arg(report.skipped).arg(report.errors);
+        if (report.cancelled) summary += QStringLiteral("\nSync cancelled.");
+        if (!report.fatalError.isEmpty()) summary += QStringLiteral("\n") + report.fatalError;
+        details->setPlainText(summary + QStringLiteral("\n\n") + report.notices.join(QLatin1Char('\n')));
+        layout->addWidget(details);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        auto *exportCsv = buttons->addButton(QStringLiteral("Export CSV"), QDialogButtonBox::ActionRole);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(exportCsv, &QPushButton::clicked, &dialog, [&] {
+            const QString path = QFileDialog::getSaveFileName(&dialog, QStringLiteral("Export Compatibility Report"),
+                QStringLiteral("compatibility-report.csv"), QStringLiteral("CSV files (*.csv)"));
+            if (path.isEmpty()) return;
+            QFile file(path);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                QMessageBox::warning(&dialog, QStringLiteral("Export"), file.errorString());
+                return;
+            }
+            const auto quote = [](QString value) {
+                if (!value.isEmpty() && QStringLiteral("=+-@\\t\\r").contains(value.front())) value.prepend(QLatin1Char('\''));
+                value.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+                return QStringLiteral("\"") + value + QStringLiteral("\"");
+            };
+            QByteArray csv("Title,Source,Destination,Status,Reason\r\n");
+            for (const auto &item : report.items) {
+                csv += (QStringList{quote(item.title), quote(item.sourcePath), quote(item.relativePath),
+                    quote(syncStatusText(item.status)), quote(item.message)}.join(QLatin1Char(',')) + QStringLiteral("\r\n")).toUtf8();
+            }
+            if (file.write(csv) != csv.size() || !file.flush())
+                QMessageBox::warning(&dialog, QStringLiteral("Export"), file.errorString());
+        });
+        layout->addWidget(buttons);
+        dialog.exec();
+    });
     syncButtons->addWidget(start);
     syncButtons->addWidget(cancel);
     syncButtons->addWidget(load);
     syncButtons->addWidget(setup);
+    syncButtons->addWidget(compatibility);
     syncLayout->addLayout(syncButtons);
 
     tabs->addTab(playPage, QStringLiteral("Now Playing"));
