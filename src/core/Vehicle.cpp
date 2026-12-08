@@ -621,7 +621,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
             plan.artwork.append(art);
         }
         const bool samePath = prior.relativePath.compare(slot.newPath, Qt::CaseInsensitive) == 0;
-        const bool needsOptimization = simplifyMp3 && QFileInfo(slot.newPath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0 && revisions.value(slot.libraryKey) < 1;
+        const bool needsOptimization = plan.simplifyMp3Tags && QFileInfo(slot.newPath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0 && prior.metadataRevision < 2;
         const bool stay = samePath && prior.sizeBytes == slot.sizeBytes && prior.sourceMtime == slot.sourceMtime
             && prior.compressionKbps == plan.compressionKbps && !needsOptimization;
         if (!prior.relativePath.isEmpty() && !samePath) {
@@ -662,7 +662,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
     plan.bytesToCopy = bytes;
     plan.relationshipFile = profile.hideRelationship ? QStringLiteral(".LMPSync.xml") : QStringLiteral("WMPInfo.xml");
     plan.orderDirectories = profile.sortForPlayback;
-    plan.simplifyMp3Tags = simplifyMp3;
+    plan.simplifyMp3Tags = true;
 
     if (dropped > 0) {
         plan.notices.append(QStringLiteral(
