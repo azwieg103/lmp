@@ -27,6 +27,8 @@
 #include <algorithm>
 #include <mpegfile.h>
 #include <id3v2tag.h>
+#include <privateframe.h>
+#include <QtEndian>
 #include <tpropertymap.h>
 
 namespace lmp {
@@ -190,6 +192,37 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
     }
     out.close();
     if (simplifyMp3Tags && QFileInfo(destination).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) {
+        // Measure the actual synchronized audio, not the original before encoding.
+        QTemporaryFile samples;
+        quint32 peak = 0;
+        bool measured = false;
+        if (samples.open()) {
+            samples.close();
+            if (runEncoder(QStringLiteral("/usr/bin/gst-launch-1.0"),
+                {QStringLiteral("-q"), QStringLiteral("uridecodebin"),
+                 QStringLiteral("uri=") + QUrl::fromLocalFile(temporary).toString(QUrl::FullyEncoded),
+                 QStringLiteral("!"), QStringLiteral("audioconvert"), QStringLiteral("!"),
+                 QStringLiteral("audio/x-raw,format=S16LE,layout=interleaved"), QStringLiteral("!"),
+                 QStringLiteral("filesink"), QStringLiteral("location=") + samples.fileName()}, cancel, nullptr)) {
+                QFile pcm(samples.fileName());
+                if (pcm.open(QIODevice::ReadOnly)) {
+                    while (!pcm.atEnd() && !cancelled(cancel)) {
+                        const QByteArray data = pcm.read(256 * 1024);
+                        if (data.isEmpty()) break;
+                        for (qsizetype i = 0; i + 1 < data.size(); i += 2) {
+                            const qint32 sample = qFromLittleEndian<qint16>(data.constData() + i);
+                            peak = qMax(peak, quint32(qAbs(sample)));
+                        }
+                    }
+                    measured = pcm.size() > 0 && pcm.error() == QFile::NoError && pcm.atEnd();
+                }
+            }
+        }
+        if (cancelled(cancel)) {
+            QFile::remove(temporary);
+            if (error) *error = QStringLiteral("Sync cancelled.");
+            return false;
+        }
         bool ok = false;
         {
             const QByteArray name = QFile::encodeName(temporary);
@@ -210,6 +243,14 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                 }
                 file.strip(TagLib::MPEG::File::AllTags);
                 file.setProperties(basic);
+                if (measured) {
+                    auto *frame = new TagLib::ID3v2::PrivateFrame;
+                    frame->setOwner("PeakValue");
+                    char payload[4];
+                    qToLittleEndian<quint32>(peak, payload);
+                    frame->setData(TagLib::ByteVector(payload, 4));
+                    file.ID3v2Tag(true)->addFrame(frame);
+                }
                 ok = file.save(TagLib::MPEG::File::ID3v2, TagLib::File::StripOthers, TagLib::ID3v2::v3);
             }
         }
