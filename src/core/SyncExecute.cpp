@@ -671,12 +671,18 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             sourceBytes += track.sizeBytes;
             deviceBytes += QFileInfo(full).size();
         }
-        report.notices.append(QStringLiteral("Buick sync: %1 copied, %2 unchanged, %3 skipped, %4 errors. Music source bytes: %5; device bytes: %6; net savings: %7.")
+        report.notices.append(QStringLiteral("USB compatibility report: %1 copied, %2 unchanged, %3 skipped, %4 errors. Music source bytes: %5; device bytes: %6; net savings: %7.")
             .arg(report.copied).arg(report.unchanged).arg(report.skipped).arg(report.errors)
             .arg(sourceBytes).arg(deviceBytes).arg(sourceBytes - deviceBytes));
         if (!plan.filesystemNotice.isEmpty()) report.notices.append(plan.filesystemNotice);
     }
     report.notices.append(plan.notices);
+    for (const auto &item : report.items) {
+        if (item.status == SyncStatus::Copied || item.status == SyncStatus::Unchanged || item.status == SyncStatus::Removed) continue;
+        report.notices.append(QStringLiteral("%1 — %2: %3")
+            .arg(item.title.isEmpty() ? item.relativePath : item.title,
+                 syncStatusText(item.status), item.message));
+    }
     if (!report.cancelled && report.fatalError.isEmpty()) completed = total;
     emitProgress(report.cancelled ? QStringLiteral("Cancelled") : QStringLiteral("Done"), QString());
     return report;
