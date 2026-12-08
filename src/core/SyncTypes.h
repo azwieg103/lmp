@@ -80,7 +80,7 @@ struct VehicleProfile {
 };
 
 struct SyncOptions {
-    int compressionKbps = 0;
+    int compressionKbps = -1; // Unspecified: use profile default; zero explicitly preserves quality.
     qint64 maxFileBytes = 0;
     qint64 capacityBytes = 0;
     qint64 unmanagedBytes = 0;
