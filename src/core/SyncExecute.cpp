@@ -28,7 +28,6 @@
 #include <mpegfile.h>
 #include <id3v2tag.h>
 #include <privateframe.h>
-#include <QtEndian>
 #include <tpropertymap.h>
 
 namespace lmp {
@@ -192,41 +191,20 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
     }
     out.close();
     if (simplifyMp3Tags && QFileInfo(destination).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) {
-        // Measure the actual synchronized audio, not the original before encoding.
-        QTemporaryFile samples;
-        quint32 peak = 0;
-        quint64 amplitudeSum = 0;
-        quint64 sampleCount = 0;
-        bool measured = false;
-        if (samples.open()) {
-            samples.close();
-            if (runEncoder(QStringLiteral("/usr/bin/gst-launch-1.0"),
-                {QStringLiteral("-q"), QStringLiteral("uridecodebin"),
-                 QStringLiteral("uri=") + QUrl::fromLocalFile(temporary).toString(QUrl::FullyEncoded),
-                 QStringLiteral("!"), QStringLiteral("audioconvert"), QStringLiteral("!"),
-                 QStringLiteral("audio/x-raw,format=S16LE,layout=interleaved"), QStringLiteral("!"),
-                 QStringLiteral("filesink"), QStringLiteral("location=") + samples.fileName()}, cancel, nullptr)) {
-                QFile pcm(samples.fileName());
-                if (pcm.open(QIODevice::ReadOnly)) {
-                    while (!pcm.atEnd() && !cancelled(cancel)) {
-                        const QByteArray data = pcm.read(256 * 1024);
-                        if (data.isEmpty()) break;
-                        for (qsizetype i = 0; i + 1 < data.size(); i += 2) {
-                            const qint32 sample = qFromLittleEndian<qint16>(data.constData() + i);
-                            const quint32 amplitude = quint32(qAbs(sample));
-                            peak = qMax(peak, amplitude);
-                            amplitudeSum += amplitude;
-                            ++sampleCount;
-                        }
-                    }
-                    measured = sampleCount > 0 && pcm.error() == QFile::NoError && pcm.atEnd();
+        // Preserve existing Windows level frames only when the audio bytes
+        // have not been re-encoded. Do not invent proprietary level values.
+        TagLib::ByteVector peakPayload, averagePayload;
+        if (input == source && mp3) {
+            const QByteArray sourceName = QFile::encodeName(source);
+            TagLib::MPEG::File originalFile(sourceName.constData(), false);
+            if (auto *tag = originalFile.ID3v2Tag(false)) {
+                for (auto *frame : tag->frameList("PRIV")) {
+                    auto *priv = dynamic_cast<TagLib::ID3v2::PrivateFrame *>(frame);
+                    if (!priv || priv->data().size() != 4) continue;
+                    if (priv->owner() == "PeakValue") peakPayload = priv->data();
+                    if (priv->owner() == "AverageLevel") averagePayload = priv->data();
                 }
             }
-        }
-        if (cancelled(cancel)) {
-            QFile::remove(temporary);
-            if (error) *error = QStringLiteral("Sync cancelled.");
-            return false;
         }
         bool ok = false;
         {
@@ -248,22 +226,15 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                 }
                 file.strip(TagLib::MPEG::File::AllTags);
                 file.setProperties(basic);
-                if (measured) {
+                const auto preserveLevel = [&](const char *owner, const TagLib::ByteVector &payload) {
+                    if (payload.size() != 4) return;
                     auto *frame = new TagLib::ID3v2::PrivateFrame;
-                    frame->setOwner("PeakValue");
-                    char payload[4];
-                    qToLittleEndian<quint32>(peak, payload);
-                    frame->setData(TagLib::ByteVector(payload, 4));
+                    frame->setOwner(owner);
+                    frame->setData(payload);
                     file.ID3v2Tag(true)->addFrame(frame);
-                    // Mean absolute PCM amplitude, rounded to the nearest integer.
-                    // WMP's proprietary averaging algorithm is not established.
-                    const quint32 average = quint32((amplitudeSum + sampleCount / 2) / sampleCount);
-                    auto *averageFrame = new TagLib::ID3v2::PrivateFrame;
-                    averageFrame->setOwner("AverageLevel");
-                    qToLittleEndian<quint32>(average, payload);
-                    averageFrame->setData(TagLib::ByteVector(payload, 4));
-                    file.ID3v2Tag(true)->addFrame(averageFrame);
-                }
+                };
+                preserveLevel("PeakValue", peakPayload);
+                preserveLevel("AverageLevel", averagePayload);
                 ok = file.save(TagLib::MPEG::File::ID3v2, TagLib::File::StripOthers, TagLib::ID3v2::v3);
             }
         }
@@ -502,7 +473,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 track.sizeBytes = QFileInfo(copy.sourcePath).size();
                 track.sourceMtime = copy.sourceMtime;
                 track.compressionKbps = plan.compressionKbps;
-                if (plan.simplifyMp3Tags && QFileInfo(copy.relativePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 3;
+                if (plan.simplifyMp3Tags && QFileInfo(copy.relativePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 4;
                 track.playlistName = copy.playlistName;
                 track.title = copy.title;
                 saved.insert(track.libraryKey, track);
