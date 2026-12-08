@@ -195,6 +195,8 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
         // Measure the actual synchronized audio, not the original before encoding.
         QTemporaryFile samples;
         quint32 peak = 0;
+        quint64 amplitudeSum = 0;
+        quint64 sampleCount = 0;
         bool measured = false;
         if (samples.open()) {
             samples.close();
@@ -211,10 +213,13 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                         if (data.isEmpty()) break;
                         for (qsizetype i = 0; i + 1 < data.size(); i += 2) {
                             const qint32 sample = qFromLittleEndian<qint16>(data.constData() + i);
-                            peak = qMax(peak, quint32(qAbs(sample)));
+                            const quint32 amplitude = quint32(qAbs(sample));
+                            peak = qMax(peak, amplitude);
+                            amplitudeSum += amplitude;
+                            ++sampleCount;
                         }
                     }
-                    measured = pcm.size() > 0 && pcm.error() == QFile::NoError && pcm.atEnd();
+                    measured = sampleCount > 0 && pcm.error() == QFile::NoError && pcm.atEnd();
                 }
             }
         }
@@ -250,6 +255,14 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                     qToLittleEndian<quint32>(peak, payload);
                     frame->setData(TagLib::ByteVector(payload, 4));
                     file.ID3v2Tag(true)->addFrame(frame);
+                    // Mean absolute PCM amplitude, rounded to the nearest integer.
+                    // WMP's proprietary averaging algorithm is not established.
+                    const quint32 average = quint32((amplitudeSum + sampleCount / 2) / sampleCount);
+                    auto *averageFrame = new TagLib::ID3v2::PrivateFrame;
+                    averageFrame->setOwner("AverageLevel");
+                    qToLittleEndian<quint32>(average, payload);
+                    averageFrame->setData(TagLib::ByteVector(payload, 4));
+                    file.ID3v2Tag(true)->addFrame(averageFrame);
                 }
                 ok = file.save(TagLib::MPEG::File::ID3v2, TagLib::File::StripOthers, TagLib::ID3v2::v3);
             }
