@@ -85,6 +85,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
 {
     SyncPlan plan;
     plan.baseline = manifest;
+    plan.simplifyMp3Tags = true;
     plan.maxFileBytes = options.maxFileBytes;
     plan.blockedRelativePaths = options.blockedRelativePaths;
     plan.compressionKbps = options.vehicle.enabled && options.vehicle.buickModelYear == 2013 ? 128 : options.compressionKbps;
@@ -217,7 +218,8 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
             && found->relativePath.compare(relative, Qt::CaseInsensitive) == 0;
         const bool sameContent = found != previous.cend() && found->sizeBytes == track.sizeBytes
             && found->sourceMtime == track.sourceMtime
-            && found->compressionKbps == plan.compressionKbps;
+            && found->compressionKbps == plan.compressionKbps
+            && (QFileInfo(relative).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) != 0 || found->metadataRevision >= 2);
         if (found != previous.cend() && samePath && sameContent) {
             SyncItemResult item;
             item.libraryKey = track.libraryKey;
