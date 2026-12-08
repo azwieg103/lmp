@@ -437,12 +437,14 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
     QHash<QString, int> priority;
     for (int i = 0; i < plan.selectionOrder.size(); ++i) priority.insert(plan.selectionOrder.at(i), i);
     for (auto &slot : items) slot.originalIndex = priority.value(slot.libraryKey, slot.originalIndex);
+    QHash<QString, QString> exclusionReasons;
     int unsupported = 0;
     if (simplifyMp3) {
         const QSet<QString> supported = {QStringLiteral("mp3"), QStringLiteral("wma"), QStringLiteral("aac"), QStringLiteral("m4a"), QStringLiteral("aif"), QStringLiteral("aiff")};
         for (auto &slot : items) {
             if (!supported.contains(QFileInfo(slot.newPath).suffix().toLower())) {
                 slot.drop = true;
+                exclusionReasons.insert(slot.libraryKey, QStringLiteral("Unsupported audio format"));
                 ++unsupported;
             }
         }
@@ -470,7 +472,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
                 }
                 if (source.error() != QFile::NoError) continue;
                 const auto digest = hash.result();
-                if (hashes.contains(digest)) { items[i].drop = true; ++duplicates; }
+                if (hashes.contains(digest)) { items[i].drop = true; exclusionReasons.insert(items[i].libraryKey, QStringLiteral("Byte-identical duplicate")); ++duplicates; }
                 else hashes.insert(digest);
             }
         }
@@ -584,7 +586,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
             writeOrder.append(i);
             continue;
         }
-        ++dropped;
+        if (!exclusionReasons.contains(slot.libraryKey)) ++dropped;
         if (slot.onDevice) {
             addRemoval(plan, removing, slot.libraryKey, slot.oldPath, slot.title);
         }
@@ -597,7 +599,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
         item.sizeBytes = slot.sizeBytes;
         item.sourceMtime = slot.sourceMtime;
         item.status = SyncStatus::ExceedsVehicleLimit;
-        item.message = syncStatusText(SyncStatus::ExceedsVehicleLimit);
+        item.message = exclusionReasons.value(slot.libraryKey, syncStatusText(SyncStatus::ExceedsVehicleLimit));
         plan.skipped.append(item);
     }
     if (profile.sortForPlayback) {
