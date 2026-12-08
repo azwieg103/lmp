@@ -321,7 +321,8 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
             }
         }
         int compression = 0;
-        if (!match && !ambiguous && plan.compressionKbps > 0) {
+        bool metadataMatch = false;
+        if (!match && !ambiguous && plan.simplifyMp3Tags) {
             const auto *candidate = expected.value(relative.toLower());
             if (candidate && !knownKeys.contains(candidate->libraryKey) && candidate->durationMs > 0
                 && !candidate->title.isEmpty() && !candidate->album.isEmpty() && !candidate->artist.isEmpty()) {
@@ -329,11 +330,12 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
                 const auto same = [](const QString &a, const QString &b) {
                     return a.simplified().compare(b.simplified(), Qt::CaseInsensitive) == 0;
                 };
-                if (tags.ok && qAbs(tags.bitrate - plan.compressionKbps) <= 5 && qAbs(tags.durationMs - candidate->durationMs) <= 150
+                if (tags.ok && (plan.compressionKbps <= 0 || tags.bitrate <= plan.compressionKbps + 5) && qAbs(tags.durationMs - candidate->durationMs) <= 150
                     && same(tags.title, candidate->title) && same(tags.artist, candidate->artist)
                     && same(tags.album, candidate->album) && tags.trackNumber == candidate->trackNumber) {
                     match = candidate;
                     compression = plan.compressionKbps;
+                    metadataMatch = true;
                 }
             }
         }
@@ -346,7 +348,7 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
         entry.title = match->title;
         entry.compressionKbps = compression;
         // Re-verify the bytes against the source before a future sync trusts a metadata-only match.
-        if (compression) entry.sourceMtime = 0;
+        if (metadataMatch) entry.sourceMtime = 0;
         backup.tracks.append(entry);
         knownKeys.insert(entry.libraryKey);
     }
