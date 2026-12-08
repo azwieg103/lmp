@@ -6,6 +6,8 @@
 #include "TagReader.h"
 
 #include <QDir>
+#include <QFile>
+#include <QCryptographicHash>
 #include <QFileInfo>
 #include <QHash>
 #include <QRandomGenerator>
@@ -131,6 +133,35 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
         unique.append(track);
     }
 
+    // Deduplicate exact source bytes before applying the capacity budget.
+    QHash<qint64, int> sizeCounts;
+    for (const auto &track : unique) ++sizeCounts[track.sizeBytes];
+    QHash<QByteArray, QString> canonicalKeys;
+    QHash<QString, QString> aliases;
+    QList<TrackMeta> distinct;
+    for (const auto &track : unique) {
+        if (track.sizeBytes > 0 && sizeCounts.value(track.sizeBytes) > 1) {
+            QFile source(track.sourcePath);
+            if (source.open(QIODevice::ReadOnly)) {
+                QCryptographicHash hash(QCryptographicHash::Sha256);
+                if (hash.addData(&source)) {
+                    const auto digest = hash.result();
+                    if (canonicalKeys.contains(digest)) {
+                        aliases.insert(track.libraryKey, canonicalKeys.value(digest));
+                        continue;
+                    }
+                    canonicalKeys.insert(digest, track.libraryKey);
+                }
+            }
+        }
+        distinct.append(track);
+    }
+    unique = distinct;
+    for (auto &keys : membership)
+        for (auto &key : keys) key = aliases.value(key, key);
+    if (!aliases.isEmpty())
+        plan.notices.append(QStringLiteral("Skipped %1 byte-identical duplicate tracks.").arg(aliases.size()));
+
     const qint64 unmanaged = options.unmanagedBytes > 0 ? options.unmanagedBytes : 0;
     qint64 sum = unmanaged;
     bool overflow = false;
@@ -185,6 +216,9 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     for (const TrackMeta &track : namingOrder) {
         plan.selectionOrder.append(track.libraryKey);
         TrackMeta destination = track;
+        destination.artist = destination.artist.normalized(QString::NormalizationForm_C).simplified();
+        destination.albumArtist = destination.albumArtist.normalized(QString::NormalizationForm_C).simplified();
+        destination.album = destination.album.normalized(QString::NormalizationForm_C).simplified();
         if (plan.compressionKbps > 0) destination.extension = QStringLiteral("mp3");
         const QString relative = assignTrackRelativePath(destination, usedLower);
         pathByKey.insert(track.libraryKey, relative);
