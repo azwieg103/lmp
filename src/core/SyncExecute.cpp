@@ -92,7 +92,7 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
             if (!encoded.open()) { if (error) *error = encoded.errorString(); return false; }
             encoded.close();
             QTemporaryFile pcm;
-            QStringList args = {QStringLiteral("--silent"), QStringLiteral("--cbr"), QStringLiteral("-b"),
+            QStringList args = {QStringLiteral("--silent"), QStringLiteral("--cbr"), QStringLiteral("-m"), QStringLiteral("j"), QStringLiteral("--resample"), QStringLiteral("44.1"), QStringLiteral("-b"),
                                 QString::number(compressionKbps)};
             if (mp3) {
                 args.append(QStringLiteral("--mp3input"));
@@ -193,7 +193,7 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
         bool ok = false;
         {
             const QByteArray name = QFile::encodeName(temporary);
-            TagLib::MPEG::File file(name.constData(), false);
+            TagLib::MPEG::File file(name.constData(), true);
             if (file.isValid()) {
                 const auto original = file.properties();
                 TagLib::PropertyMap basic;
@@ -204,6 +204,10 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                         if (!value.isEmpty()) basic.replace(key, TagLib::String(value.toUtf8().constData(), TagLib::String::UTF8));
                     }
                 }
+                if (file.audioProperties()) {
+                    const auto duration = QByteArray::number(file.audioProperties()->lengthInMilliseconds());
+                    basic.replace("LENGTH", TagLib::String(duration.constData(), TagLib::String::Latin1));
+                }
                 file.strip(TagLib::MPEG::File::AllTags);
                 file.setProperties(basic);
                 ok = file.save(TagLib::MPEG::File::ID3v2, TagLib::File::StripOthers, TagLib::ID3v2::v3);
@@ -211,7 +215,7 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
         }
         if (!ok) {
             QFile::remove(temporary);
-            if (error) *error = QStringLiteral("Could not optimize MP3 metadata for the vehicle.");
+            if (error) *error = QStringLiteral("Could not optimize synchronized MP3 metadata.");
             return false;
         }
     }
@@ -444,7 +448,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 track.sizeBytes = QFileInfo(copy.sourcePath).size();
                 track.sourceMtime = copy.sourceMtime;
                 track.compressionKbps = plan.compressionKbps;
-                if (plan.simplifyMp3Tags && QFileInfo(copy.relativePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 1;
+                if (plan.simplifyMp3Tags && QFileInfo(copy.relativePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 2;
                 track.playlistName = copy.playlistName;
                 track.title = copy.title;
                 saved.insert(track.libraryKey, track);
