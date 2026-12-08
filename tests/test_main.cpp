@@ -1395,7 +1395,7 @@ private slots:
         for (const QString &path : {first, second, third}) {
             QFile file(path);
             QVERIFY(file.open(QIODevice::WriteOnly));
-            file.write("audio");
+            file.write(QFileInfo(path).baseName().toUtf8() + "udio");
         }
 
         lmp::Database db;
