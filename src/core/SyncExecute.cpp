@@ -25,6 +25,9 @@
 #include <cstdio>
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <QtEndian>
 #include <mpegfile.h>
 #include <id3v2tag.h>
 #include <privateframe.h>
@@ -58,6 +61,46 @@ bool runEncoder(const QString &program, const QStringList &arguments, std::atomi
     if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) return true;
     if (error) *error = QStringLiteral("%1 failed: %2").arg(program, QString::fromLocal8Bit(process.readAllStandardError()));
     return false;
+}
+
+// Measure decoded output without modifying audio. Microsoft PRIV level
+// algorithms are not established; keep measured values in named TXXX tags.
+bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
+                         double &peak, double &rms)
+{
+    QTemporaryFile raw;
+    if (!raw.open()) return false;
+    raw.close();
+    if (!runEncoder(QStringLiteral("/usr/bin/gst-launch-1.0"),
+        {QStringLiteral("-q"), QStringLiteral("uridecodebin"),
+         QStringLiteral("uri=") + QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded),
+         QStringLiteral("!"), QStringLiteral("audioconvert"), QStringLiteral("!"),
+         QStringLiteral("audio/x-raw,format=F32LE,layout=interleaved"),
+         QStringLiteral("!"), QStringLiteral("filesink"),
+         QStringLiteral("location=") + raw.fileName()}, cancel, nullptr)) return false;
+    QFile pcm(raw.fileName());
+    if (!pcm.open(QIODevice::ReadOnly)) return false;
+    double squares = 0;
+    quint64 count = 0;
+    peak = 0;
+    while (!pcm.atEnd()) {
+        if (cancelled(cancel)) return false;
+        const QByteArray chunk = pcm.read(65536);
+        if (chunk.isEmpty() || chunk.size() % 4 != 0) return false;
+        for (qsizetype i = 0; i < chunk.size(); i += 4) {
+            const quint32 bits = qFromLittleEndian<quint32>(chunk.constData() + i);
+            float sample;
+            std::memcpy(&sample, &bits, sizeof(sample));
+            if (!std::isfinite(sample)) return false;
+            const double value = sample;
+            peak = std::max(peak, std::abs(value));
+            squares += value * value;
+            ++count;
+        }
+    }
+    if (!count) return false;
+    rms = std::sqrt(squares / double(count));
+    return true;
 }
 
 bool canStageMedia(const QString &directory, qint64 bytes, qint64 reservedBytes)
@@ -224,6 +267,15 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                     const auto duration = QByteArray::number(file.audioProperties()->lengthInMilliseconds());
                     basic.replace("LENGTH", TagLib::String(duration.constData(), TagLib::String::Latin1));
                 }
+                double peak = 0, rms = 0;
+                if ((peakPayload.size() != 4 || averagePayload.size() != 4) &&
+                    measureOutputLevels(temporary, cancel, peak, rms)) {
+                    const auto putLevel = [&](const char *key, double value) {
+                        basic.replace(key, TagLib::String(QByteArray::number(value, 'f', 8).constData(), TagLib::String::Latin1));
+                    };
+                    putLevel("LMP_SAMPLE_PEAK", peak);
+                    putLevel("LMP_RMS_AMPLITUDE", rms);
+                }
                 file.strip(TagLib::MPEG::File::AllTags);
                 file.setProperties(basic);
                 const auto preserveLevel = [&](const char *owner, const TagLib::ByteVector &payload) {
@@ -246,6 +298,11 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
             if (error) *error = QStringLiteral("Could not optimize synchronized MP3 metadata.");
             return false;
         }
+    }
+    if (cancelled(cancel)) {
+        QFile::remove(temporary);
+        if (error) *error = QStringLiteral("Sync cancelled.");
+        return false;
     }
     // The staging file lives on the same filesystem. Rename replaces the old copy atomically.
     if (std::rename(QFile::encodeName(temporary).constData(), QFile::encodeName(destination).constData()) != 0) {
