@@ -31,6 +31,7 @@
 #include <mpegfile.h>
 #include <id3v2tag.h>
 #include <privateframe.h>
+#include <textidentificationframe.h>
 #include <tpropertymap.h>
 
 namespace lmp {
@@ -72,8 +73,8 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
     if (!raw.open()) return false;
     raw.close();
     if (!runEncoder(QStringLiteral("/usr/bin/gst-launch-1.0"),
-        {QStringLiteral("-q"), QStringLiteral("uridecodebin"),
-         QStringLiteral("uri=") + QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded),
+        {QStringLiteral("-q"), QStringLiteral("filesrc"),
+         QStringLiteral("location=") + path, QStringLiteral("!"), QStringLiteral("decodebin"),
          QStringLiteral("!"), QStringLiteral("audioconvert"), QStringLiteral("!"),
          QStringLiteral("audio/x-raw,format=F32LE,layout=interleaved"),
          QStringLiteral("!"), QStringLiteral("filesink"),
@@ -268,16 +269,20 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                     basic.replace("LENGTH", TagLib::String(duration.constData(), TagLib::String::Latin1));
                 }
                 double peak = 0, rms = 0;
-                if ((peakPayload.size() != 4 || averagePayload.size() != 4) &&
-                    measureOutputLevels(temporary, cancel, peak, rms)) {
-                    const auto putLevel = [&](const char *key, double value) {
-                        basic.replace(key, TagLib::String(QByteArray::number(value, 'f', 8).constData(), TagLib::String::Latin1));
-                    };
-                    putLevel("LMP_SAMPLE_PEAK", peak);
-                    putLevel("LMP_RMS_AMPLITUDE", rms);
+                if (!measureOutputLevels(temporary, cancel, peak, rms)) {
+                    if (error) *error = QStringLiteral("Could not measure synchronized MP3 audio levels.");
+                    return false;
                 }
                 file.strip(TagLib::MPEG::File::AllTags);
                 file.setProperties(basic);
+                const auto putLevel = [&](const char *key, double value) {
+                    auto *frame = new TagLib::ID3v2::UserTextIdentificationFrame(TagLib::String::Latin1);
+                    frame->setDescription(key);
+                    frame->setText(TagLib::String(QByteArray::number(value, 'f', 8).constData(), TagLib::String::Latin1));
+                    file.ID3v2Tag(true)->addFrame(frame);
+                };
+                putLevel("LMP_SAMPLE_PEAK", peak);
+                putLevel("LMP_RMS_AMPLITUDE", rms);
                 const auto preserveLevel = [&](const char *owner, const TagLib::ByteVector &payload) {
                     if (payload.size() != 4) return;
                     auto *frame = new TagLib::ID3v2::PrivateFrame;
@@ -288,6 +293,12 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                 preserveLevel("PeakValue", peakPayload);
                 preserveLevel("AverageLevel", averagePayload);
                 ok = file.save(TagLib::MPEG::File::ID3v2, TagLib::File::StripOthers, TagLib::ID3v2::v3);
+                if (ok) {
+                    TagLib::MPEG::File check(name.constData(), false);
+                    auto *tag = check.ID3v2Tag(false);
+                    ok = tag && TagLib::ID3v2::UserTextIdentificationFrame::find(tag, "LMP_SAMPLE_PEAK")
+                             && TagLib::ID3v2::UserTextIdentificationFrame::find(tag, "LMP_RMS_AMPLITUDE");
+                }
             } else {
                 // Do not mutate files that have no readable MPEG audio frames.
                 ok = true;
@@ -533,7 +544,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 track.sizeBytes = QFileInfo(copy.sourcePath).size();
                 track.sourceMtime = copy.sourceMtime;
                 track.compressionKbps = plan.compressionKbps;
-                if (plan.simplifyMp3Tags && QFileInfo(copy.relativePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 5;
+                if (plan.simplifyMp3Tags && QFileInfo(copy.relativePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 6;
                 track.playlistName = copy.playlistName;
                 track.title = copy.title;
                 saved.insert(track.libraryKey, track);
