@@ -32,6 +32,8 @@
 #include <id3v2tag.h>
 #include <privateframe.h>
 #include <textidentificationframe.h>
+#include <QDebug>
+#include <textidentificationframe.h>
 #include <tpropertymap.h>
 
 namespace lmp {
@@ -67,7 +69,7 @@ bool runEncoder(const QString &program, const QStringList &arguments, std::atomi
 // Measure decoded output without modifying audio. legacy player PRIV level
 // algorithms are not established; keep measured values in named TXXX tags.
 bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
-                         double &peak, double &rms)
+                         double &peak, double &rms, QString *error)
 {
     QTemporaryFile raw;
     if (!raw.open()) return false;
@@ -78,7 +80,7 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
          QStringLiteral("!"), QStringLiteral("audioconvert"), QStringLiteral("!"),
          QStringLiteral("audio/x-raw,format=F32LE,layout=interleaved"),
          QStringLiteral("!"), QStringLiteral("filesink"),
-         QStringLiteral("location=") + raw.fileName()}, cancel, nullptr)) return false;
+         QStringLiteral("location=") + raw.fileName()}, cancel, error)) return false;
     QFile pcm(raw.fileName());
     if (!pcm.open(QIODevice::ReadOnly)) return false;
     double squares = 0;
@@ -269,20 +271,22 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                     basic.replace("LENGTH", TagLib::String(duration.constData(), TagLib::String::Latin1));
                 }
                 double peak = 0, rms = 0;
-                if (!measureOutputLevels(temporary, cancel, peak, rms)) {
-                    if (error) *error = QStringLiteral("Could not measure synchronized MP3 audio levels.");
-                    return false;
-                }
+                QString levelError;
+                const bool measured = measureOutputLevels(input, cancel, peak, rms, &levelError);
                 file.strip(TagLib::MPEG::File::AllTags);
                 file.setProperties(basic);
-                const auto putLevel = [&](const char *key, double value) {
-                    auto *frame = new TagLib::ID3v2::UserTextIdentificationFrame(TagLib::String::Latin1);
-                    frame->setDescription(key);
-                    frame->setText(TagLib::String(QByteArray::number(value, 'f', 8).constData(), TagLib::String::Latin1));
-                    file.ID3v2Tag(true)->addFrame(frame);
-                };
-                putLevel("LMP_SAMPLE_PEAK", peak);
-                putLevel("LMP_RMS_AMPLITUDE", rms);
+                if (measured) {
+                    const auto putLevel = [&](const char *key, double value) {
+                        auto *frame = new TagLib::ID3v2::UserTextIdentificationFrame(TagLib::String::UTF8);
+                        frame->setDescription(key);
+                        frame->setText(TagLib::String(QByteArray::number(value, 'f', 8).constData(), TagLib::String::Latin1));
+                        file.ID3v2Tag(true)->addFrame(frame);
+                    };
+                    putLevel("LMP_SAMPLE_PEAK", peak);
+                    putLevel("LMP_RMS_AMPLITUDE", rms);
+                } else {
+                    qWarning() << "USB audio level analysis failed:" << source << levelError;
+                }
                 const auto preserveLevel = [&](const char *owner, const TagLib::ByteVector &payload) {
                     if (payload.size() != 4) return;
                     auto *frame = new TagLib::ID3v2::PrivateFrame;
