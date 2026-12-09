@@ -63,7 +63,7 @@ bool runEncoder(const QString &program, const QStringList &arguments, std::atomi
     return false;
 }
 
-// Measure decoded output without modifying audio. Microsoft PRIV level
+// Measure decoded output without modifying audio. legacy player PRIV level
 // algorithms are not established; keep measured values in named TXXX tags.
 bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
                          double &peak, double &rms)
@@ -533,7 +533,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 track.sizeBytes = QFileInfo(copy.sourcePath).size();
                 track.sourceMtime = copy.sourceMtime;
                 track.compressionKbps = plan.compressionKbps;
-                if (plan.simplifyMp3Tags && QFileInfo(copy.relativePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 4;
+                if (plan.simplifyMp3Tags && QFileInfo(copy.relativePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 5;
                 track.playlistName = copy.playlistName;
                 track.title = copy.title;
                 saved.insert(track.libraryKey, track);
