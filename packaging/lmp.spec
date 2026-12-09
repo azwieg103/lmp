@@ -19,6 +19,7 @@ BuildRequires:  lame
 BuildRequires:  gstreamer1-plugins-base
 BuildRequires:  gstreamer1-plugins-good
 
+Requires(pre):  procps-ng
 Requires:       epel-release
 Requires:       libdav1d
 Requires:       lame
@@ -70,6 +71,18 @@ cd build && QT_QPA_PLATFORM=offscreen ctest --output-on-failure
 DESTDIR=%{buildroot} cmake --install build
 desktop-file-validate %{buildroot}%{_datadir}/applications/lmp.desktop
 
+%pre
+# Stop old application instances before replacing the executable.
+# Match the exact process name across all logged-in users.
+if [ "$1" -gt 1 ]; then
+    /usr/bin/pkill -TERM -x lmp || :
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        /usr/bin/pgrep -x lmp >/dev/null || break
+        sleep 1
+    done
+    /usr/bin/pkill -KILL -x lmp || :
+fi
+
 %post
 touch --no-create %{_datadir}/icons/hicolor || :
 gtk-update-icon-cache -q %{_datadir}/icons/hicolor || :
@@ -105,6 +118,9 @@ update-desktop-database %{_datadir}/applications || :
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Wed Dec 09 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.29-1
+- Stop all running LMP instances before RPM upgrades.
+
 * Sun Dec 06 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.24-1
 - Reserve 1% of device capacity, capped at 1 GB, and enforce it before staging sync writes.
 
