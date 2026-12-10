@@ -202,8 +202,16 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     }
 
     QSet<QString> usedLower;
+    QSet<QString> ownedPaths;
+    for (const auto &entry : manifest.tracks) ownedPaths.insert(QDir::cleanPath(entry.relativePath).toLower());
+    for (const auto &entry : manifest.playlists) ownedPaths.insert(QDir::cleanPath(entry.relativePath).toLower());
+    plan.blockedRelativePaths.clear();
     for (const QString &blocked : options.blockedRelativePaths) {
-        usedLower.insert(QDir::cleanPath(blocked).toLower());
+        const auto key = QDir::cleanPath(blocked).toLower();
+        if (!ownedPaths.contains(key)) {
+            usedLower.insert(key);
+            plan.blockedRelativePaths.append(blocked);
+        }
     }
 
     QList<TrackMeta> namingOrder = selected;
