@@ -10,6 +10,8 @@
 #include "TagReader.h"
 
 #include <gst/pbutils/pbutils.h>
+#include <gst/app/gstappsink.h>
+#include <QElapsedTimer>
 
 #include <QDir>
 #include <QDirIterator>
@@ -33,7 +35,6 @@
 #include <privateframe.h>
 #include <textidentificationframe.h>
 #include <QDebug>
-#include <textidentificationframe.h>
 #include <tpropertymap.h>
 
 namespace lmp {
@@ -71,37 +72,84 @@ bool runEncoder(const QString &program, const QStringList &arguments, std::atomi
 bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
                          double &peak, double &rms, QString *error)
 {
-    QTemporaryFile raw;
-    if (!raw.open()) return false;
-    raw.close();
-    if (!runEncoder(QStringLiteral("/usr/bin/gst-launch-1.0"),
-        {QStringLiteral("-q"), QStringLiteral("filesrc"),
-         QStringLiteral("location=") + path, QStringLiteral("!"), QStringLiteral("decodebin"),
-         QStringLiteral("!"), QStringLiteral("audioconvert"), QStringLiteral("!"),
-         QStringLiteral("audio/x-raw,format=F32LE,layout=interleaved"),
-         QStringLiteral("!"), QStringLiteral("filesink"),
-         QStringLiteral("location=") + raw.fileName()}, cancel, error)) return false;
-    QFile pcm(raw.fileName());
-    if (!pcm.open(QIODevice::ReadOnly)) return false;
+    gst_init(nullptr, nullptr);
+    GstElement *pipeline = gst_pipeline_new(nullptr);
+    GstElement *source = gst_element_factory_make("uridecodebin", nullptr);
+    GstElement *convert = gst_element_factory_make("audioconvert", nullptr);
+    GstElement *sink = gst_element_factory_make("appsink", nullptr);
+    if (!pipeline || !source || !convert || !sink) {
+        for (auto *element : {pipeline, source, convert, sink})
+            if (element) gst_object_unref(element);
+        if (error) *error = QStringLiteral("Audio analysis elements unavailable.");
+        return false;
+    }
+    const QByteArray uri = QUrl::fromLocalFile(path).toEncoded();
+    g_object_set(source, "uri", uri.constData(), nullptr);
+    GstCaps *caps = gst_caps_from_string("audio/x-raw,format=F32LE,layout=interleaved");
+    g_object_set(sink, "caps", caps, "sync", FALSE, "max-buffers", 8u, "drop", FALSE, nullptr);
+    gst_caps_unref(caps);
+    gst_bin_add_many(GST_BIN(pipeline), source, convert, sink, nullptr);
+    g_signal_connect(source, "pad-added", G_CALLBACK(+[](GstElement *, GstPad *pad, gpointer data) {
+        GstCaps *caps = gst_pad_get_current_caps(pad);
+        if (!caps) caps = gst_pad_query_caps(pad, nullptr);
+        if (caps && gst_caps_get_size(caps) && !gst_caps_is_any(caps) &&
+            g_str_has_prefix(gst_structure_get_name(gst_caps_get_structure(caps, 0)), "audio/")) {
+            GstPad *target = gst_element_get_static_pad(GST_ELEMENT(data), "sink");
+            if (!gst_pad_is_linked(target)) gst_pad_link(pad, target);
+            gst_object_unref(target);
+        }
+        if (caps) gst_caps_unref(caps);
+    }), convert);
+    GstBus *bus = gst_element_get_bus(pipeline);
+    bool ok = gst_element_link(convert, sink) &&
+        gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
     double squares = 0;
     quint64 count = 0;
     peak = 0;
-    while (!pcm.atEnd()) {
-        if (cancelled(cancel)) return false;
-        const QByteArray chunk = pcm.read(65536);
-        if (chunk.isEmpty() || chunk.size() % 4 != 0) return false;
-        for (qsizetype i = 0; i < chunk.size(); i += 4) {
-            const quint32 bits = qFromLittleEndian<quint32>(chunk.constData() + i);
-            float sample;
-            std::memcpy(&sample, &bits, sizeof(sample));
-            if (!std::isfinite(sample)) return false;
-            const double value = sample;
-            peak = std::max(peak, std::abs(value));
-            squares += value * value;
-            ++count;
+    QElapsedTimer idle;
+    idle.start();
+    while (ok && !cancelled(cancel)) {
+        GstSample *sample = gst_app_sink_try_pull_sample(GST_APP_SINK(sink), 100 * GST_MSECOND);
+        if (sample) {
+            idle.restart();
+            GstMapInfo map;
+            GstBuffer *buffer = gst_sample_get_buffer(sample);
+            if (!buffer || !gst_buffer_map(buffer, &map, GST_MAP_READ)) {
+                ok = false;
+            } else {
+                if (map.size % 4 != 0) ok = false;
+                for (gsize i = 0; ok && i < map.size; i += 4) {
+                    const quint32 bits = qFromLittleEndian<quint32>(map.data + i);
+                    float value;
+                    std::memcpy(&value, &bits, sizeof(value));
+                    if (!std::isfinite(value)) { ok = false; break; }
+                    peak = std::max(peak, std::abs(double(value)));
+                    squares += double(value) * value;
+                    ++count;
+                }
+                gst_buffer_unmap(buffer, &map);
+            }
+            gst_sample_unref(sample);
+        }
+        GstMessage *message = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR);
+        if (message) {
+            GError *detail = nullptr;
+            gst_message_parse_error(message, &detail, nullptr);
+            if (error && detail) *error = QString::fromUtf8(detail->message);
+            if (detail) g_error_free(detail);
+            gst_message_unref(message);
+            ok = false;
+        }
+        if (!sample && gst_app_sink_is_eos(GST_APP_SINK(sink))) break;
+        if (idle.elapsed() > 15000) {
+            if (error) *error = QStringLiteral("Audio analysis timed out.");
+            ok = false;
         }
     }
-    if (!count) return false;
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(bus);
+    gst_object_unref(pipeline);
+    if (!ok || !count || cancelled(cancel)) return false;
     rms = std::sqrt(squares / double(count));
     return true;
 }
@@ -237,7 +285,7 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
     }
     out.close();
     if (simplifyMp3Tags && QFileInfo(destination).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) {
-        // Preserve existing Windows level frames only when the audio bytes
+        // Preserve existing legacy level frames only when the audio bytes
         // have not been re-encoded. Do not invent proprietary level values.
         TagLib::ByteVector peakPayload, averagePayload;
         if (input == source && mp3) {
