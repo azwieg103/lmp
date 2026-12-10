@@ -257,7 +257,11 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
     QHash<QString, const TrackMeta *> expected;
     QHash<QString, const TrackMeta *> sources;
     for (const auto &track : library) sources.insert(track.libraryKey, &track);
-    SyncPlan plan = buildSyncPlan(library, {}, options);
+    SyncOptions recoveryOptions = options;
+    // Existing files are candidates for recovery, not naming collisions.
+    recoveryOptions.blockedRelativePaths.clear();
+    recoveryOptions.unmanagedBytes = 0;
+    SyncPlan plan = buildSyncPlan(library, {}, recoveryOptions);
     if (options.vehicle.enabled) plan = applyVehicleProfile(std::move(plan), options.vehicle, cancel);
     for (const auto &copy : plan.copies)
         if (const auto *source = sources.value(copy.libraryKey)) expected.insert(copy.relativePath.toLower(), source);
@@ -282,6 +286,9 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
         if (isAudioPath(path) && !knownPaths.contains(root.relativeFilePath(path).toLower()))
             deviceFiles.append(files.fileInfo());
     }
+    std::sort(deviceFiles.begin(), deviceFiles.end(), [](const QFileInfo &a, const QFileInfo &b) {
+        return a.absoluteFilePath() < b.absoluteFilePath();
+    });
     QHash<qint64, QHash<QByteArray, QList<const TrackMeta *>>> fingerprints;
     for (qsizetype i = 0; i < deviceFiles.size() && !cancelled(); ++i) {
         update(40 + int(50 * i / deviceFiles.size()),
