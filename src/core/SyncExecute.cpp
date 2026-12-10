@@ -175,12 +175,12 @@ bool canStageMedia(const QString &directory, qint64 bytes, qint64 reservedBytes)
 }
 
 bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags, int compressionKbps, qint64 maxFileBytes,
-                  qint64 reservedBytes, bool *spaceLimited)
+                  qint64 reservedBytes, bool *spaceLimited, bool reuseEncoded)
 {
     QTemporaryFile encoded;
-    QString input = source;
+    QString input = reuseEncoded ? destination : source;
     const bool mp3 = QFileInfo(source).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0;
-    if (compressionKbps > 0) {
+    if (!reuseEncoded && compressionKbps > 0) {
         const QByteArray name = QFile::encodeName(source);
         TagLib::FileRef original(name.constData(), mp3);
         if (!mp3 || (!original.isNull() && original.audioProperties() && original.audioProperties()->bitrate() > compressionKbps)) {
@@ -288,8 +288,8 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
         // Preserve existing legacy level frames only when the audio bytes
         // have not been re-encoded. Do not invent proprietary level values.
         TagLib::ByteVector peakPayload, averagePayload;
-        if (input == source && mp3) {
-            const QByteArray sourceName = QFile::encodeName(source);
+        if ((input == source && mp3) || reuseEncoded) {
+            const QByteArray sourceName = QFile::encodeName(input);
             TagLib::MPEG::File originalFile(sourceName.constData(), false);
             if (auto *tag = originalFile.ID3v2Tag(false)) {
                 for (auto *frame : tag->frameList("PRIV")) {
@@ -585,8 +585,15 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         } else {
             QString copyError;
             bool spaceLimited = false;
+            const auto prior = saved.constFind(copy.libraryKey);
+            const bool reuseEncoded = prior != saved.cend() && plan.simplifyMp3Tags &&
+                prior->metadataRevision > 0 && prior->metadataRevision < 6 &&
+                prior->relativePath == copy.relativePath && prior->sourceMtime == copy.sourceMtime &&
+                prior->sizeBytes == QFileInfo(copy.sourcePath).size() &&
+                prior->compressionKbps == plan.compressionKbps && QFileInfo(full).isFile() &&
+                !QFileInfo(full).isSymLink() && QFileInfo(full).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0;
             if (copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags,
-                             plan.compressionKbps, plan.maxFileBytes, plan.reservedBytes, &spaceLimited)) {
+                             plan.compressionKbps, plan.maxFileBytes, plan.reservedBytes, &spaceLimited, reuseEncoded)) {
                 item.status = SyncStatus::Copied;
                 item.message = syncStatusText(SyncStatus::Copied);
                 report.copied++;
