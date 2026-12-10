@@ -4,12 +4,7 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 **No warranty or support is provided.** Packages from this repository are supplied as-is.
 
-Current release **1.2.11** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11):
-
-```bash
-sudo dnf install epel-release
-sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.2.11-ZWIEGNET.1.el10/lmp-1.2.11-ZWIEGNET.1.el10.x86_64.rpm
-```
+Current source version: **1.2.31** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11). Install the binary RPM from [GitHub Releases](https://github.com/azwieg103/lmp/releases/latest) after enabling EPEL.
 
 ![Linux Media Player library](docs/lmp-library.png)
 
@@ -17,9 +12,16 @@ The application icon is the Zwiegnet arch from [zwiegnet.com](https://zwiegnet.c
 
 The volume slider runs from 0 to 200 percent (100, 125, 150, or 200 in Options). Up to 100 percent the gain is the same linear level as before; above that it rises on a cubic curve and a soft limiter keeps the peaks down. A video chosen in Videos, or any file whose stream has picture (`n-video` greater than 0), plays in the center. The center switches to that picture even if it was showing album art. Full screen is F11, F, or a double-click. Transport, including the 10-second skip buttons, works for video. The right pane shows a still from the video. Frames are copied from a GStreamer appsink into the Qt window, so Wayland and X11 do not need a video window handle. Visualization choices stay available for audio and are turned off while a video is showing.
 
-EPEL 10 is required. Runtime dependencies are intended to resolve from BaseOS, AppStream, Extras and EPEL only. The dav1d library alone does not register a GStreamer AV1 decoder.
+EPEL 10 is required. Runtime dependencies are intended to resolve from BaseOS, AppStream, Extras and EPEL only. LMP registers its own GStreamer AV1 decoder backed by dav1d from EPEL; the library alone would not register a decoder.
 
 ## Changelog
+
+- **1.2.31** — Correct false filename collisions involving manifest-owned paths and recovery naming. Existing duplicate cleanup remains pending.
+- **1.2.30** — Native streaming audio analysis and reuse of eligible compressed device files during metadata refresh.
+- **1.2.29** — Stop old LMP processes during RPM upgrades.
+- **1.2.27–1.2.28** — Audio level analysis and explicit ID3 user-text frames.
+- **1.2.26** — Compatibility Report dialog and CSV export.
+- **1.2.25** — Global ID3v2.3 cleanup, duration tags, exact source deduplication and configurable compression.
 
 - **1.2.24** — Reserve 1% of device capacity, capped at 1 GB, for manifest recovery.
 
@@ -85,6 +87,91 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 - While LMP is open, **Stream → Turn on media streaming** shares the library read-only with DLNA TVs. See below.
 - A Burn tab that holds a list. Disc burning itself is not implemented; the list can be exported as M3U.
 
+## Windows Media Player comparison and validation
+
+LMP is an independent implementation of a familiar library and removable-media workflow, not a binary-compatible replacement for Windows Media Player (WMP). The comparison below separates observed device output from intended behavior. The reference is a Windows-created USB drive labeled ANDY; DATA is the LMP-created test drive. Measurements were taken in December 2026 using file, ffprobe and FFmpeg astats on AlmaLinux 10.
+
+### Audio and video formats
+
+| Area | WMP reference / behavior | LMP |
+| --- | --- | --- |
+| Audio playback | MP3, WMA, WAV and other formats depending on Windows version and installed codecs | Library recognizes MP3, FLAC, Ogg/Vorbis, Opus, M4A, AAC, MP4, WMA, ASF and WAV; decoding depends on GStreamer plugins |
+| Video containers | WMV/ASF, AVI, MPEG and MP4 among others; support varies by Windows version and codecs | Scans MP4, M4V, MKV, WebM, AVI, MOV, WMV, MPG, MPEG, TS, M2TS, MTS, VOB, DivX, OGV and FLV |
+| Video codecs | Version and codec dependent | H.264, HEVC, VP8/VP9, MPEG and legacy codecs require appropriate installed GStreamer decoders; AV1 has an LMP dav1d-backed decoder |
+| Video rendering | Native Windows media stack | GStreamer appsink to Qt, including Wayland and X11; local video playback, fullscreen and Now Playing |
+| USB sync | Reference drive contains MP3 music | Music only, plus playlist and album-art sidecars; no picture or video library sync |
+| Streaming | Play To / DLNA | DLNA, compatible Roku and Chromecast discovery; receiver codec support required |
+
+Container recognition does not guarantee decoding. AV1 playback was confirmed in the local test environment; no exhaustive video codec or WMP video comparison was performed. No claim is made that all AV1 profiles or bit depths are supported.
+
+### USB audio compression
+
+New device settings default to 128 kbps; 96 and 320 kbps and original quality are among the selectable settings. When conversion is required, LAME uses constant bitrate, joint stereo and 44.1 kHz output. Existing MP3s at or below the selected bitrate can be retained without re-encoding; therefore these encoder settings are not a guarantee for every copied file. Original library audio is not modified by USB sync.
+
+The ANDY reference sample used MPEG-1 Layer III, 128 kbps, 44.1 kHz, joint stereo and ID3v2.3. The DATA sample used 96 kbps with the same sample rate, channel mode and tag version. The reference bitrate was reported by file; frame-by-frame CBR validation was not performed.
+
+Approximate audio payload size = duration in seconds × bitrate in kbps × 1000 / 8. Excludes tags, filesystem overhead and encoder padding.
+
+| Bitrate | Four-minute track | Relative to 128 kbps |
+| --- | ---: | ---: |
+| 96 kbps | 2.88 MB | 25% smaller |
+| 128 kbps | 3.84 MB | Reference |
+| 192 kbps | 5.76 MB | 50% larger |
+| 320 kbps | 9.60 MB | 150% larger |
+
+At equal durations, 96 kbps allows approximately 33.3% more audio than 128 kbps in the same space. Lower bitrates trade fidelity for capacity; repeated lossy encoding should be avoided.
+
+### Metadata and level mathematics
+
+| Field | ANDY reference | DATA / LMP |
+| --- | --- | --- |
+| ID3 version | 2.3 | 2.3 |
+| Basic tags | Title, artist, album, track, genre, year | Same basic fields; album artist and disc information retained when available |
+| TLEN | Duration in milliseconds | Duration in milliseconds from TagLib |
+| Embedded pictures | None in sampled MP3s | Removed during MP3 tag cleanup; external album artwork retained subject to profile |
+| PeakValue / AverageLevel | Four-byte private ID3 frames in sampled tracks | Preserve genuine four-byte frames when audio is not re-encoded; do not fabricate replacement payloads |
+| LMP_SAMPLE_PEAK / LMP_RMS_AMPLITUDE | Not part of reference | LMP user-text frames containing measured linear amplitude |
+
+For N decoded PCM samples x[i], sample peak = max(abs(x[i])); RMS = sqrt(sum(x[i]^2)/N). Convert amplitude to dBFS with 20 log10(amplitude), and dBFS to amplitude with 10^(dBFS/20). These are sample measurements, not perceptual loudness (LUFS), ReplayGain or oversampled true peak. Analysis does not apply gain to the music.
+
+Observed 1.2.30 DATA results (five distinct tracks, each appearing twice):
+
+| Track | Stored RMS | FFmpeg RMS dBFS | Stored peak | FFmpeg peak dBFS |
+| --- | ---: | ---: | ---: | ---: |
+| Heartland | 0.16997081 | -15.392500 | 1.00000000 | +0.494723 |
+| Easy Come, Easy Go | 0.13488671 | -17.400614 | 1.00000000 | +0.142971 |
+| I'd Like To Have That One Back | 0.10579560 | -19.510646 | 0.97116089 | -0.254061 |
+| The Man In Love With You | 0.12166053 | -18.297003 | 0.99996948 | +0.011098 |
+| The Big One | 0.16499773 | -15.650403 | 1.00000000 | +1.032283 |
+
+RMS agrees closely with the independent FFmpeg measurements. The observed decoder path appears to limit sample peaks near full scale; FFmpeg's floating-point decode can exceed 1.0 after lossy decoding. The LMP peak field is therefore not equivalent to an unclipped floating-point peak.
+
+Earlier comparison of ten distinct tracks from George Strait's 50 Number Ones [Disc 2] found DATA RMS about 0.38 dB lower on average than ANDY, and sample peak about 0.34 dB lower on average. This is an observation, not proof of a particular encoder gain adjustment. For example, ANDY Heartland had RMS -15.343188 dBFS and peak +0.808487 dBFS, versus DATA -15.392500 and +0.494723.
+
+The ANDY private frame bytes for Heartland were PeakValue a1 7e 00 00 and AverageLevel 7b 1b 00 00 (32417 and 7035 if interpreted as little-endian unsigned integers). Nine of the first ten sampled reference tracks shared the same peak payload despite differing decoded peaks. The average payloads shared a low byte of 0x7b. The exact legacy algorithm, scaling and measurement stage are unknown; LMP's user-text frames are not drop-in equivalents and no head-unit support for them is established.
+
+### Incremental sync, recovery and known regression
+
+LMP uses source identity, size, modification time, destination path, compression settings and MP3 metadata revision to decide whether work is needed. Exact source duplicates are detected with SHA-256 before the capacity budget. Metadata revision 6 enables the current audio-level fields. Version 1.2.30 streams decoded samples through a bounded GStreamer appsink rather than creating a temporary raw PCM file, and can reuse eligible already-compressed device files for metadata-only refresh. A full-library speed benchmark is still needed.
+
+A December test found DATA at 99% usage (29 GiB used, 338 MiB available, 11,698 MP3 files). Numbered duplicates were observed for all five sampled tracks. SHA-256 confirmed that 01 Heartland.mp3 and 01 Heartland (2).mp3 were byte-identical. The onset was reported around 1.2.29, but the introducing commit is not established. Version 1.2.31 corrects manifest-owned path collisions and recovery planning; runtime validation and safe cleanup of existing redundant copies remain outstanding. Do not assume all numbered files are duplicates: distinct recordings may legitimately share a title. Unmanaged files must not be automatically deleted.
+
+Use Compatibility Report in the Sync pane after a completed sync to inspect results and export CSV. Reports are session-local unless exported. The relationship is WMPInfo.xml or .LMPSync.xml, not a file named manifest. For the 2013 Buick Regal IntelliLink profile, 9,500 tracks and 255 files per folder are configurable project defaults, not a certified head-unit limit. Physical indexing and playback testing remain necessary.
+
+Read-only diagnostics (adjust the mount path):
+
+```bash
+rpm -q lmp
+df -h /run/media/andrew/DATA
+ls -la /run/media/andrew/DATA
+find /run/media/andrew/DATA -type f -iname '*.mp3' | wc -l
+find /run/media/andrew/DATA -type f -iname '* (2).mp3' | wc -l
+ffprobe -v quiet -show_entries format_tags -of json "track.mp3"
+ffmpeg -nostdin -i "track.mp3" -af astats=metadata=0:reset=0 -f null -
+```
+
+Compare two suspected copies with sha256sum or cmp before considering cleanup. A second unchanged sync should copy no music; verify counts, free space, playlist references and elapsed time. No automatic cleanup is claimed for 1.2.31.
+
 ## Sync behavior
 
 This is the Windows Media Player 11/12 mass-storage sync model, as documented by Microsoft's synchronization engine (`PercentSpaceReserved`, playlist priority, "Shuffle what syncs") and by the on-device layout WMP writes for a removable drive.
@@ -130,7 +217,7 @@ The relationship file on the device is `WMPInfo.xml`, or `.LMPSync.xml` when tha
 2. **"Shuffle what syncs" only randomizes when the selection does not fit.** Windows Media Player's help text says that with the box checked, every connection removes the previous set and adds a new random one, even when the library would fit. LMP syncs the full set when it fits. When it does not, LMP picks a random subset. Files that remain in the set and have not changed are not copied again.
 3. **The relationship is `WMPInfo.xml` on the device.** Windows Media Player keeps the partnership in its own library (`CurrentDatabase_*.wmdb` under the user's Local AppData) and does not publish a portable manifest. LMP writes `WMPInfo.xml` so a later sync can tell its files from files the user copied, including after the library database is new. Adopting a device that already has a different partnership id asks first, because the next sync can delete files that partnership managed.
 4. **Mass storage only.** Windows Media Player also syncs MTP phones and players through Windows Portable Devices. LMP sees USB mass-storage mounts. **Tools → Sync to folder** adds a directory as a sync target; Windows Media Player has no equivalent.
-5. **No transcoding.** Device profiles in Windows Media Player can transcode to a bitrate and codec the device accepts. A USB flash drive accepts the original file, which is the case LMP implements. There is no converter.
+5. **Audio transcoding.** LMP uses LAME for optional MP3 conversion during USB sync. It does not implement general-purpose video transcoding or WMA encoding.
 6. **UTF-8 names through the Linux mount.** udisks mounts vfat with UTF-8. Windows Media Player writes names through the Windows FAT driver. On a modern stick those names round-trip; a stick mounted with a legacy code page will not.
 7. **Hyphens stay.** They are legal in file names. A report of Windows Media Player "removing a hyphen" was the album tag differing from a folder name the user had typed. Characters that are illegal in a Windows file name become `_`.
 8. **Path length.** Each component is limited to 127 characters, and the relative path is kept within 240 characters by shortening the file name. That stays inside the traditional 260-character path a FAT device still has to survive on older Windows and car stereos. Windows Media Player itself will use a longer name when the filesystem allows it. The vehicle profile below can shorten names further.
@@ -155,7 +242,7 @@ Turn it on per device in **Set Up Sync → Vehicle / car stereo compatibility**.
 
 Right-click a folder under **Library → Folders**, or choose **Tools → Sync entire library**, to put that music in the device's sync set. The same Windows Media Player layout is used, and an enabled vehicle profile still applies its caps. The choice is stored with the device, so a later sync — including the one after a library scan while that device is selected — copies files added to the folder and removes device copies that are no longer in the set. **Stop syncing this folder** or **Stop syncing entire library** takes the music back out of the set. None of these actions delete the files on the computer. **Remove from library** only drops the database row.
 
-The **2013 Buick Regal IntelliLink** preset defaults to 9,500 tracks. The **2017 Buick Regal IntelliLink** preset defaults to 14,500. Both use five path levels, 255 tracks per folder, short names, compressed album art, and cleaned MP3 tags. The 2013 preset uses 128 kbps CBR for non-MP3 music. Its limits can be adjusted without changing the selected Buick model. LMP reports whether the filesystem metadata verifies FAT32 and reports the source and device music byte totals and net savings. When Linux only identifies a FAT-family filesystem, the report marks the FAT32 variant as unverified. LMP leaves formatting to the operating system.
+The **2013 Buick Regal IntelliLink** preset defaults to 9,500 tracks. The **2017 Buick Regal IntelliLink** preset defaults to 14,500. Both use five path levels, 255 tracks per folder, short names, compressed album art, and cleaned MP3 tags. The 2013 preset defaults to 128 kbps CBR conversion when needed; device compression settings can override that default. Its limits can be adjusted without changing the selected Buick model. LMP reports whether the filesystem metadata verifies FAT32 and reports the source and device music byte totals and net savings. When Linux only identifies a FAT-family filesystem, the report marks the FAT32 variant as unverified. LMP leaves formatting to the operating system.
 
 With the profile off, the relationship file remains `WMPInfo.xml`. With it on, LMP reads either name and writes `.LMPSync.xml`.
 
@@ -229,7 +316,7 @@ Corrected titles, artists, album names, numbers, year, and genre are stored in t
 
 - Optical disc burning. The Burn tab keeps and exports a list; **Start Burn** says burning is not available.
 - MTP / Windows Portable Devices phones and players.
-- Transcoding.
+- General-purpose video transcoding and WMA encoding.
 - Auto playlists, skins, and the online media guide. Windows Media Player's goom-style plugins are not embedded; Now Playing is drawn by LMP from spectrum data. CD ripping and the Pictures and Videos libraries are included.
 - Playback of a format whose GStreamer decoder is not installed. The error from GStreamer is shown in the status bar.
 
@@ -273,13 +360,7 @@ The binary RPM is named:
 lmp-<version>-ZWIEGNET.<N>.el10.x86_64.rpm
 ```
 
-Current version: **1.2.10**.
-
-```bash
-sudo dnf install https://github.com/azwieg103/lmp/releases/download/lmp-1.2.10-ZWIEGNET.1.el10/lmp-1.2.10-ZWIEGNET.1.el10.x86_64.rpm
-```
-
-For this version that is `lmp-1.2.10-ZWIEGNET.1.el10.x86_64.rpm` on a local build. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of the same version become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
+See `VERSION` for the current source version and GitHub Releases for published packages. A new version starts again at `ZWIEGNET.1.el10`; further rebuilds of the same version become `ZWIEGNET.2.el10` and so on, the same way GnuCOBOL's rebuild counter resets when the upstream version changes. The script copies the binary RPM, the source RPM, and any debuginfo packages into `dist/`. After `main` builds and the tests inside the RPM `%check` pass, the workflow publishes only the binary RPM and the source RPM as a GitHub release. Debuginfo and debugsource packages are not attached. Packages are built on AlmaLinux 10 x86_64 for the Enterprise Linux 10 family (AlmaLinux, RHEL, Oracle Linux, Rocky, CentOS Stream). They are not rebuilt on each of those distributions.
 
 The installed files are `/usr/bin/lmp`, `/usr/share/man/man1/lmp.1`, a desktop entry, and a scalable icon.
 
