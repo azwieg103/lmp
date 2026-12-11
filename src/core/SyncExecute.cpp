@@ -21,6 +21,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QUrl>
 #include <fileref.h>
@@ -76,42 +77,44 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
 {
     if (QFileInfo(path).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) {
         QProcess decoder;
-        decoder.setStandardErrorFile(QProcess::nullDevice());
-        decoder.start(QStringLiteral("ffmpeg"), {QStringLiteral("-nostdin"), QStringLiteral("-v"), QStringLiteral("error"),
-            QStringLiteral("-c:a"), QStringLiteral("mp3float"), QStringLiteral("-i"), path,
-            QStringLiteral("-map"), QStringLiteral("0:a:0"), QStringLiteral("-c:a"), QStringLiteral("pcm_f32le"),
-            QStringLiteral("-f"), QStringLiteral("f32le"), QStringLiteral("pipe:1")});
-        if (!decoder.waitForStarted()) {
+        decoder.setProcessChannelMode(QProcess::MergedChannels);
+        decoder.start(QStringLiteral("ffmpeg"), {QStringLiteral("-nostdin"), QStringLiteral("-hide_banner"),
+            QStringLiteral("-nostats"), QStringLiteral("-c:a"), QStringLiteral("mp3float"),
+            QStringLiteral("-i"), path, QStringLiteral("-map"), QStringLiteral("0:a:0"),
+            QStringLiteral("-af"), QStringLiteral("astats=metadata=0:reset=0"),
+            QStringLiteral("-c:a"), QStringLiteral("pcm_f32le"), QStringLiteral("-f"), QStringLiteral("null"), QStringLiteral("-")});
+        if (!decoder.waitForStarted(5000)) {
             if (error) *error = decoder.errorString();
             return false;
         }
-        AudioLevels levels;
-        QByteArray pending;
-        QElapsedTimer idle;
-        idle.start();
-        bool ok = true;
-        do {
-            if (cancelled(cancel) || idle.elapsed() > 15000) { ok = false; break; }
-            decoder.waitForReadyRead(100);
-            const QByteArray bytes = decoder.readAllStandardOutput();
-            if (!bytes.isEmpty()) idle.restart();
-            pending.append(bytes);
-            qsizetype i = 0;
-            for (; i + 4 <= pending.size(); i += 4) {
-                const quint32 bits = qFromLittleEndian<quint32>(reinterpret_cast<const uchar *>(pending.constData() + i));
-                float value;
-                std::memcpy(&value, &bits, sizeof(value));
-                if (!levels.add(value)) { ok = false; break; }
+        QElapsedTimer deadline;
+        deadline.start();
+        while (decoder.state() != QProcess::NotRunning) {
+            if (cancelled(cancel) || deadline.elapsed() > 60000) {
+                decoder.kill();
+                decoder.waitForFinished(3000);
+                if (error) *error = QStringLiteral("MP3 analysis cancelled or timed out.");
+                return false;
             }
-            pending.remove(0, i);
-        } while (ok && (decoder.state() != QProcess::NotRunning || decoder.bytesAvailable() > 0));
-        if (decoder.state() != QProcess::NotRunning) {
-            decoder.kill();
-            decoder.waitForFinished();
+            decoder.waitForFinished(100);
         }
-        if (ok && pending.isEmpty() && decoder.exitStatus() == QProcess::NormalExit &&
-            decoder.exitCode() == 0 && !cancelled(cancel) && levels.result(peak, rms)) return true;
-        if (error) *error = QStringLiteral("Native floating-point MP3 analysis failed or was cancelled.");
+        const QString output = QString::fromLocal8Bit(decoder.readAll());
+        const QRegularExpression peakPattern(QStringLiteral("Peak level dB: ([^\\r\\n ]+)"));
+        const QRegularExpression rmsPattern(QStringLiteral("RMS level dB: ([^\\r\\n ]+)"));
+        auto readLevel = [&](const QRegularExpression &pattern, double &value) {
+            auto matches = pattern.globalMatch(output);
+            QString last;
+            while (matches.hasNext()) last = matches.next().captured(1);
+            if (last == QLatin1String("-inf")) { value = 0; return true; }
+            bool valid = false;
+            const double db = last.toDouble(&valid);
+            if (!valid || !std::isfinite(db)) return false;
+            value = std::pow(10.0, db / 20.0);
+            return std::isfinite(value);
+        };
+        if (decoder.exitStatus() == QProcess::NormalExit && decoder.exitCode() == 0 &&
+            readLevel(peakPattern, peak) && readLevel(rmsPattern, rms)) return true;
+        if (error) *error = QStringLiteral("FFmpeg analysis failed: %1").arg(output.right(1500));
         return false;
     }
     gst_init(nullptr, nullptr);
@@ -504,7 +507,8 @@ bool recalculateAudioMetadata(const QString &path, std::atomic<bool> *cancel, QS
     if (cancelled(cancel) || current.isSymLink() || current.size() != original.size() ||
         current.lastModified() != original.lastModified())
         return fail(QStringLiteral("Cancelled or original file changed."));
-    if (!QFile::setPermissions(staged.fileName(), original.permissions()))
+    if (!QFile::setPermissions(staged.fileName(), original.permissions()) &&
+        QFileInfo(staged.fileName()).permissions() != original.permissions())
         return fail(QStringLiteral("Could not preserve file permissions."));
     if (std::rename(name.constData(), QFile::encodeName(path).constData()) != 0)
         return fail(QStringLiteral("Could not replace audio metadata."));
