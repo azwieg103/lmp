@@ -726,10 +726,14 @@ void MainWindow::closeEvent(QCloseEvent *event)
     closing_ = true;
     cancelScan_.store(true);
     for (const auto &job : syncJobs_) job->cancel.store(true);
-    if (scanWatcher_.isRunning()) {
-        scanWatcher_.waitForFinished();
+    // Keep the GUI event loop alive while workers finish their cancellation.
+    // Completion callbacks own watcher cleanup and must not be blocked here.
+    if (scanWatcher_.isRunning() || !syncJobs_.isEmpty() || deviceProbeRunning_) {
+        event->ignore();
+        setStatus(QStringLiteral("Cancelling background tasks before exit…"));
+        QTimer::singleShot(150, this, [this] { close(); });
+        return;
     }
-    for (const auto &job : syncJobs_) if (job->watcher) job->watcher->waitForFinished();
     saveSettings();
     if (stream_) {
         stream_->stop();
