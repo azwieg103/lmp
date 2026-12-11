@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "SyncExecute.h"
+#include "AudioLevels.h"
 #include "SyncPlan.h"
 
 #include "Manifest.h"
@@ -106,9 +107,7 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
     }), convert ? convert : sink);
     GstBus *bus = gst_element_get_bus(pipeline);
     bool ok = (!convert || gst_element_link(convert, sink)) && gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
-    double squares = 0;
-    quint64 count = 0;
-    peak = 0;
+    AudioLevels levels;
     QElapsedTimer idle;
     idle.start();
     while (ok && !cancelled(cancel)) {
@@ -133,10 +132,7 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
                     const quint32 bits = qFromLittleEndian<quint32>(map.data + i);
                     float value;
                     std::memcpy(&value, &bits, sizeof(value));
-                    if (!std::isfinite(value)) { ok = false; break; }
-                    peak = std::max(peak, std::abs(double(value)));
-                    squares += double(value) * value;
-                    ++count;
+                    if (!levels.add(value)) { ok = false; break; }
                 }
                 gst_buffer_unmap(buffer, &map);
             }
@@ -160,9 +156,7 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
     gst_element_set_state(pipeline, GST_STATE_NULL);
     gst_object_unref(bus);
     gst_object_unref(pipeline);
-    if (!ok || !count || cancelled(cancel)) return false;
-    rms = std::sqrt(squares / double(count));
-    return true;
+    return ok && !cancelled(cancel) && levels.result(peak, rms);
 }
 
 bool canStageMedia(const QString &directory, qint64 bytes, qint64 reservedBytes)
