@@ -785,6 +785,7 @@ void MainWindow::buildUi()
     searchScope_->setObjectName(QStringLiteral("searchScope"));
     searchScope_->addItem(QStringLiteral("This view"));
     searchScope_->addItem(QStringLiteral("Library"));
+    searchScope_->setCurrentIndex(1);
     searchScope_->setFixedWidth(118);
     searchScope_->setFixedHeight(28);
     searchScope_->setToolTip(QStringLiteral("Search this view, or the whole music library"));
