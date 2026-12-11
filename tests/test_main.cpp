@@ -25,6 +25,8 @@
 #include "Scanner.h"
 #include "Search.h"
 #include "SyncExecute.h"
+#include "AudioLevels.h"
+#include <limits>
 #include "SyncPlan.h"
 #include "TagReader.h"
 #include "Vehicle.h"
@@ -54,6 +56,41 @@
 
 #include <QStringEncoder>
 #include <future>
+
+class TestAudioLevels : public QObject {
+    Q_OBJECT
+private slots:
+    void knownSignals()
+    {
+        for (float amplitude : {0.0f, 0.5f, 1.0f, 1.25f}) {
+            lmp::AudioLevels constant, sine;
+            for (int i = 0; i < 1024; ++i) {
+                QVERIFY(constant.add(amplitude));
+                QVERIFY(sine.add(float(amplitude * std::sin(2.0 * std::acos(-1.0) * i / 1024))));
+            }
+            double peak = -1, rms = -1;
+            QVERIFY(constant.result(peak, rms));
+            QCOMPARE(peak, double(amplitude));
+            QCOMPARE(rms, double(amplitude));
+            QVERIFY(sine.result(peak, rms));
+            QCOMPARE(peak, double(amplitude));
+            QVERIFY(std::abs(rms - amplitude / std::sqrt(2.0)) < 1e-7);
+        }
+    }
+    void rejectsInvalidSamplesAndKeepsNegativeOvershoot()
+    {
+        lmp::AudioLevels levels;
+        double peak = 0, rms = 0;
+        QVERIFY(!levels.result(peak, rms));
+        QVERIFY(!levels.add(std::numeric_limits<float>::infinity()));
+        QVERIFY(!levels.add(std::numeric_limits<float>::quiet_NaN()));
+        QVERIFY(levels.add(-1.25f));
+        QVERIFY(levels.add(0.0f));
+        QVERIFY(levels.result(peak, rms));
+        QCOMPARE(peak, 1.25);
+        QVERIFY(std::abs(rms - 1.25 / std::sqrt(2.0)) < 1e-7);
+    }
+};
 
 class TestNaming : public QObject {
     Q_OBJECT
@@ -2347,6 +2384,8 @@ int main(int argc, char **argv)
     // one in the same process does not satisfy that check.
     QCoreApplication app(argc, argv);
     int status = 0;
+    TestAudioLevels audioLevels;
+    status |= QTest::qExec(&audioLevels, argc, argv);
     TestNaming naming;
     status |= QTest::qExec(&naming, argc, argv);
     TestPlaylists playlists;
