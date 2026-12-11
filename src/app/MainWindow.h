@@ -179,6 +179,7 @@ private:
     void startSync();
     void cancelSync();
     void ejectDevice();
+    void recalculateDeviceAudioMetadata();
     void rebuildSyncManifest(bool force = false);
     void startManifestRebuild(const VolumeInfo &volume,
                               std::function<void(const ManifestLoad &)> retry = {}, bool force = false);
