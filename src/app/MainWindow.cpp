@@ -4841,9 +4841,12 @@ void MainWindow::recalculateDeviceAudioMetadata()
     job->parentDevice = volume.parentDevice;
     for (const auto &other : syncJobs_)
         if (syncTargetsOverlap(other->root, root)) return;
-    job->phase = QStringLiteral("Recalculating audio metadata…");
+    job->phase = QStringLiteral("Reading audio metadata manifest…");
+    job->percent = -1;
     job->watcher = new QFutureWatcher<SyncReport>(this);
     syncJobs_.insert(key, job);
+    syncReports_.remove(key);
+    manifestRebuildReports_.remove(key);
     refreshSyncActivity();
     connect(job->watcher, &QFutureWatcher<SyncReport>::finished, this, [this, job, key] {
         const auto report = job->watcher->result();
@@ -4868,8 +4871,23 @@ void MainWindow::recalculateDeviceAudioMetadata()
         QSet<QString> seen;
         int done = 0;
         const int total = int(loaded.manifest.tracks.size());
+        QElapsedTimer elapsed;
+        elapsed.start();
+        auto progress = [&](const QString &item) {
+            const auto phase = QStringLiteral("Audio metadata: %1/%2 — updated %3, errors %4, skipped %5 — %6 tracks/min")
+                .arg(done).arg(total).arg(report.copied).arg(report.errors).arg(report.skipped)
+                .arg(elapsed.elapsed() > 0 ? 60000LL * done / elapsed.elapsed() : 0);
+            if (self) QMetaObject::invokeMethod(self.data(), [self, job, key, done, total, phase, item] {
+                if (!self || self->syncJobs_.value(key) != job) return;
+                job->percent = total ? int(100LL * done / total) : 100;
+                job->phase = phase;
+                job->currentItem = item;
+                if (self->currentVolume().volumeKey == key) self->refreshSyncActivity();
+            }, Qt::QueuedConnection);
+        };
         for (const auto &track : loaded.manifest.tracks) {
             if (job->cancel.load()) { report.cancelled = true; break; }
+            progress(QFileInfo(track.relativePath).fileName());
             QString error;
             const QString path = resolvedDevicePath(root, track.relativePath, &error);
             if (path.isEmpty()) {
@@ -4881,12 +4899,11 @@ void MainWindow::recalculateDeviceAudioMetadata()
                 if (recalculateAudioMetadata(path, &job->cancel, &error)) ++report.copied;
                 else if (!job->cancel.load()) ++report.errors;
             }
+            if (!error.isEmpty() && !job->cancel.load())
+                qWarning() << "Audio metadata:" << track.relativePath << error;
+            if (job->cancel.load()) break;
             ++done;
-            if (self) QMetaObject::invokeMethod(self.data(), [self, job, key, done, total] {
-                if (!self || self->syncJobs_.value(key) != job) return;
-                job->percent = total ? int(100LL * done / total) : 100;
-                if (self->currentVolume().volumeKey == key) self->refreshSyncActivity();
-            }, Qt::QueuedConnection);
+            progress(QFileInfo(track.relativePath).fileName());
         }
         report.cancelled = job->cancel.load();
         return report;
