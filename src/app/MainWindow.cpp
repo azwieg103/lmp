@@ -1331,6 +1331,8 @@ void MainWindow::buildUi()
     connect(transport_, &TransportBar::stopClicked, this, &MainWindow::stop);
     connect(transport_, &TransportBar::previousClicked, this, &MainWindow::previous);
     connect(transport_, &TransportBar::rewindClicked, this, [this] { skipBy(-10000); });
+    connect(transport_, &TransportBar::rewindFiveClicked, this, [this] { skipBy(-5000); });
+    connect(transport_, &TransportBar::forwardFiveClicked, this, [this] { skipBy(5000); });
     connect(transport_, &TransportBar::forwardClicked, this, [this] { skipBy(10000); });
     connect(transport_, &TransportBar::nextClicked, this, &MainWindow::next);
     connect(transport_, &TransportBar::seekRequested, this, &MainWindow::seekTo);
