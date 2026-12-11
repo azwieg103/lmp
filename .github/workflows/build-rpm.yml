@@ -43,9 +43,11 @@ jobs:
             qt6-qtbase-devel \
             gstreamer1-devel gstreamer1-plugins-base-devel \
             gstreamer1-plugins-base gstreamer1-plugins-good \
-            desktop-file-utils libdav1d-devel lame \
+            desktop-file-utils libdav1d-devel lame ffmpeg-free \
             rpm-build git python3 \
             tar gzip findutils sed grep
+          command -v ffmpeg
+          ffmpeg -hide_banner -decoders | grep mp3float
           dnf clean all
 
       - name: Check out repository
