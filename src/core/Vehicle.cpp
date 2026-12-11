@@ -623,7 +623,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
             plan.artwork.append(art);
         }
         const bool samePath = prior.relativePath.compare(slot.newPath, Qt::CaseInsensitive) == 0;
-        const bool needsOptimization = plan.simplifyMp3Tags && QFileInfo(slot.newPath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0 && prior.metadataRevision < 6;
+        const bool needsOptimization = plan.simplifyMp3Tags && QFileInfo(slot.newPath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0 && prior.metadataRevision < 7;
         const bool stay = samePath && prior.sizeBytes == slot.sizeBytes && prior.sourceMtime == slot.sourceMtime
             && prior.compressionKbps == plan.compressionKbps && !needsOptimization;
         if (!prior.relativePath.isEmpty() && !samePath) {
