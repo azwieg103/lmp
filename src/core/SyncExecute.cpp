@@ -20,6 +20,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QSet>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -46,6 +47,31 @@ namespace {
 bool cancelled(std::atomic<bool> *cancel)
 {
     return cancel && cancel->load();
+}
+
+bool currentAudioLevels(const QString &path)
+{
+    const QByteArray name = QFile::encodeName(path);
+    TagLib::MPEG::File file(name.constData(), false);
+    auto *tag = file.ID3v2Tag(false);
+    if (!tag) return false;
+    auto *revision = TagLib::ID3v2::UserTextIdentificationFrame::find(tag, "LMP_LEVELS_REVISION");
+    return revision && revision->fieldList().size() >= 2 &&
+        revision->fieldList().back() == "7" &&
+        TagLib::ID3v2::UserTextIdentificationFrame::find(tag, "LMP_SAMPLE_PEAK") &&
+        TagLib::ID3v2::UserTextIdentificationFrame::find(tag, "LMP_RMS_AMPLITUDE");
+}
+
+bool identicalFiles(const QString &a, const QString &b, std::atomic<bool> *cancel)
+{
+    QFile left(a), right(b);
+    if (!left.open(QIODevice::ReadOnly) || !right.open(QIODevice::ReadOnly) || left.size() != right.size()) return false;
+    while (!left.atEnd()) {
+        if (cancelled(cancel)) return false;
+        const QByteArray block = left.read(1024 * 1024);
+        if (block.isEmpty() || block != right.read(block.size())) return false;
+    }
+    return right.atEnd() && left.error() == QFileDevice::NoError && right.error() == QFileDevice::NoError;
 }
 
 bool runEncoder(const QString &program, const QStringList &arguments, std::atomic<bool> *cancel, QString *error)
@@ -298,6 +324,10 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                     };
                     putLevel("LMP_SAMPLE_PEAK", peak);
                     putLevel("LMP_RMS_AMPLITUDE", rms);
+                    auto *revision = new TagLib::ID3v2::UserTextIdentificationFrame(TagLib::String::UTF8);
+                    revision->setDescription("LMP_LEVELS_REVISION");
+                    revision->setText("7");
+                    file.ID3v2Tag(true)->addFrame(revision);
                 } else {
                     qWarning() << "USB audio level analysis failed:" << source << levelError;
                 }
@@ -377,6 +407,7 @@ bool recalculateAudioMetadata(const QString &path, std::atomic<bool> *cancel, QS
         original.suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) != 0)
         return fail(QStringLiteral("Expected a regular MP3 file."));
     if (cancelled(cancel)) return fail(QStringLiteral("Cancelled."));
+    if (currentAudioLevels(path)) return true;
     double peak = 0, rms = 0;
     if (!measureOutputLevels(path, cancel, peak, rms, error)) return false;
 
@@ -410,6 +441,11 @@ bool recalculateAudioMetadata(const QString &path, std::atomic<bool> *cancel, QS
         };
         replaceLevel("LMP_SAMPLE_PEAK", peak);
         replaceLevel("LMP_RMS_AMPLITUDE", rms);
+        while (auto *old = TagLib::ID3v2::UserTextIdentificationFrame::find(tag, "LMP_LEVELS_REVISION")) tag->removeFrame(old);
+        auto *revision = new TagLib::ID3v2::UserTextIdentificationFrame(TagLib::String::UTF8);
+        revision->setDescription("LMP_LEVELS_REVISION");
+        revision->setText("7");
+        tag->addFrame(revision);
         if (!file.save(TagLib::MPEG::File::ID3v2, TagLib::File::StripNone, TagLib::ID3v2::v3))
             return fail(QStringLiteral("Could not save audio levels."));
     }
@@ -420,6 +456,7 @@ bool recalculateAudioMetadata(const QString &path, std::atomic<bool> *cancel, QS
             !TagLib::ID3v2::UserTextIdentificationFrame::find(tag, "LMP_RMS_AMPLITUDE"))
             return fail(QStringLiteral("Audio level verification failed."));
     }
+    if (!currentAudioLevels(staged.fileName())) return fail(QStringLiteral("Audio revision verification failed."));
     const QFileInfo current(path);
     if (cancelled(cancel) || current.isSymLink() || current.size() != original.size() ||
         current.lastModified() != original.lastModified())
@@ -786,6 +823,37 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 report.notices.append(orderError);
             }
         }
+    }
+
+    // Remove only unowned numbered siblings that are byte-identical to an owned MP3.
+    // Never remove a manifest-owned path, a symlink, or a different recording.
+    if (!stop && !cancelled(cancel)) {
+        QSet<QString> owned;
+        for (const auto &track : saved) owned.insert(track.relativePath.toCaseFolded());
+        const QRegularExpression numbered(QStringLiteral(" \\([0-9]+\\)$"));
+        int duplicates = 0;
+        for (const auto &track : saved) {
+            if (cancelled(cancel)) break;
+            const QString full = resolvedDevicePath(deviceRoot, track.relativePath, nullptr);
+            const QFileInfo info(full);
+            if (full.isEmpty() || !info.isFile() || info.isSymLink() || info.suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) != 0) continue;
+            QString stem = info.completeBaseName();
+            stem.remove(numbered);
+            for (const QFileInfo &candidate : info.dir().entryInfoList(QDir::Files | QDir::NoSymLinks)) {
+                if (cancelled(cancel)) break;
+                if (candidate.suffix().compare(info.suffix(), Qt::CaseInsensitive) != 0 || !numbered.match(candidate.completeBaseName()).hasMatch()) continue;
+                QString other = candidate.completeBaseName();
+                other.remove(numbered);
+                if (other.compare(stem, Qt::CaseInsensitive) != 0) continue;
+                const QString relative = QDir(deviceRoot).relativeFilePath(candidate.absoluteFilePath());
+                if (owned.contains(relative.toCaseFolded()) || resolvedDevicePath(deviceRoot, relative, nullptr) != candidate.absoluteFilePath()) continue;
+                if (identicalFiles(full, candidate.absoluteFilePath(), cancel) && !cancelled(cancel)) {
+                    if (QFile::remove(candidate.absoluteFilePath())) { ++duplicates; ++report.removed; }
+                    else { ++report.errors; report.notices.append(QStringLiteral("Could not remove duplicate: %1").arg(relative)); }
+                }
+            }
+        }
+        if (duplicates) report.notices.append(QStringLiteral("Removed %1 verified identical numbered duplicates.").arg(duplicates));
     }
 
     Manifest manifest;
