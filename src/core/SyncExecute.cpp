@@ -75,7 +75,7 @@ bool runEncoder(const QString &program, const QStringList &arguments, std::atomi
 bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
                          double &peak, double &rms, QString *error)
 {
-    if (QFileInfo(path).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) {
+    {
         QProcess decoder;
         decoder.setProcessChannelMode(QProcess::MergedChannels);
         decoder.start(QStringLiteral("ffmpeg"), {QStringLiteral("-nostdin"), QStringLiteral("-hide_banner"),
@@ -117,90 +117,7 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
         if (error) *error = QStringLiteral("FFmpeg analysis failed: %1").arg(output.right(1500));
         return false;
     }
-    gst_init(nullptr, nullptr);
-    GstElement *pipeline = gst_pipeline_new(nullptr);
-    GstElement *source = gst_element_factory_make("uridecodebin", nullptr);
-    const bool mp3 = QFileInfo(path).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0;
-    GstElement *convert = mp3 ? nullptr : gst_element_factory_make("audioconvert", nullptr);
-    GstElement *sink = gst_element_factory_make("appsink", nullptr);
-    if (!pipeline || !source || !sink || (!mp3 && !convert)) {
-        for (auto *element : {pipeline, source, sink, convert})
-            if (element) gst_object_unref(element);
-        if (error) *error = QStringLiteral("Audio analysis elements unavailable.");
-        return false;
-    }
-    const QByteArray uri = QUrl::fromLocalFile(path).toEncoded();
-    g_object_set(source, "uri", uri.constData(), nullptr);
-    GstCaps *caps = gst_caps_from_string("audio/x-raw,format=F32LE,layout=interleaved");
-    // Negotiate floating-point PCM at the decoder, not after integer conversion.
-    if (mp3) g_object_set(source, "caps", caps, nullptr);
-    g_object_set(sink, "caps", caps, "sync", FALSE, "max-buffers", 8u, "drop", FALSE, nullptr);
-    gst_caps_unref(caps);
-    gst_bin_add_many(GST_BIN(pipeline), source, sink, nullptr);
-    if (convert) gst_bin_add(GST_BIN(pipeline), convert);
-    g_signal_connect(source, "pad-added", G_CALLBACK(+[](GstElement *, GstPad *pad, gpointer data) {
-        GstCaps *caps = gst_pad_get_current_caps(pad);
-        if (!caps) caps = gst_pad_query_caps(pad, nullptr);
-        if (caps && gst_caps_get_size(caps) && !gst_caps_is_any(caps) &&
-            g_str_has_prefix(gst_structure_get_name(gst_caps_get_structure(caps, 0)), "audio/")) {
-            GstPad *target = gst_element_get_static_pad(GST_ELEMENT(data), "sink");
-            if (!gst_pad_is_linked(target)) gst_pad_link(pad, target);
-            gst_object_unref(target);
-        }
-        if (caps) gst_caps_unref(caps);
-    }), convert ? convert : sink);
-    GstBus *bus = gst_element_get_bus(pipeline);
-    bool ok = (!convert || gst_element_link(convert, sink)) && gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
-    AudioLevels levels;
-    QElapsedTimer idle;
-    idle.start();
-    while (ok && !cancelled(cancel)) {
-        GstSample *sample = gst_app_sink_try_pull_sample(GST_APP_SINK(sink), 100 * GST_MSECOND);
-        if (sample) {
-            idle.restart();
-            GstMapInfo map;
-            GstBuffer *buffer = gst_sample_get_buffer(sample);
-            if (!buffer || !gst_buffer_map(buffer, &map, GST_MAP_READ)) {
-                ok = false;
-            } else {
-                    GstCaps *sampleCaps = gst_sample_get_caps(sample);
-                const GstStructure *format = sampleCaps && gst_caps_get_size(sampleCaps)
-                    ? gst_caps_get_structure(sampleCaps, 0) : nullptr;
-                if (!format || g_strcmp0(gst_structure_get_string(format, "format"), "F32LE") != 0 ||
-                    g_strcmp0(gst_structure_get_string(format, "layout"), "interleaved") != 0 ||
-                    map.size % 4 != 0) {
-                    if (error) *error = QStringLiteral("Decoder did not deliver interleaved floating-point PCM.");
-                    ok = false;
-                }
-                for (gsize i = 0; ok && i < map.size; i += 4) {
-                    const quint32 bits = qFromLittleEndian<quint32>(map.data + i);
-                    float value;
-                    std::memcpy(&value, &bits, sizeof(value));
-                    if (!levels.add(value)) { ok = false; break; }
-                }
-                gst_buffer_unmap(buffer, &map);
-            }
-            gst_sample_unref(sample);
-        }
-        GstMessage *message = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR);
-        if (message) {
-            GError *detail = nullptr;
-            gst_message_parse_error(message, &detail, nullptr);
-            if (error && detail) *error = QString::fromUtf8(detail->message);
-            if (detail) g_error_free(detail);
-            gst_message_unref(message);
-            ok = false;
-        }
-        if (!sample && gst_app_sink_is_eos(GST_APP_SINK(sink))) break;
-        if (idle.elapsed() > 15000) {
-            if (error) *error = QStringLiteral("Audio analysis timed out.");
-            ok = false;
-        }
-    }
-    gst_element_set_state(pipeline, GST_STATE_NULL);
-    gst_object_unref(bus);
-    gst_object_unref(pipeline);
-    return ok && !cancelled(cancel) && levels.result(peak, rms);
+
 }
 
 bool canStageMedia(const QString &directory, qint64 bytes, qint64 reservedBytes)
@@ -369,7 +286,7 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                 }
                 double peak = 0, rms = 0;
                 QString levelError;
-                const bool measured = measureOutputLevels(input, cancel, peak, rms, &levelError);
+                const bool measured = measureOutputLevels(temporary, cancel, peak, rms, &levelError);
                 file.strip(TagLib::MPEG::File::AllTags);
                 file.setProperties(basic);
                 if (measured) {
@@ -702,12 +619,12 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             bool spaceLimited = false;
             const auto prior = saved.constFind(copy.libraryKey);
             const bool reuseEncoded = prior != saved.cend() && plan.simplifyMp3Tags &&
-                prior->metadataRevision > 0 && prior->metadataRevision < 6 &&
+                prior->metadataRevision > 0 && prior->metadataRevision < 7 &&
                 prior->relativePath == copy.relativePath && prior->sourceMtime == copy.sourceMtime &&
                 prior->sizeBytes == QFileInfo(copy.sourcePath).size() &&
                 prior->compressionKbps == plan.compressionKbps && QFileInfo(full).isFile() &&
                 !QFileInfo(full).isSymLink() && QFileInfo(full).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0;
-            if (copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags,
+            if ((reuseEncoded && prior->metadataRevision == 6) ? recalculateAudioMetadata(full, cancel, &copyError) : copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags,
                              plan.compressionKbps, plan.maxFileBytes, plan.reservedBytes, &spaceLimited, reuseEncoded)) {
                 item.status = SyncStatus::Copied;
                 item.message = syncStatusText(SyncStatus::Copied);
@@ -718,7 +635,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 track.sizeBytes = QFileInfo(copy.sourcePath).size();
                 track.sourceMtime = copy.sourceMtime;
                 track.compressionKbps = plan.compressionKbps;
-                if (plan.simplifyMp3Tags && QFileInfo(copy.relativePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 6;
+                if (plan.simplifyMp3Tags && QFileInfo(copy.relativePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 7;
                 track.playlistName = copy.playlistName;
                 track.title = copy.title;
                 saved.insert(track.libraryKey, track);
