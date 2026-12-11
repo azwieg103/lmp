@@ -87,6 +87,12 @@ WMA containers can be demuxed with `gstreamer1-plugins-ugly-free` (`asfdemux`). 
 - While LMP is open, **Stream → Turn on media streaming** shares the library read-only with DLNA TVs. See below.
 - A Burn tab that holds a list. Disc burning itself is not implemented; the list can be exported as M3U.
 
+## Recalculate audio metadata (1.2.32)
+
+Right-click a synchronized device and choose **Recalculate Audio Metadata…**. This optional background job reads managed MP3 files from the existing manifest and updates only the peak and RMS tags, without re-encoding audio or changing the library. Use the sync progress and Cancel controls; do not eject during the operation. Completed files remain updated if cancelled. The operation needs temporary space for one track on the device.
+
+Peak measurement requests native floating-point MP3 decoding and does not clamp amplitudes above 1.0. If the decoder cannot supply the required format, the file is left unchanged and counted as an error. Exact legacy private-frame mathematics remains unverified. Existing synchronized tracks are not forced through another full sync: metadata revision remains 6.
+
 ## Windows Media Player comparison and validation
 
 LMP is an independent implementation of a familiar library and removable-media workflow, not a binary-compatible replacement for Windows Media Player (WMP). The comparison below separates observed device output from intended behavior. The reference is a Windows-created USB drive labeled ANDY; DATA is the LMP-created test drive. Measurements were taken in December 2026 using file, ffprobe and FFmpeg astats on AlmaLinux 10.
