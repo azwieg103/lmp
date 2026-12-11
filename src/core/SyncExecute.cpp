@@ -75,9 +75,11 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
     gst_init(nullptr, nullptr);
     GstElement *pipeline = gst_pipeline_new(nullptr);
     GstElement *source = gst_element_factory_make("uridecodebin", nullptr);
+    const bool mp3 = QFileInfo(path).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0;
+    GstElement *convert = mp3 ? nullptr : gst_element_factory_make("audioconvert", nullptr);
     GstElement *sink = gst_element_factory_make("appsink", nullptr);
-    if (!pipeline || !source || !sink) {
-        for (auto *element : {pipeline, source, sink})
+    if (!pipeline || !source || !sink || (!mp3 && !convert)) {
+        for (auto *element : {pipeline, source, sink, convert})
             if (element) gst_object_unref(element);
         if (error) *error = QStringLiteral("Audio analysis elements unavailable.");
         return false;
@@ -86,10 +88,11 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
     g_object_set(source, "uri", uri.constData(), nullptr);
     GstCaps *caps = gst_caps_from_string("audio/x-raw,format=F32LE,layout=interleaved");
     // Negotiate floating-point PCM at the decoder, not after integer conversion.
-    g_object_set(source, "caps", caps, nullptr);
+    if (mp3) g_object_set(source, "caps", caps, nullptr);
     g_object_set(sink, "caps", caps, "sync", FALSE, "max-buffers", 8u, "drop", FALSE, nullptr);
     gst_caps_unref(caps);
     gst_bin_add_many(GST_BIN(pipeline), source, sink, nullptr);
+    if (convert) gst_bin_add(GST_BIN(pipeline), convert);
     g_signal_connect(source, "pad-added", G_CALLBACK(+[](GstElement *, GstPad *pad, gpointer data) {
         GstCaps *caps = gst_pad_get_current_caps(pad);
         if (!caps) caps = gst_pad_query_caps(pad, nullptr);
@@ -100,9 +103,9 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
             gst_object_unref(target);
         }
         if (caps) gst_caps_unref(caps);
-    }), sink);
+    }), convert ? convert : sink);
     GstBus *bus = gst_element_get_bus(pipeline);
-    bool ok = gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
+    bool ok = (!convert || gst_element_link(convert, sink)) && gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
     double squares = 0;
     quint64 count = 0;
     peak = 0;
@@ -117,7 +120,7 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
             if (!buffer || !gst_buffer_map(buffer, &map, GST_MAP_READ)) {
                 ok = false;
             } else {
-                GstCaps *sampleCaps = gst_sample_get_caps(sample);
+                    GstCaps *sampleCaps = gst_sample_get_caps(sample);
                 const GstStructure *format = sampleCaps && gst_caps_get_size(sampleCaps)
                     ? gst_caps_get_structure(sampleCaps, 0) : nullptr;
                 if (!format || g_strcmp0(gst_structure_get_string(format, "format"), "F32LE") != 0 ||
