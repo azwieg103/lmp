@@ -8,6 +8,8 @@
 
 namespace lmp {
 
+bool recalculateAudioMetadata(const QString &path, std::atomic<bool> *cancel, QString *error);
+
 bool syncSourceIsMusic(const QString &path);
 
 SyncReport executeSyncPlan(const QString &deviceRoot,
