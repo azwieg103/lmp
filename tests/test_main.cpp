@@ -459,6 +459,28 @@ private slots:
             ++frames;
         }
         QVERIFY(frames > 20);
+        const QString deviceSong = device.filePath(plan.copies.first().relativePath);
+        const QByteArray before = readAll(deviceSong);
+        std::atomic<bool> cancelled{true};
+        QString levelError;
+        QVERIFY(!lmp::recalculateAudioMetadata(deviceSong, &cancelled, &levelError));
+        QCOMPARE(readAll(deviceSong), before);
+        cancelled.store(false);
+        // A native float MP3 decoder may not be installed on every build host.
+        // In that case the original file must remain untouched.
+        if (lmp::recalculateAudioMetadata(deviceSong, &cancelled, &levelError)) {
+            TagLib::MPEG::File updated(encodedPath.constData(), false);
+            const auto first = updated.firstFrameOffset();
+            const auto last = updated.lastFrameOffset();
+            QVERIFY(first >= 0 && last >= first);
+            const QByteArray after = readAll(deviceSong);
+            const auto oldFirst = encoded.firstFrameOffset();
+            const auto oldLast = encoded.lastFrameOffset();
+            QCOMPARE(after.mid(first, last - first), before.mid(oldFirst, oldLast - oldFirst));
+        } else {
+            QCOMPARE(readAll(deviceSong), before);
+            qWarning() << "Native float MP3 recalculation unavailable:" << levelError;
+        }
         QCOMPARE(readAll(source), wav);
         const auto loaded = lmp::readManifest(device.path());
         QVERIFY(loaded.error.isEmpty());
