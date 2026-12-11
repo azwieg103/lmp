@@ -16,6 +16,7 @@ BuildRequires:  gstreamer1-devel
 BuildRequires:  gstreamer1-plugins-base-devel
 BuildRequires:  desktop-file-utils
 BuildRequires:  lame
+BuildRequires:  /usr/bin/ffmpeg
 BuildRequires:  gstreamer1-plugins-base
 BuildRequires:  gstreamer1-plugins-good
 
