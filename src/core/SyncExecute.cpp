@@ -13,6 +13,7 @@
 #include <gst/pbutils/pbutils.h>
 #include <gst/app/gstappsink.h>
 #include <QElapsedTimer>
+#include <QDateTime>
 
 #include <QDir>
 #include <QDirIterator>
@@ -404,6 +405,71 @@ void pruneEmptyParents(const QString &root, const QString &removedFile)
 }
 
 } // namespace
+
+bool recalculateAudioMetadata(const QString &path, std::atomic<bool> *cancel, QString *error)
+{
+    const QFileInfo original(path);
+    const auto fail = [&](const QString &message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (!original.isFile() || original.isSymLink() ||
+        original.suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) != 0)
+        return fail(QStringLiteral("Expected a regular MP3 file."));
+    if (cancelled(cancel)) return fail(QStringLiteral("Cancelled."));
+    double peak = 0, rms = 0;
+    if (!measureOutputLevels(path, cancel, peak, rms, error)) return false;
+
+    // Stage on the same filesystem; leave the original intact on failure.
+    QTemporaryFile staged(original.absolutePath() + QStringLiteral("/.lmp-levels-XXXXXX"));
+    QFile input(path);
+    if (!input.open(QIODevice::ReadOnly) || !staged.open())
+        return fail(QStringLiteral("Could not stage audio metadata."));
+    while (!input.atEnd()) {
+        if (cancelled(cancel)) return fail(QStringLiteral("Cancelled."));
+        const QByteArray block = input.read(1024 * 1024);
+        if (block.isEmpty() || staged.write(block) != block.size())
+            return fail(QStringLiteral("Could not copy audio for metadata update."));
+    }
+    input.close();
+    if (!staged.flush()) return fail(staged.errorString());
+    staged.close();
+    const QByteArray name = QFile::encodeName(staged.fileName());
+    {
+        TagLib::MPEG::File file(name.constData(), true);
+        if (!file.isValid() || !file.audioProperties())
+            return fail(QStringLiteral("Invalid MPEG audio."));
+        auto *tag = file.ID3v2Tag(true);
+        const auto replaceLevel = [&](const char *key, double value) {
+            while (auto *old = TagLib::ID3v2::UserTextIdentificationFrame::find(tag, key))
+                tag->removeFrame(old);
+            auto *frame = new TagLib::ID3v2::UserTextIdentificationFrame(TagLib::String::UTF8);
+            frame->setDescription(key);
+            frame->setText(TagLib::String(QByteArray::number(value, 'f', 8).constData(), TagLib::String::Latin1));
+            tag->addFrame(frame);
+        };
+        replaceLevel("LMP_SAMPLE_PEAK", peak);
+        replaceLevel("LMP_RMS_AMPLITUDE", rms);
+        if (!file.save(TagLib::MPEG::File::ID3v2, TagLib::File::StripNone, TagLib::ID3v2::v3))
+            return fail(QStringLiteral("Could not save audio levels."));
+    }
+    {
+        TagLib::MPEG::File check(name.constData(), false);
+        auto *tag = check.ID3v2Tag(false);
+        if (!tag || !TagLib::ID3v2::UserTextIdentificationFrame::find(tag, "LMP_SAMPLE_PEAK") ||
+            !TagLib::ID3v2::UserTextIdentificationFrame::find(tag, "LMP_RMS_AMPLITUDE"))
+            return fail(QStringLiteral("Audio level verification failed."));
+    }
+    const QFileInfo current(path);
+    if (cancelled(cancel) || current.isSymLink() || current.size() != original.size() ||
+        current.lastModified() != original.lastModified())
+        return fail(QStringLiteral("Cancelled or original file changed."));
+    if (!QFile::setPermissions(staged.fileName(), original.permissions()))
+        return fail(QStringLiteral("Could not preserve file permissions."));
+    if (std::rename(name.constData(), QFile::encodeName(path).constData()) != 0)
+        return fail(QStringLiteral("Could not replace audio metadata."));
+    return true;
+}
 
 bool syncSourceIsMusic(const QString &path)
 {
