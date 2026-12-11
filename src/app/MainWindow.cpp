@@ -1443,6 +1443,13 @@ void MainWindow::buildUi()
                 rebuildSyncManifest(true);
             });
             forceRebuild->setEnabled(!syncJobs_.contains(key));
+            auto *levels = menu.addAction(QStringLiteral("Recalculate Audio Metadata…"), this, [this, key] {
+                const int index = deviceCombo_->findData(key);
+                if (index < 0) return;
+                deviceCombo_->setCurrentIndex(index);
+                recalculateDeviceAudioMetadata();
+            });
+            levels->setEnabled(!syncJobs_.contains(key) && syncJobs_.size() < 2);
             menu.addSeparator();
             auto *eject = menu.addAction(QStringLiteral("Safely Eject Device"), this, [this, key] {
                 const int index = deviceCombo_->findData(key);
@@ -4814,6 +4821,74 @@ void MainWindow::rebuildSyncManifest(bool force)
                                "The next sync can manage the recovered tracks."),
         QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
     startManifestRebuild(volume, {}, force);
+}
+
+void MainWindow::recalculateDeviceAudioMetadata()
+{
+    const auto volume = currentVolume();
+    const QString key = volume.volumeKey;
+    const QString root = QDir(volume.mountPoint).canonicalPath();
+    if (volume.mountPoint.isEmpty() || root.isEmpty() || key.isEmpty() ||
+        syncJobs_.contains(key) || syncJobs_.size() >= 2) return;
+    if (QMessageBox::question(this, QStringLiteral("Recalculate Audio Metadata"),
+        QStringLiteral("Update peak and RMS tags on managed MP3 files on this device? Audio will not be re-encoded."),
+        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+    if (syncJobs_.contains(key) || syncJobs_.size() >= 2) return;
+    auto job = std::make_shared<DeviceSyncJob>();
+    job->root = root;
+    job->parentDevice = volume.parentDevice;
+    for (const auto &other : syncJobs_)
+        if (syncTargetsOverlap(other->root, root)) return;
+    job->phase = QStringLiteral("Recalculating audio metadata…");
+    job->watcher = new QFutureWatcher<SyncReport>(this);
+    syncJobs_.insert(key, job);
+    refreshSyncActivity();
+    connect(job->watcher, &QFutureWatcher<SyncReport>::finished, this, [this, job, key] {
+        const auto report = job->watcher->result();
+        job->watcher->deleteLater();
+        syncJobs_.remove(key);
+        if (closing_) return;
+        if (currentVolume().volumeKey == key) refreshSyncActivity();
+        const QString summary = QStringLiteral("Updated: %1; errors: %2; skipped: %3%4")
+            .arg(report.copied).arg(report.errors).arg(report.skipped)
+            .arg(report.cancelled ? QStringLiteral(" — cancelled") : QString());
+        QMessageBox::information(this, QStringLiteral("Audio metadata"), report.fatalError.isEmpty()
+            ? summary : report.fatalError);
+    });
+    const QPointer<MainWindow> self(this);
+    job->watcher->setFuture(QtConcurrent::run([job, root, key, self] {
+        SyncReport report;
+        const auto loaded = readManifest(root);
+        if (!loaded.error.isEmpty() || !loaded.exists) {
+            report.fatalError = loaded.error.isEmpty() ? QStringLiteral("A valid sync manifest is required.") : loaded.error;
+            return report;
+        }
+        QSet<QString> seen;
+        int done = 0;
+        const int total = int(loaded.manifest.tracks.size());
+        for (const auto &track : loaded.manifest.tracks) {
+            if (job->cancel.load()) { report.cancelled = true; break; }
+            QString error;
+            const QString path = resolvedDevicePath(root, track.relativePath, &error);
+            if (path.isEmpty()) {
+                ++report.errors;
+            } else if (QFileInfo(path).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) != 0 || seen.contains(path)) {
+                ++report.skipped;
+            } else {
+                seen.insert(path);
+                if (recalculateAudioMetadata(path, &job->cancel, &error)) ++report.copied;
+                else if (!job->cancel.load()) ++report.errors;
+            }
+            ++done;
+            if (self) QMetaObject::invokeMethod(self.data(), [self, job, key, done, total] {
+                if (!self || self->syncJobs_.value(key) != job) return;
+                job->percent = total ? int(100LL * done / total) : 100;
+                if (self->currentVolume().volumeKey == key) self->refreshSyncActivity();
+            }, Qt::QueuedConnection);
+        }
+        report.cancelled = job->cancel.load();
+        return report;
+    }));
 }
 
 void MainWindow::startManifestRebuild(const VolumeInfo &volume,
