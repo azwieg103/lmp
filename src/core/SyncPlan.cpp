@@ -261,7 +261,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
         const bool sameContent = found != previous.cend() && found->sizeBytes == track.sizeBytes
             && found->sourceMtime == track.sourceMtime
             && found->compressionKbps == plan.compressionKbps
-            && (QFileInfo(relative).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) != 0 || found->metadataRevision >= 6);
+            && (QFileInfo(relative).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) != 0 || found->metadataRevision >= 7);
         if (found != previous.cend() && samePath && sameContent) {
             SyncItemResult item;
             item.libraryKey = track.libraryKey;
