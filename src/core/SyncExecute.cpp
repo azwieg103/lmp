@@ -75,10 +75,9 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
     gst_init(nullptr, nullptr);
     GstElement *pipeline = gst_pipeline_new(nullptr);
     GstElement *source = gst_element_factory_make("uridecodebin", nullptr);
-    GstElement *convert = gst_element_factory_make("audioconvert", nullptr);
     GstElement *sink = gst_element_factory_make("appsink", nullptr);
-    if (!pipeline || !source || !convert || !sink) {
-        for (auto *element : {pipeline, source, convert, sink})
+    if (!pipeline || !source || !sink) {
+        for (auto *element : {pipeline, source, sink})
             if (element) gst_object_unref(element);
         if (error) *error = QStringLiteral("Audio analysis elements unavailable.");
         return false;
@@ -86,9 +85,11 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
     const QByteArray uri = QUrl::fromLocalFile(path).toEncoded();
     g_object_set(source, "uri", uri.constData(), nullptr);
     GstCaps *caps = gst_caps_from_string("audio/x-raw,format=F32LE,layout=interleaved");
+    // Negotiate floating-point PCM at the decoder, not after integer conversion.
+    g_object_set(source, "caps", caps, nullptr);
     g_object_set(sink, "caps", caps, "sync", FALSE, "max-buffers", 8u, "drop", FALSE, nullptr);
     gst_caps_unref(caps);
-    gst_bin_add_many(GST_BIN(pipeline), source, convert, sink, nullptr);
+    gst_bin_add_many(GST_BIN(pipeline), source, sink, nullptr);
     g_signal_connect(source, "pad-added", G_CALLBACK(+[](GstElement *, GstPad *pad, gpointer data) {
         GstCaps *caps = gst_pad_get_current_caps(pad);
         if (!caps) caps = gst_pad_query_caps(pad, nullptr);
@@ -99,10 +100,9 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
             gst_object_unref(target);
         }
         if (caps) gst_caps_unref(caps);
-    }), convert);
+    }), sink);
     GstBus *bus = gst_element_get_bus(pipeline);
-    bool ok = gst_element_link(convert, sink) &&
-        gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
+    bool ok = gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
     double squares = 0;
     quint64 count = 0;
     peak = 0;
