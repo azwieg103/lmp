@@ -34,6 +34,8 @@ signals:
     void stopClicked();
     void previousClicked();
     void rewindClicked();
+    void rewindFiveClicked();
+    void forwardFiveClicked();
     void forwardClicked();
     void nextClicked();
     void seekRequested(qint64 positionMs);
