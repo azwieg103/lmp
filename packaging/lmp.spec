@@ -23,6 +23,7 @@ Requires(pre):  procps-ng
 Requires:       epel-release
 Requires:       libdav1d
 Requires:       lame
+Requires:       /usr/bin/ffmpeg
 Requires:       avahi-tools
 Requires:       qt6-qtbase
 Requires:       qt6-qtbase-gui
