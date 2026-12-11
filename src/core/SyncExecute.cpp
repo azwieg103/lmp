@@ -117,7 +117,15 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
             if (!buffer || !gst_buffer_map(buffer, &map, GST_MAP_READ)) {
                 ok = false;
             } else {
-                if (map.size % 4 != 0) ok = false;
+                GstCaps *sampleCaps = gst_sample_get_caps(sample);
+                const GstStructure *format = sampleCaps && gst_caps_get_size(sampleCaps)
+                    ? gst_caps_get_structure(sampleCaps, 0) : nullptr;
+                if (!format || g_strcmp0(gst_structure_get_string(format, "format"), "F32LE") != 0 ||
+                    g_strcmp0(gst_structure_get_string(format, "layout"), "interleaved") != 0 ||
+                    map.size % 4 != 0) {
+                    if (error) *error = QStringLiteral("Decoder did not deliver interleaved floating-point PCM.");
+                    ok = false;
+                }
                 for (gsize i = 0; ok && i < map.size; i += 4) {
                     const quint32 bits = qFromLittleEndian<quint32>(map.data + i);
                     float value;
