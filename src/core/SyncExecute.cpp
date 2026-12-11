@@ -74,6 +74,46 @@ bool runEncoder(const QString &program, const QStringList &arguments, std::atomi
 bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
                          double &peak, double &rms, QString *error)
 {
+    if (QFileInfo(path).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) {
+        QProcess decoder;
+        decoder.setStandardErrorFile(QProcess::nullDevice());
+        decoder.start(QStringLiteral("ffmpeg"), {QStringLiteral("-nostdin"), QStringLiteral("-v"), QStringLiteral("error"),
+            QStringLiteral("-c:a"), QStringLiteral("mp3float"), QStringLiteral("-i"), path,
+            QStringLiteral("-map"), QStringLiteral("0:a:0"), QStringLiteral("-c:a"), QStringLiteral("pcm_f32le"),
+            QStringLiteral("-f"), QStringLiteral("f32le"), QStringLiteral("pipe:1")});
+        if (!decoder.waitForStarted()) {
+            if (error) *error = decoder.errorString();
+            return false;
+        }
+        AudioLevels levels;
+        QByteArray pending;
+        QElapsedTimer idle;
+        idle.start();
+        bool ok = true;
+        do {
+            if (cancelled(cancel) || idle.elapsed() > 15000) { ok = false; break; }
+            decoder.waitForReadyRead(100);
+            const QByteArray bytes = decoder.readAllStandardOutput();
+            if (!bytes.isEmpty()) idle.restart();
+            pending.append(bytes);
+            qsizetype i = 0;
+            for (; i + 4 <= pending.size(); i += 4) {
+                const quint32 bits = qFromLittleEndian<quint32>(reinterpret_cast<const uchar *>(pending.constData() + i));
+                float value;
+                std::memcpy(&value, &bits, sizeof(value));
+                if (!levels.add(value)) { ok = false; break; }
+            }
+            pending.remove(0, i);
+        } while (ok && (decoder.state() != QProcess::NotRunning || decoder.bytesAvailable() > 0));
+        if (decoder.state() != QProcess::NotRunning) {
+            decoder.kill();
+            decoder.waitForFinished();
+        }
+        if (ok && pending.isEmpty() && decoder.exitStatus() == QProcess::NormalExit &&
+            decoder.exitCode() == 0 && !cancelled(cancel) && levels.result(peak, rms)) return true;
+        if (error) *error = QStringLiteral("Native floating-point MP3 analysis failed or was cancelled.");
+        return false;
+    }
     gst_init(nullptr, nullptr);
     GstElement *pipeline = gst_pipeline_new(nullptr);
     GstElement *source = gst_element_factory_make("uridecodebin", nullptr);
