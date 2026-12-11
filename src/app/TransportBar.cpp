@@ -127,6 +127,15 @@ TransportBar::TransportBar(QWidget *parent)
     setObjectName(QStringLiteral("transport"));
     previous_ = new QPushButton(this);
     rewind_ = new QPushButton(QStringLiteral("−10"), this);
+    auto *rewindFive = new QPushButton(QStringLiteral("−5"), this);
+    auto *forwardFive = new QPushButton(QStringLiteral("+5"), this);
+    for (auto *button : {rewindFive, forwardFive}) {
+        button->setAutoRepeat(true);
+        button->setAutoRepeatDelay(400);
+        button->setAutoRepeatInterval(400);
+    }
+    rewindFive->setToolTip(QStringLiteral("Rewind 5 seconds (hold to keep skipping)"));
+    forwardFive->setToolTip(QStringLiteral("Fast forward 5 seconds (hold to keep skipping)"));
     play_ = new QPushButton(this);
     stop_ = new QPushButton(this);
     forward_ = new QPushButton(QStringLiteral("+10"), this);
@@ -159,7 +168,7 @@ TransportBar::TransportBar(QWidget *parent)
     for (QPushButton *button : {previous_, play_, stop_, next_, mute_}) {
         button->setFixedSize(36, 32);
     }
-    for (QPushButton *button : {rewind_, forward_}) {
+    for (QPushButton *button : {rewind_, rewindFive, forwardFive, forward_}) {
         const int textWidth = button->fontMetrics().horizontalAdvance(button->text()) + 18;
         button->setFixedSize(qMax(48, textWidth), 32);
     }
@@ -194,8 +203,10 @@ TransportBar::TransportBar(QWidget *parent)
     buttonLayout->setContentsMargins(8, 4, 8, 4);
     buttonLayout->addWidget(previous_);
     buttonLayout->addWidget(rewind_);
+    buttonLayout->addWidget(rewindFive);
     buttonLayout->addWidget(play_);
     buttonLayout->addWidget(stop_);
+    buttonLayout->addWidget(forwardFive);
     buttonLayout->addWidget(forward_);
     buttonLayout->addWidget(next_);
     buttonLayout->addStretch(1);
@@ -216,6 +227,8 @@ TransportBar::TransportBar(QWidget *parent)
     connect(stop_, &QPushButton::clicked, this, &TransportBar::stopClicked);
     connect(previous_, &QPushButton::clicked, this, &TransportBar::previousClicked);
     connect(rewind_, &QPushButton::clicked, this, &TransportBar::rewindClicked);
+    connect(rewindFive, &QPushButton::clicked, this, &TransportBar::rewindFiveClicked);
+    connect(forwardFive, &QPushButton::clicked, this, &TransportBar::forwardFiveClicked);
     connect(forward_, &QPushButton::clicked, this, &TransportBar::forwardClicked);
     connect(next_, &QPushButton::clicked, this, &TransportBar::nextClicked);
     connect(shuffle_, &QPushButton::toggled, this, &TransportBar::shuffleToggled);
