@@ -197,7 +197,10 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
             }
             args.append(mp3 ? source : pcm.fileName());
             args.append(encoded.fileName());
+            QElapsedTimer encodeClock;
+            encodeClock.start();
             if (!runEncoder(QStringLiteral("/usr/bin/lame"), args, cancel, error)) return false;
+            qInfo() << "SYNC encoded" << source << "ms" << encodeClock.elapsed();
             {
                 const QByteArray outputName = QFile::encodeName(encoded.fileName());
                 TagLib::MPEG::File output(outputName.constData(), false);
@@ -233,7 +236,9 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
         if (error) *error = QStringLiteral("Could not create the destination directory.");
         return false;
     }
-    QTemporaryFile out(destination + QStringLiteral(".lmp-partial-XXXXXX"));
+    QElapsedTimer stageClock;
+    stageClock.start();
+    QTemporaryFile out;
     if (!out.open()) {
         if (error) {
             *error = out.errorString();
@@ -267,9 +272,7 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
             QFile::remove(temporary);
             return false;
         }
-        if (copied) {
-            *copied += chunk.size();
-        }
+
     }
     if (!out.flush()) {
         if (error) *error = out.errorString();
@@ -313,6 +316,7 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
                 double peak = 0, rms = 0;
                 QString levelError;
                 const bool measured = measureOutputLevels(temporary, cancel, peak, rms, &levelError);
+                if (measured) qInfo() << "METADATA measured" << destination << "peak" << peak << "rms" << rms;
                 file.strip(TagLib::MPEG::File::AllTags);
                 file.setProperties(basic);
                 if (measured) {
@@ -363,14 +367,28 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
         if (error) *error = QStringLiteral("Sync cancelled.");
         return false;
     }
-    // The staging file lives on the same filesystem. Rename replaces the old copy atomically.
-    if (std::rename(QFile::encodeName(temporary).constData(), QFile::encodeName(destination).constData()) != 0) {
-        QFile::remove(temporary);
-        if (error) {
-            *error = QStringLiteral("Could not place the file on the device.");
-        }
+    qInfo() << "SYNC local staging" << destination << "ms" << stageClock.elapsed();
+    stageClock.restart();
+    QFile ready(temporary);
+    QSaveFile target(destination);
+    target.setDirectWriteFallback(false);
+    if (!ready.open(QIODevice::ReadOnly) || !target.open(QIODevice::WriteOnly)) {
+        if (error) *error = QStringLiteral("Could not open staged media or device output.");
         return false;
     }
+    if ((maxFileBytes > 0 && ready.size() > maxFileBytes) || !canStageMedia(QFileInfo(destination).absolutePath(), ready.size(), reservedBytes)) {
+        if (error) *error = QStringLiteral("Insufficient space for final staged media.");
+        return false;
+    }
+    while (!ready.atEnd()) {
+        if (cancelled(cancel)) { target.cancelWriting(); if (error) *error = QStringLiteral("Sync cancelled."); return false; }
+        const auto block = ready.read(1024 * 1024);
+        if (block.isEmpty() || target.write(block) != block.size()) { target.cancelWriting(); if (error) *error = QStringLiteral("Device write failed."); return false; }
+    }
+    if (cancelled(cancel)) { target.cancelWriting(); return false; }
+    if (!target.commit()) { if (error) *error = target.errorString(); return false; }
+    if (copied) *copied += ready.size();
+    qInfo() << "SYNC USB transfer" << destination << "bytes" << ready.size() << "ms" << stageClock.elapsed();
     return true;
 }
 
