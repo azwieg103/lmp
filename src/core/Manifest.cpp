@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "Manifest.h"
+#include <QDebug>
 
 #include "Naming.h"
 #include "Playlists.h"
@@ -189,8 +190,10 @@ bool markManifestPending(const QString &deviceRoot, QString *error)
 
 ManifestLoad readManifest(const QString &deviceRoot)
 {
+    qInfo() << "MANIFEST read" << deviceRoot;
     ManifestLoad failure;
     const bool pending = QFileInfo::exists(QDir(deviceRoot).filePath(QStringLiteral(".LMPSync.pending")));
+    qInfo() << "MANIFEST pending" << pending;
     const QString incomplete = QStringLiteral("A sync was interrupted before its manifest was committed. Rebuild the sync manifest.");
     for (const QString &path : manifestCandidates(deviceRoot)) {
         if (!QFile::exists(path)) continue;
@@ -405,6 +408,7 @@ Manifest reconstructManifest(const QString &deviceRoot, const QList<TrackMeta> &
 
 bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString *error, const QString &fileName, bool keepPrevious)
 {
+    qInfo() << "MANIFEST write" << deviceRoot << fileName << "tracks" << manifest.tracks.size() << "playlists" << manifest.playlists.size();
     const QString safeName = fileName.isEmpty() ? QStringLiteral("WMPInfo.xml") : fileName;
     QString pathError;
     const QString path = resolvedDevicePath(deviceRoot, safeName, &pathError);
@@ -498,6 +502,7 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
         if (error) *error = QStringLiteral("Could not clear the pending sync marker: %1").arg(marker.errorString());
         return false;
     }
+    qInfo() << "MANIFEST committed" << path;
     return true;
 }
 
