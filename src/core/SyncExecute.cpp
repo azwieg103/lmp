@@ -407,9 +407,10 @@ bool recalculateAudioMetadata(const QString &path, std::atomic<bool> *cancel, QS
         original.suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) != 0)
         return fail(QStringLiteral("Expected a regular MP3 file."));
     if (cancelled(cancel)) return fail(QStringLiteral("Cancelled."));
-    if (currentAudioLevels(path)) return true;
+    if (currentAudioLevels(path)) { qInfo() << "METADATA already current" << path; return true; }
     double peak = 0, rms = 0;
-    if (!measureOutputLevels(path, cancel, peak, rms, error)) return false;
+    if (!measureOutputLevels(path, cancel, peak, rms, error)) { qWarning() << "METADATA analysis failed" << path << (error ? *error : QString()); return false; }
+    qInfo() << "METADATA measured" << path << "peak" << peak << "rms" << rms;
 
     // Stage on the same filesystem; leave the original intact on failure.
     QTemporaryFile staged(original.absolutePath() + QStringLiteral("/.lmp-levels-XXXXXX"));
@@ -503,6 +504,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
 {
     SyncReport report;
     report.partnershipId = plan.partnershipId;
+    qInfo() << "SYNC start" << deviceRoot << "copies" << plan.copies.size() << "unchanged" << plan.unchanged.size() << "removals" << plan.removals.size();
     if (!plan.fatalError.isEmpty()) {
         report.fatalError = plan.fatalError;
         return report;
@@ -533,6 +535,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         tick.bytesCopied = bytesCopied;
         tick.bytesTotal = bytesTotal;
         tick.percent = static_cast<int>((qint64(completed) * 100) / tick.total);
+        qInfo() << "SYNC" << deviceRoot << phase << tick.completed << "/" << tick.total << item;
         if (progress) {
             progress(tick);
         }
@@ -931,6 +934,8 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                  syncStatusText(item.status), item.message));
     }
     if (!report.cancelled && report.fatalError.isEmpty()) completed = total;
+    qInfo() << "SYNC result" << deviceRoot << "copied" << report.copied << "unchanged" << report.unchanged << "removed" << report.removed << "errors" << report.errors << "cancelled" << report.cancelled << report.fatalError;
+    for (const auto &notice : report.notices) qInfo() << "SYNC notice" << notice;
     emitProgress(report.cancelled ? QStringLiteral("Cancelled") : QStringLiteral("Done"), QString());
     return report;
 }
