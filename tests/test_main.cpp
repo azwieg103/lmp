@@ -266,6 +266,47 @@ private slots:
 class TestSync : public QObject {
     Q_OBJECT
 private slots:
+    void incrementalDuplicateCleanupPreservesMusicAndCounts()
+    {
+        QTemporaryDir library;
+        QTemporaryDir device;
+        QVERIFY(library.isValid() && device.isValid());
+        const QString source = library.filePath(QStringLiteral("song.mp3"));
+        writeBytes(source, 32768);
+        const auto track = meta(source, 32768);
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("incremental");
+        const auto first = lmp::buildSyncPlan({track}, {}, options);
+        QCOMPARE(first.copies.size(), 1);
+        QCOMPARE(lmp::executeSyncPlan(device.path(), first, {}, nullptr).copied, 1);
+        const QString original = device.filePath(first.copies.first().relativePath);
+        const QFileInfo info(original);
+        const QString duplicate = info.absolutePath() + QLatin1Char('/') + info.completeBaseName() + QStringLiteral(" (2).mp3");
+        const QString distinct = info.absolutePath() + QLatin1Char('/') + info.completeBaseName() + QStringLiteral(" (3).mp3");
+        QVERIFY(QFile::copy(original, duplicate));
+        writeBytes(distinct, 123);
+        const auto baseline = lmp::readManifest(device.path());
+        QVERIFY(baseline.error.isEmpty());
+        const auto next = lmp::buildSyncPlan({track}, baseline.manifest, options);
+        QCOMPARE(next.copies.size(), 0);
+        QCOMPARE(next.unchanged.size(), 1);
+        const auto report = lmp::executeSyncPlan(device.path(), next, {}, nullptr);
+        QCOMPARE(report.copied, 0);
+        QCOMPARE(report.unchanged, 1);
+        QCOMPARE(report.removed, 1);
+        QCOMPARE(report.errors, 0);
+        QVERIFY(!QFile::exists(duplicate));
+        QCOMPARE(readAll(distinct).size(), 123);
+        QCOMPARE(readAll(original), readAll(source));
+        const auto finalManifest = lmp::readManifest(device.path());
+        QVERIFY(finalManifest.error.isEmpty());
+        const auto again = lmp::executeSyncPlan(device.path(), lmp::buildSyncPlan({track}, finalManifest.manifest, options), {}, nullptr);
+        QCOMPARE(again.copied, 0);
+        QCOMPARE(again.unchanged, 1);
+        QCOMPARE(again.removed, 0);
+        QCOMPARE(again.errors, 0);
+    }
+
     void concurrentJobsCancelIndependently()
     {
         QTemporaryDir library;
