@@ -70,6 +70,7 @@ cmake --build build -j"$(nproc)"
 cd build && QT_QPA_PLATFORM=offscreen ctest --output-on-failure
 
 %install
+install -d -m 1733 %{buildroot}/var/log/lmp
 DESTDIR=%{buildroot} cmake --install build
 desktop-file-validate %{buildroot}%{_datadir}/applications/lmp.desktop
 
@@ -101,6 +102,7 @@ gtk-update-icon-cache -q %{_datadir}/icons/hicolor || :
 update-desktop-database %{_datadir}/applications || :
 
 %files
+%attr(1733,root,root) %dir /var/log/lmp
 %license LICENSE
 %doc README.md
 %{_bindir}/lmp
