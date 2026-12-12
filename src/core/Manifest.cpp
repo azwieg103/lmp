@@ -1,3 +1,4 @@
+#include <algorithm>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "Manifest.h"
@@ -421,6 +422,44 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
     // Keep the previous complete manifest for recovery; never replace it with damaged XML.
     const auto previous = keepPrevious ? readManifestFile(path) : ManifestLoad{};
     if (previous.exists && previous.error.isEmpty()) {
+        const auto &old = previous.manifest;
+        auto tracks = old.tracks;
+        auto desired = manifest.tracks;
+        auto byPath = [](const ManifestTrack &a, const ManifestTrack &b) {
+            if (a.relativePath != b.relativePath) return a.relativePath < b.relativePath;
+            return a.libraryKey < b.libraryKey;
+        };
+        std::sort(tracks.begin(), tracks.end(), byPath);
+        std::sort(desired.begin(), desired.end(), byPath);
+        bool same = old.partnershipId == manifest.partnershipId && old.deviceName == manifest.deviceName
+            && tracks.size() == desired.size() && old.playlists.size() == manifest.playlists.size();
+        for (int i = 0; same && i < tracks.size(); ++i) {
+            const auto &a = tracks.at(i);
+            const auto &b = desired.at(i);
+            same = a.libraryKey == b.libraryKey && a.relativePath == b.relativePath &&
+                a.sizeBytes == b.sizeBytes && a.sourceMtime == b.sourceMtime &&
+                a.compressionKbps == b.compressionKbps && a.metadataRevision == b.metadataRevision &&
+                a.playlistName == b.playlistName && a.title == b.title;
+        }
+        auto playlists = old.playlists;
+        auto wanted = manifest.playlists;
+        auto byPlaylist = [](const ManifestPlaylist &a, const ManifestPlaylist &b) {
+            if (a.relativePath != b.relativePath) return a.relativePath < b.relativePath;
+            return a.name < b.name;
+        };
+        std::sort(playlists.begin(), playlists.end(), byPlaylist);
+        std::sort(wanted.begin(), wanted.end(), byPlaylist);
+        for (int i = 0; same && i < playlists.size(); ++i)
+            same = playlists.at(i).name == wanted.at(i).name && playlists.at(i).relativePath == wanted.at(i).relativePath;
+        if (same) {
+            QFile marker(QDir(deviceRoot).filePath(QStringLiteral(".LMPSync.pending")));
+            if (marker.exists() && !marker.remove()) {
+                if (error) *error = QStringLiteral("Could not clear the pending sync marker: %1").arg(marker.errorString());
+                return false;
+            }
+            qInfo() << "MANIFEST unchanged; write skipped" << path;
+            return true;
+        }
         QFile source(path);
         QSaveFile backup(path + QStringLiteral(".bak"));
         backup.setDirectWriteFallback(false);
