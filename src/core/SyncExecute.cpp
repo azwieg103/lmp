@@ -873,6 +873,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         for (const auto &track : saved) owned.insert(track.relativePath.toCaseFolded());
         const QRegularExpression numbered(QStringLiteral(" \\([0-9]+\\)$"));
         int duplicates = 0;
+        QHash<QString, QFileInfoList> numberedByDirectory;
         for (const auto &track : saved) {
             if (cancelled(cancel)) break;
             const QString full = resolvedDevicePath(deviceRoot, track.relativePath, nullptr);
@@ -880,7 +881,17 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             if (full.isEmpty() || !info.isFile() || info.isSymLink() || info.suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) != 0) continue;
             QString stem = info.completeBaseName();
             stem.remove(numbered);
-            for (const QFileInfo &candidate : info.dir().entryInfoList(QDir::Files | QDir::NoSymLinks)) {
+            const QString directory = info.absolutePath();
+            if (!numberedByDirectory.contains(directory)) {
+                QFileInfoList candidates;
+                for (const auto &entry : info.dir().entryInfoList(QDir::Files | QDir::NoSymLinks)) {
+                    if (entry.suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0 && numbered.match(entry.completeBaseName()).hasMatch())
+                        candidates.append(entry);
+                }
+                numberedByDirectory.insert(directory, candidates);
+            }
+            for (const QFileInfo &candidate : numberedByDirectory.value(directory)) {
+                if (!QFileInfo::exists(candidate.absoluteFilePath())) continue;
                 if (cancelled(cancel)) break;
                 if (candidate.suffix().compare(info.suffix(), Qt::CaseInsensitive) != 0 || !numbered.match(candidate.completeBaseName()).hasMatch()) continue;
                 QString other = candidate.completeBaseName();
