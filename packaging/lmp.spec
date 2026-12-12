@@ -21,6 +21,7 @@ BuildRequires:  gstreamer1-plugins-base
 BuildRequires:  gstreamer1-plugins-good
 
 Requires(pre):  procps-ng
+Requires(pre):  shadow-utils
 Requires:       epel-release
 Requires:       libdav1d
 Requires:       lame
@@ -70,11 +71,12 @@ cmake --build build -j"$(nproc)"
 cd build && QT_QPA_PLATFORM=offscreen ctest --output-on-failure
 
 %install
-install -d -m 1733 %{buildroot}/var/log/lmp
+install -d -m 0775 %{buildroot}/var/log/lmp
 DESTDIR=%{buildroot} cmake --install build
 desktop-file-validate %{buildroot}%{_datadir}/applications/lmp.desktop
 
 %pre
+getent group lmp >/dev/null || /usr/sbin/groupadd -r lmp || exit 1
 # Stop old application instances before replacing the executable.
 # Match the exact process name across all logged-in users.
 if [ "$1" -gt 1 ]; then
@@ -102,7 +104,7 @@ gtk-update-icon-cache -q %{_datadir}/icons/hicolor || :
 update-desktop-database %{_datadir}/applications || :
 
 %files
-%attr(1733,root,root) %dir /var/log/lmp
+%attr(0775,root,lmp) %dir /var/log/lmp
 %license LICENSE
 %doc README.md
 %{_bindir}/lmp
