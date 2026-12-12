@@ -12,6 +12,48 @@
 #include <QLockFile>
 #include <QStandardPaths>
 #include <QMessageBox>
+#include <QFile>
+#include <QDateTime>
+#include <QMutex>
+#include <QDebug>
+#include <cstdio>
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+
+namespace {
+void logMessage(QtMsgType type, const QMessageLogContext &context, const QString &message)
+{
+    static QMutex mutex;
+    QMutexLocker lock(&mutex);
+    const QString level = type == QtDebugMsg ? QStringLiteral("DEBUG") :
+        type == QtInfoMsg ? QStringLiteral("INFO") : type == QtWarningMsg ?
+        QStringLiteral("WARN") : QStringLiteral("ERROR");
+    QString clean = message;
+    clean.replace(QLatin1Char('\n'), QStringLiteral("\\n"));
+    clean.replace(QLatin1Char('\r'), QStringLiteral("\\r"));
+    const QByteArray line = QStringLiteral("%1 [%2] pid=%3 %4 %5\n")
+        .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs), level)
+        .arg(QCoreApplication::applicationPid()).arg(QString::fromUtf8(context.category ? context.category : "lmp"), clean).toUtf8();
+    const QByteArray path = QFile::encodeName(QStringLiteral("/var/log/lmp/lmp-%1.log").arg(getuid()));
+    int fd = ::open(path.constData(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+        struct stat st {};
+        if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() && st.st_nlink == 1 && (st.st_mode & 0077) == 0) {
+            if (st.st_size >= 20 * 1024 * 1024) {
+                ::close(fd);
+                fd = -1;
+                const QByteArray old = path + ".1";
+                if (::rename(path.constData(), old.constData()) == 0)
+                    fd = ::open(path.constData(), O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+            }
+            if (fd >= 0) (void)::write(fd, line.constData(), size_t(line.size()));
+        }
+        if (fd >= 0) ::close(fd);
+    }
+    if (type != QtInfoMsg && type != QtDebugMsg) std::fputs(line.constData(), stderr);
+}
+}
 
 int main(int argc, char *argv[])
 {
@@ -57,6 +99,8 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    qInstallMessageHandler(logMessage);
+    qInfo() << "LMP startup" << LMP_VERSION;
     lmp::MainWindow window;
     window.show();
     if (parser.isSet(play)) {
@@ -71,5 +115,7 @@ int main(int argc, char *argv[])
             application.quit();
         });
     }
-    return application.exec();
+    const int result = application.exec();
+    qInfo() << "LMP shutdown" << result;
+    return result;
 }
