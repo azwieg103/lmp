@@ -10,6 +10,11 @@
 #include <QCryptographicHash>
 #include <QFileInfo>
 #include <QHash>
+#include <QCache>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QDateTime>
+#include <sys/stat.h>
 #include <QRandomGenerator>
 #include <QSet>
 #include <QUuid>
@@ -18,6 +23,33 @@
 
 namespace lmp {
 namespace {
+
+QByteArray cachedDigest(const QString &path)
+{
+    static QMutex mutex;
+    static QCache<QString, QByteArray> cache(32768);
+    auto identity = [&]() -> QString {
+        struct stat st {};
+        if (::stat(QFile::encodeName(path).constData(), &st) != 0) return {};
+        return path + QStringLiteral("|%1:%2:%3:%4:%5:%6:%7")
+            .arg(qulonglong(st.st_dev)).arg(qulonglong(st.st_ino)).arg(qlonglong(st.st_size))
+            .arg(qlonglong(st.st_mtim.tv_sec)).arg(qlonglong(st.st_mtim.tv_nsec))
+            .arg(qlonglong(st.st_ctim.tv_sec)).arg(qlonglong(st.st_ctim.tv_nsec));
+    };
+    const QString key = identity();
+    if (key.isEmpty()) return {};
+    {
+        QMutexLocker lock(&mutex);
+        if (const auto *hit = cache.object(key)) return *hit;
+    }
+    QFile source(path);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!source.open(QIODevice::ReadOnly) || !hash.addData(&source) || identity() != key) return {};
+    const auto digest = hash.result();
+    QMutexLocker lock(&mutex);
+    cache.insert(key, new QByteArray(digest));
+    return digest;
+}
 
 bool artKey(const QString &libraryKey)
 {
@@ -141,11 +173,9 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     QList<TrackMeta> distinct;
     for (const auto &track : unique) {
         if (track.sizeBytes > 0 && sizeCounts.value(track.sizeBytes) > 1) {
-            QFile source(track.sourcePath);
-            if (source.open(QIODevice::ReadOnly)) {
-                QCryptographicHash hash(QCryptographicHash::Sha256);
-                if (hash.addData(&source)) {
-                    const auto digest = hash.result();
+            {
+                const auto digest = cachedDigest(track.sourcePath);
+                if (!digest.isEmpty()) {
                     if (canonicalKeys.contains(digest)) {
                         aliases.insert(track.libraryKey, canonicalKeys.value(digest));
                         continue;
