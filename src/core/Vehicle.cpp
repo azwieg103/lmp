@@ -284,9 +284,34 @@ VehicleProfile buickRegal2013Profile()
     return profile;
 }
 
+// Negative legacy model IDs distinguish other makes without a database migration.
+// Limits are editable compatibility defaults, not certified radio capacities.
+VehicleProfile ram2016Profile()
+{
+    VehicleProfile profile = typicalVehicleProfile();
+    profile.buickModelYear = -2016;
+    profile.maxTracks = 2500;
+    profile.maxDepth = 5;
+    profile.skipArtwork = false;
+    return profile;
+}
+
+VehicleProfile malibu2013Profile()
+{
+    VehicleProfile profile = buickRegal2013Profile();
+    profile.buickModelYear = -2013;
+    profile.maxTracks = 2500;
+    profile.maxFolders = 512;
+    return profile;
+}
+
 VehicleProfile vehicleProfileForPreset(VehiclePreset preset)
 {
     switch (preset) {
+    case VehiclePreset::Ram2016:
+        return ram2016Profile();
+    case VehiclePreset::Malibu2013:
+        return malibu2013Profile();
     case VehiclePreset::BuickRegal2013:
         return buickRegal2013Profile();
     case VehiclePreset::BuickRegal2017:
