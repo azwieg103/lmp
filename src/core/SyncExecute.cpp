@@ -547,6 +547,25 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         }
     }
 
+    QElapsedTimer checkpointClock;
+    checkpointClock.start();
+    auto checkpoint = [&]() {
+        Manifest partial = plan.baseline;
+        partial.partnershipId = plan.partnershipId;
+        partial.deviceName = plan.deviceName;
+        partial.tracks = saved.values();
+        const QString name = plan.relationshipFile.isEmpty() ? QStringLiteral("WMPInfo.xml") : plan.relationshipFile;
+        QString error;
+        if (!writeManifest(deviceRoot, partial, &error, name) ||
+            !markManifestPending(deviceRoot, &error)) {
+            report.fatalError = error;
+            ++report.errors;
+            return false;
+        }
+        checkpointClock.restart();
+        return true;
+    };
+
     bool stop = false;
     auto remove = [&](const PlannedRemoval &removal) {
         QString error;
@@ -696,6 +715,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         report.items.append(item);
         ++completed;
         emitProgress(QStringLiteral("Copying"), copy.title.isEmpty() ? copy.relativePath : copy.title);
+        if (!stop && checkpointClock.elapsed() >= 30000 && !checkpoint()) stop = true;
         if (stop) {
             break;
         }
