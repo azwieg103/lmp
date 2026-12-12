@@ -31,6 +31,10 @@
 #include <cstdio>
 
 #include <algorithm>
+#include <future>
+#include <memory>
+#include <deque>
+#include <QThread>
 #include <cmath>
 #include <cstring>
 #include <QtEndian>
@@ -677,12 +681,41 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     QList<PlannedCopy> copies = plan.copies;
     copies.append(repairs);
     total += repairs.size();
+    struct Prepared {
+        std::shared_ptr<QTemporaryFile> file;
+        QString error;
+        bool ok = false;
+    };
+    const int workers = std::max(1, std::min(3, QThread::idealThreadCount() - 1));
+    qInfo() << "SYNC preparation workers" << workers;
+    std::deque<std::future<Prepared>> pending;
+    qsizetype submitted = 0;
+    auto submit = [&]() {
+        if (submitted >= copies.size() || cancelled(cancel)) return;
+        const auto copy = copies.at(submitted++);
+        const QString full = resolvedDevicePath(deviceRoot, copy.relativePath, nullptr);
+        const auto prior = saved.constFind(copy.libraryKey);
+        const bool legacy = prior != saved.cend() && prior->metadataRevision > 0 && prior->metadataRevision < 7;
+        pending.emplace_back(std::async(std::launch::async, [&, copy, full, legacy]() {
+            Prepared result;
+            if (legacy || full.isEmpty() || cancelled(cancel)) return result;
+            if (!QFileInfo::exists(copy.sourcePath) || !syncSourceIsMusic(copy.sourcePath)) return result;
+            result.file = std::make_shared<QTemporaryFile>();
+            result.ok = prepareMedia(copy.sourcePath, full, *result.file, cancel, &result.error,
+                                     plan.simplifyMp3Tags, plan.compressionKbps, plan.maxFileBytes, false);
+            return result;
+        }));
+    };
+    if (!stop) for (int i = 0; i < workers; ++i) submit();
     for (const PlannedCopy &copy : copies) {
         if (stop || cancelled(cancel)) {
             stop = true;
             report.cancelled = true;
             break;
         }
+        if (pending.empty()) break;
+        Prepared prepared = pending.front().get();
+        pending.pop_front();
         SyncItemResult item;
         item.libraryKey = copy.libraryKey;
         item.title = copy.title;
@@ -712,8 +745,17 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 prior->sizeBytes == QFileInfo(copy.sourcePath).size() &&
                 prior->compressionKbps == plan.compressionKbps && QFileInfo(full).isFile() &&
                 !QFileInfo(full).isSymLink() && QFileInfo(full).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0;
-            if ((reuseEncoded && prior->metadataRevision == 6) ? recalculateAudioMetadata(full, cancel, &copyError) : copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags,
-                             plan.compressionKbps, plan.maxFileBytes, plan.reservedBytes, &spaceLimited, reuseEncoded)) {
+            bool success = false;
+            if (reuseEncoded && prior->metadataRevision == 6)
+                success = recalculateAudioMetadata(full, cancel, &copyError);
+            else if (prepared.file && !reuseEncoded) {
+                copyError = prepared.error;
+                success = prepared.ok && writePreparedMedia(prepared.file->fileName(), full, &bytesCopied, cancel,
+                    &copyError, plan.maxFileBytes, plan.reservedBytes, &spaceLimited);
+            } else
+                success = copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags,
+                    plan.compressionKbps, plan.maxFileBytes, plan.reservedBytes, &spaceLimited, reuseEncoded);
+            if (success) {
                 item.status = SyncStatus::Copied;
                 item.message = syncStatusText(SyncStatus::Copied);
                 report.copied++;
@@ -748,11 +790,13 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         ++completed;
         emitProgress(QStringLiteral("Copying"), copy.title.isEmpty() ? copy.relativePath : copy.title);
         if (!stop && checkpointClock.elapsed() >= 30000 && !checkpoint()) stop = true;
+        if (!stop) submit();
         if (stop) {
             break;
         }
     }
 
+    pending.clear(); // Join outstanding preparation before finalizing the device.
     for (const auto &removal : deferred) {
         const auto replacement = pathByKey.value(removal.libraryKey);
         if (!replacement.isEmpty() && replacement.compare(removal.relativePath, Qt::CaseInsensitive) != 0)
