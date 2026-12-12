@@ -1,4 +1,5 @@
 #include <QTreeWidgetItemIterator>
+#include <QDebug>
 #include <QElapsedTimer>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -723,6 +724,7 @@ MainWindow::~MainWindow() = default;
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (!closing_) qInfo() << "APPLICATION close requested";
     closing_ = true;
     cancelScan_.store(true);
     for (const auto &job : syncJobs_) job->cancel.store(true);
@@ -1978,6 +1980,7 @@ void MainWindow::refreshDevices()
             const QSignalBlocker blocker(deviceCombo_);
             const int previous = deviceCombo_->currentIndex();
             deviceCombo_->setCurrentIndex(index);
+            qInfo() << "SYNC automatic trigger" << volume.mountPoint;
             startSync({}, false, true, false);
             deviceCombo_->setCurrentIndex(previous);
             if (syncJobs_.contains(volume.volumeKey)) autoSynced_.insert(volume.volumeKey);
@@ -5080,6 +5083,7 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
 
 void MainWindow::cancelSync()
 {
+    qInfo() << "SYNC cancel requested" << currentVolume().mountPoint;
     const auto job = syncJobs_.value(currentVolume().volumeKey);
     if (job) {
         job->cancel.store(true);
