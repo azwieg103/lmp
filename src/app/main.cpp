@@ -39,7 +39,7 @@ void logMessage(QtMsgType type, const QMessageLogContext &context, const QString
     int fd = ::open(path.constData(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
     if (fd >= 0) {
         struct stat st {};
-        if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() && st.st_nlink == 1 && (st.st_mode & 0077) == 0) {
+        if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() && st.st_nlink == 1 && (st.st_mode & 0022) == 0 && ::fchmod(fd, 0644) == 0) {
             if (st.st_size >= 20 * 1024 * 1024) {
                 ::close(fd);
                 fd = -1;
@@ -47,7 +47,7 @@ void logMessage(QtMsgType type, const QMessageLogContext &context, const QString
                 if (::rename(path.constData(), old.constData()) == 0)
                     fd = ::open(path.constData(), O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
             }
-            if (fd >= 0) (void)::write(fd, line.constData(), size_t(line.size()));
+            if (fd >= 0 && ::fchmod(fd, 0644) == 0) (void)::write(fd, line.constData(), size_t(line.size()));
         }
         if (fd >= 0) ::close(fd);
     }
