@@ -463,6 +463,11 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
     QHash<QString, int> priority;
     for (int i = 0; i < plan.selectionOrder.size(); ++i) priority.insert(plan.selectionOrder.at(i), i);
     for (auto &slot : items) slot.originalIndex = priority.value(slot.libraryKey, slot.originalIndex);
+    // Keep duplicate selection independent of whether a track needs copying.
+    std::stable_sort(items.begin(), items.end(), [](const Slot &a, const Slot &b) {
+        if (a.originalIndex != b.originalIndex) return a.originalIndex < b.originalIndex;
+        return a.libraryKey < b.libraryKey;
+    });
     QHash<QString, QString> exclusionReasons;
     int unsupported = 0;
     if (simplifyMp3) {
