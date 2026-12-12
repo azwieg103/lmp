@@ -1,3 +1,4 @@
+#include <QDebug>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "Vehicle.h"
@@ -539,7 +540,30 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
         order.append(i);
     }
     std::sort(order.begin(), order.end(), [&](int a, int b) { return items.at(a).originalIndex < items.at(b).originalIndex; });
+    // Reserve compatible existing destinations before assigning new collision suffixes.
+    // A stable library key must not change filenames merely because selection order changes.
+    QSet<int> retained;
     for (int slotIndex : order) {
+        Slot &slot = items[slotIndex];
+        if (slot.drop) continue;
+        const auto prior = previous.value(slot.libraryKey);
+        if (prior.relativePath.isEmpty() || prior.sizeBytes != slot.sizeBytes ||
+            prior.sourceMtime != slot.sourceMtime || prior.compressionKbps != plan.compressionKbps) continue;
+        if (parentOf(prior.relativePath).compare(parentOf(slot.newPath), Qt::CaseInsensitive) != 0) continue;
+        const auto key = prior.relativePath.toLower();
+        if (used.contains(key)) continue;
+        bool compatible = prior.relativePath.compare(slot.newPath, Qt::CaseInsensitive) == 0;
+        for (int suffix = 2; !compatible && suffix <= items.size() + 1; ++suffix) {
+            if (withCopySuffix(slot.newPath, suffix).compare(prior.relativePath, Qt::CaseInsensitive) == 0) compatible = true;
+            if (suffix >= 32) break;
+        }
+        if (!compatible) continue;
+        slot.newPath = prior.relativePath;
+        used.insert(key);
+        retained.insert(slotIndex);
+    }
+    for (int slotIndex : order) {
+        if (retained.contains(slotIndex)) continue;
         Slot &slot = items[slotIndex];
         if (slot.drop) continue;
         QString path = slot.newPath;
@@ -668,6 +692,9 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
             plan.unchanged.append(item);
             continue;
         }
+        qInfo() << "SYNC plan update" << slot.libraryKey << "old" << prior.relativePath << "new" << slot.newPath
+                << "sizeMatch" << (prior.sizeBytes == slot.sizeBytes) << "mtimeMatch" << (prior.sourceMtime == slot.sourceMtime)
+                << "compressionMatch" << (prior.compressionKbps == plan.compressionKbps) << "revision" << prior.metadataRevision;
         PlannedCopy copy;
         copy.libraryKey = slot.libraryKey;
         copy.sourcePath = slot.sourcePath;
