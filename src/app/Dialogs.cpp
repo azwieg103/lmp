@@ -69,7 +69,7 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     vehicleLayout->addWidget(vehicle_);
     preset_ = new QComboBox(this);
     preset_->addItems({QStringLiteral("Typical car stereo"), QStringLiteral("Strict (older unit)"),
-                       QStringLiteral("Large library"), QStringLiteral("Buick Regal (2017) — IntelliLink"), QStringLiteral("Buick Regal (2013) — IntelliLink"), QStringLiteral("Custom")});
+                       QStringLiteral("Large library"), QStringLiteral("Buick Regal (2017) — IntelliLink"), QStringLiteral("Buick Regal (2013) — IntelliLink"), QStringLiteral("RAM (2016) — Uconnect"), QStringLiteral("Chevrolet Malibu (2013) — MyLink"), QStringLiteral("Custom")});
     vehicleLayout->addWidget(preset_);
     auto *limits = new QFormLayout;
     auto makeLimit = [this](int value) {
@@ -108,9 +108,9 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     layout->addWidget(vehicleBox);
 
     const VehicleProfile stored = vehicleProfileFromDevice(device);
-    int presetIndex = 5;
-    const VehicleProfile presets[] = {typicalVehicleProfile(), strictVehicleProfile(), largeVehicleProfile(), buickRegal2017Profile(), buickRegal2013Profile()};
-    for (int i = 0; i < 5; ++i) {
+    int presetIndex = 7;
+    const VehicleProfile presets[] = {typicalVehicleProfile(), strictVehicleProfile(), largeVehicleProfile(), buickRegal2017Profile(), buickRegal2013Profile(), ram2016Profile(), malibu2013Profile()};
+    for (int i = 0; i < 7; ++i) {
         const VehicleProfile &candidate = presets[i];
         if (stored.maxFilesPerFolder == candidate.maxFilesPerFolder && stored.maxFolders == candidate.maxFolders
             && stored.maxTracks == candidate.maxTracks && stored.maxDepth == candidate.maxDepth
@@ -121,6 +121,8 @@ DeviceSetupDialog::DeviceSetupDialog(const DeviceRecord &device, const QList<Pla
     }
     if (stored.buickModelYear == 2013) presetIndex = 4;
     if (stored.buickModelYear == 2017) presetIndex = 3;
+    if (stored.buickModelYear == -2016) presetIndex = 5;
+    if (stored.buickModelYear == -2013) presetIndex = 6;
     buickModelYear_ = stored.buickModelYear;
     preset_->setCurrentIndex(presetIndex);
     connect(preset_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) { applyPreset(index); });
@@ -236,10 +238,10 @@ void DeviceSetupDialog::moveSelected(bool up)
 
 void DeviceSetupDialog::applyPreset(int index)
 {
-    if (index < 0 || index > 4) {
+    if (index < 0 || index > 6) {
         return;
     }
-    const VehiclePreset ids[] = {VehiclePreset::Typical, VehiclePreset::Strict, VehiclePreset::Large, VehiclePreset::BuickRegal2017, VehiclePreset::BuickRegal2013};
+    const VehiclePreset ids[] = {VehiclePreset::Typical, VehiclePreset::Strict, VehiclePreset::Large, VehiclePreset::BuickRegal2017, VehiclePreset::BuickRegal2013, VehiclePreset::Ram2016, VehiclePreset::Malibu2013};
     const VehicleProfile profile = vehicleProfileForPreset(ids[index]);
     fillingPreset_ = true;
     buickModelYear_ = profile.buickModelYear;
@@ -260,7 +262,7 @@ void DeviceSetupDialog::markCustom()
     if (fillingPreset_) {
         return;
     }
-    preset_->setCurrentIndex(5);
+    preset_->setCurrentIndex(7);
 }
 
 DeviceSetupResult DeviceSetupDialog::result() const
