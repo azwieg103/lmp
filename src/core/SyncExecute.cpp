@@ -687,7 +687,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         bool ok = false;
     };
     const int workers = std::max(1, std::min(3, QThread::idealThreadCount() - 1));
-    qInfo() << "SYNC preparation workers" << workers;
+    qInfo() << "SYNC preparation workers" << workers << "USB writers" << 1 << "staging slots" << workers + 1;
     std::deque<std::future<Prepared>> pending;
     qsizetype submitted = 0;
     auto submit = [&]() {
@@ -716,6 +716,9 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         if (pending.empty()) break;
         Prepared prepared = pending.front().get();
         pending.pop_front();
+        // Refill before writing: the three preparation slots can run while
+        // this single consumer commits the previous staged file to USB.
+        submit();
         SyncItemResult item;
         item.libraryKey = copy.libraryKey;
         item.title = copy.title;
@@ -790,7 +793,6 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         ++completed;
         emitProgress(QStringLiteral("Copying"), copy.title.isEmpty() ? copy.relativePath : copy.title);
         if (!stop && checkpointClock.elapsed() >= 30000 && !checkpoint()) stop = true;
-        if (!stop) submit();
         if (stop) {
             break;
         }
