@@ -166,8 +166,7 @@ bool canStageMedia(const QString &directory, qint64 bytes, qint64 reservedBytes)
     return fileBlocks + directoryBlocks <= (available - reservedBytes) / block;
 }
 
-bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags, int compressionKbps, qint64 maxFileBytes,
-                  qint64 reservedBytes, bool *spaceLimited, bool reuseEncoded)
+bool prepareMedia(const QString &source, const QString &destination, QTemporaryFile &out, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags, int compressionKbps, qint64 maxFileBytes, bool reuseEncoded)
 {
     QTemporaryFile encoded;
     QString input = reuseEncoded ? destination : source;
@@ -227,18 +226,8 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
         }
         return false;
     }
-    if (!canStageMedia(QFileInfo(destination).absolutePath(), in.size(), reservedBytes)) {
-        *spaceLimited = true;
-        if (error) *error = QStringLiteral("Skipped to keep space free for manifest recovery.");
-        return false;
-    }
-    if (!QDir().mkpath(QFileInfo(destination).absolutePath())) {
-        if (error) *error = QStringLiteral("Could not create the destination directory.");
-        return false;
-    }
     QElapsedTimer stageClock;
     stageClock.start();
-    QTemporaryFile out;
     if (!out.open()) {
         if (error) {
             *error = out.errorString();
@@ -368,7 +357,22 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
         return false;
     }
     qInfo() << "SYNC local staging" << destination << "ms" << stageClock.elapsed();
-    stageClock.restart();
+    return true;
+}
+
+bool writePreparedMedia(const QString &temporary, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, qint64 maxFileBytes, qint64 reservedBytes, bool *spaceLimited)
+{
+    QElapsedTimer stageClock;
+    stageClock.start();
+    if (!canStageMedia(QFileInfo(destination).absolutePath(), QFileInfo(temporary).size(), reservedBytes)) {
+        *spaceLimited = true;
+        if (error) *error = QStringLiteral("Skipped to keep space free for manifest recovery.");
+        return false;
+    }
+    if (!QDir().mkpath(QFileInfo(destination).absolutePath())) {
+        if (error) *error = QStringLiteral("Could not create the destination directory.");
+        return false;
+    }
     QFile ready(temporary);
     QSaveFile target(destination);
     target.setDirectWriteFallback(false);
@@ -385,11 +389,18 @@ bool copyContents(const QString &source, const QString &destination, qint64 *cop
         const auto block = ready.read(1024 * 1024);
         if (block.isEmpty() || target.write(block) != block.size()) { target.cancelWriting(); if (error) *error = QStringLiteral("Device write failed."); return false; }
     }
-    if (cancelled(cancel)) { target.cancelWriting(); return false; }
+    if (cancelled(cancel)) { target.cancelWriting(); if (error) *error = QStringLiteral("Sync cancelled."); return false; }
     if (!target.commit()) { if (error) *error = target.errorString(); return false; }
     if (copied) *copied += ready.size();
     qInfo() << "SYNC USB transfer" << destination << "bytes" << ready.size() << "ms" << stageClock.elapsed();
     return true;
+}
+
+bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags, int compressionKbps, qint64 maxFileBytes, qint64 reservedBytes, bool *spaceLimited, bool reuseEncoded)
+{
+    QTemporaryFile staged;
+    return prepareMedia(source, destination, staged, cancel, error, simplifyMp3Tags, compressionKbps, maxFileBytes, reuseEncoded)
+        && writePreparedMedia(staged.fileName(), destination, copied, cancel, error, maxFileBytes, reservedBytes, spaceLimited);
 }
 
 void pruneEmptyParents(const QString &root, const QString &removedFile)
