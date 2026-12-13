@@ -18,6 +18,8 @@
 #include <QSet>
 
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSaveFile>
 #include <QTemporaryFile>
 
@@ -189,6 +191,55 @@ bool markManifestPending(const QString &deviceRoot, QString *error)
     return false;
 }
 
+// Append only after the destination file has been committed.
+bool appendManifestJournal(const QString &root, const QString &partnership, const ManifestTrack &t, QString *error)
+{
+    const auto path = resolvedDevicePath(root, QStringLiteral(".LMPSync.journal"), error);
+    if (path.isEmpty()) return false;
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Append)) { if (error) *error = f.errorString(); return false; }
+    QJsonObject o{{"partnership", partnership}, {"key", t.libraryKey}, {"path", t.relativePath},
+        {"size", QString::number(t.sizeBytes)}, {"mtime", QString::number(t.sourceMtime)},
+        {"compression", t.compressionKbps}, {"revision", t.metadataRevision}, {"playlist", t.playlistName}, {"title", t.title}};
+    const auto line = QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n';
+    if (f.write(line) != line.size() || !f.flush()) { if (error) *error = f.errorString(); return false; }
+#if defined(__linux__)
+    if (::fsync(f.handle()) != 0) { if (error) *error = QString::fromLocal8Bit(std::strerror(errno)); return false; }
+#endif
+    return true;
+}
+
+static bool replayJournal(const QString &root, Manifest &m)
+{
+    QFile f(QDir(root).filePath(QStringLiteral(".LMPSync.journal")));
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    QHash<QString, ManifestTrack> tracks;
+    for (const auto &t : m.tracks) tracks.insert(t.libraryKey, t);
+    while (!f.atEnd()) {
+        const auto line = f.readLine();
+        if (!line.endsWith('\n')) break; // Ignore an interrupted final record.
+        QJsonParseError err;
+        const auto doc = QJsonDocument::fromJson(line, &err);
+        if (err.error != QJsonParseError::NoError || !doc.isObject()) return false;
+        const auto o = doc.object();
+        if (o.value("partnership").toString() != m.partnershipId) return false;
+        ManifestTrack t;
+        t.libraryKey = o.value("key").toString();
+        t.relativePath = o.value("path").toString();
+        t.sizeBytes = o.value("size").toString().toLongLong();
+        t.sourceMtime = o.value("mtime").toString().toLongLong();
+        t.compressionKbps = o.value("compression").toInt();
+        t.metadataRevision = o.value("revision").toInt();
+        t.playlistName = o.value("playlist").toString();
+        t.title = o.value("title").toString();
+        const auto path = resolvedDevicePath(root, t.relativePath, nullptr);
+        if (!t.libraryKey.isEmpty() && isAudioPath(t.relativePath) && !path.isEmpty() && QFileInfo(path).isFile())
+            tracks.insert(t.libraryKey, t);
+    }
+    m.tracks = tracks.values();
+    return true;
+}
+
 ManifestLoad readManifest(const QString &deviceRoot)
 {
     qInfo() << "MANIFEST read" << deviceRoot;
@@ -211,6 +262,7 @@ ManifestLoad readManifest(const QString &deviceRoot)
             if (!failure.exists) {
                 if (!pending) return candidate;
                 auto recovery = candidate;
+                if (replayJournal(deviceRoot, recovery.manifest)) return recovery;
                 recovery.error = incomplete;
                 return recovery;
             }
