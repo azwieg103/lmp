@@ -553,6 +553,25 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         return report;
     }
 
+    const QString journalPath = QDir(deviceRoot).filePath(QStringLiteral(".LMPSync.journal"));
+    const QString markerPath = QDir(deviceRoot).filePath(QStringLiteral(".LMPSync.pending"));
+    // Consolidate a recovered baseline before starting a new transaction.
+    if (QFileInfo::exists(markerPath) || plan.baseline.partnershipId.isEmpty()) {
+        Manifest baseline = plan.baseline;
+        baseline.partnershipId = plan.partnershipId;
+        baseline.deviceName = plan.deviceName;
+        const QString name = plan.relationshipFile.isEmpty() ? QStringLiteral("WMPInfo.xml") : plan.relationshipFile;
+        if (!writeManifest(deviceRoot, baseline, &report.fatalError, name)) return report;
+    }
+    if (QFileInfo::exists(journalPath) && !QFile::remove(journalPath)) {
+        report.fatalError = QStringLiteral("Could not clear previous sync journal.");
+        return report;
+    }
+    { QFile journal(journalPath);
+      if (!journal.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+          report.fatalError = journal.errorString(); return report;
+      }
+    }
     if (!markManifestPending(deviceRoot, &report.fatalError)) return report;
 
     int total = plan.removals.size() + plan.copies.size() + plan.artwork.size() + plan.playlists.size() + 1;
@@ -582,25 +601,6 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             saved.insert(track.libraryKey, track);
         }
     }
-
-    QElapsedTimer checkpointClock;
-    checkpointClock.start();
-    auto checkpoint = [&]() {
-        Manifest partial = plan.baseline;
-        partial.partnershipId = plan.partnershipId;
-        partial.deviceName = plan.deviceName;
-        partial.tracks = saved.values();
-        const QString name = plan.relationshipFile.isEmpty() ? QStringLiteral("WMPInfo.xml") : plan.relationshipFile;
-        QString error;
-        if (!writeManifest(deviceRoot, partial, &error, name) ||
-            !markManifestPending(deviceRoot, &error)) {
-            report.fatalError = error;
-            ++report.errors;
-            return false;
-        }
-        checkpointClock.restart();
-        return true;
-    };
 
     bool stop = false;
     auto remove = [&](const PlannedRemoval &removal) {
@@ -772,6 +772,10 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 track.playlistName = copy.playlistName;
                 track.title = copy.title;
                 saved.insert(track.libraryKey, track);
+                if (!appendManifestJournal(deviceRoot, plan.partnershipId, track, &report.fatalError)) {
+                    ++report.errors;
+                    stop = true;
+                }
                 pathByKey.insert(copy.libraryKey, copy.relativePath);
             } else if (spaceLimited) {
                 item.status = SyncStatus::SkippedNoSpace;
@@ -792,7 +796,6 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         report.items.append(item);
         ++completed;
         emitProgress(QStringLiteral("Copying"), copy.title.isEmpty() ? copy.relativePath : copy.title);
-        if (!stop && checkpointClock.elapsed() >= 30000 && !checkpoint()) stop = true;
         if (stop) {
             break;
         }
@@ -985,6 +988,10 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             report.fatalError = manifestError;
         }
     } else {
+        if (!QFile::remove(journalPath) && QFileInfo::exists(journalPath)) {
+            ++report.errors;
+            report.notices.append(QStringLiteral("Could not remove consolidated sync journal."));
+        }
         const QStringList names = {QStringLiteral("WMPInfo.xml"), QStringLiteral(".LMPSync.xml")};
         for (const QString &name : names) {
             if (name == relationship) {
