@@ -553,6 +553,24 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         return report;
     }
 
+    QElapsedTimer validationTimer;
+    validationTimer.start();
+    QHash<QString, bool> baselinePresence;
+    QHash<QString, ManifestTrack> saved;
+    for (const ManifestTrack &track : plan.baseline.tracks) {
+        if (cancelled(cancel)) { report.cancelled = true; return report; }
+        QString error;
+        const QString full = resolvedDevicePath(deviceRoot, track.relativePath, &error);
+        const bool present = !full.isEmpty() && QFileInfo(full).isFile();
+        baselinePresence.insert(track.relativePath, present);
+        if (present) {
+            saved.insert(track.libraryKey, track);
+        }
+    }
+
+    qInfo() << "SYNC baseline validation ms" << validationTimer.elapsed() << "entries" << baselinePresence.size();
+    validationTimer.restart();
+
     const QString journalPath = QDir(deviceRoot).filePath(QStringLiteral(".LMPSync.journal"));
     const QString markerPath = QDir(deviceRoot).filePath(QStringLiteral(".LMPSync.pending"));
     // Consolidate a recovered baseline before starting a new transaction.
@@ -592,15 +610,6 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             progress(tick);
         }
     };
-
-    QHash<QString, ManifestTrack> saved;
-    for (const ManifestTrack &track : plan.baseline.tracks) {
-        QString error;
-        const QString full = resolvedDevicePath(deviceRoot, track.relativePath, &error);
-        if (!full.isEmpty() && QFileInfo(full).isFile()) {
-            saved.insert(track.libraryKey, track);
-        }
-    }
 
     bool stop = false;
     auto remove = [&](const PlannedRemoval &removal) {
@@ -655,8 +664,14 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     QList<PlannedCopy> repairs;
     for (const SyncItemResult &kept : plan.unchanged) {
         QString error;
-        const QString full = resolvedDevicePath(deviceRoot, kept.relativePath, &error);
-        const bool present = !full.isEmpty() && QFileInfo(full).isFile();
+        if (cancelled(cancel)) { stop = true; report.cancelled = true; break; }
+        bool present;
+        if (plan.removals.isEmpty() && baselinePresence.contains(kept.relativePath)) {
+            present = baselinePresence.value(kept.relativePath);
+        } else {
+            const QString full = resolvedDevicePath(deviceRoot, kept.relativePath, &error);
+            present = !full.isEmpty() && QFileInfo(full).isFile();
+        }
         if (present) {
             pathByKey.insert(kept.libraryKey, kept.relativePath);
             report.items.append(kept);
@@ -686,7 +701,8 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         QString error;
         bool ok = false;
     };
-    const int workers = std::max(1, std::min(3, QThread::idealThreadCount() - 1));
+    qInfo() << "SYNC unchanged validation ms" << validationTimer.elapsed();
+    const int workers = copies.isEmpty() ? 0 : std::max(1, std::min(3, QThread::idealThreadCount() - 1));
     qInfo() << "SYNC preparation workers" << workers << "USB writers" << 1 << "staging slots" << workers + 1;
     std::deque<std::future<Prepared>> pending;
     qsizetype submitted = 0;
