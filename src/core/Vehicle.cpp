@@ -481,34 +481,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
         }
         if (unsupported) plan.notices.append(QStringLiteral("Buick compatibility: %1 tracks with unsupported file extensions skipped.").arg(unsupported));
     }
-    if (simplifyMp3) {
-        // Hash only equal-sized candidates, and never collapse distinct recordings by title alone.
-        QHash<qint64, QList<int>> candidates;
-        for (int i = 0; i < items.size(); ++i)
-            if (!items.at(i).drop) candidates[items.at(i).sizeBytes].append(i);
-        int duplicates = 0;
-        for (const auto &indices : candidates) {
-            if (indices.size() < 2) continue;
-            QSet<QByteArray> hashes;
-            for (int i : indices) {
-                if (cancel && cancel->load()) return plan;
-                QFile source(items.at(i).sourcePath);
-                if (!source.open(QIODevice::ReadOnly)) continue;
-                QCryptographicHash hash(QCryptographicHash::Sha256);
-                while (!source.atEnd()) {
-                    if (cancel && cancel->load()) return plan;
-                    const auto chunk = source.read(256 * 1024);
-                    if (chunk.isEmpty()) break;
-                    hash.addData(chunk);
-                }
-                if (source.error() != QFile::NoError) continue;
-                const auto digest = hash.result();
-                if (hashes.contains(digest)) { items[i].drop = true; exclusionReasons.insert(items[i].libraryKey, QStringLiteral("Byte-identical duplicate")); ++duplicates; }
-                else hashes.insert(digest);
-            }
-        }
-        plan.notices.append(QStringLiteral("Buick compatibility: %1 byte-identical duplicate tracks skipped.").arg(duplicates));
-    }
+    // Preserve every distinct library key in vehicle profiles as well.
     int foldersSplit = 0;
     if (profile.maxFilesPerFolder > 0) {
         QHash<QString, QList<int>> groups;
