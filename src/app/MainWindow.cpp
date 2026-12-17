@@ -4672,7 +4672,9 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
     std::atomic<bool> *cancel = &job->cancel;
     const QString databasePath = libraryDatabasePath();
     const QString volumeKey = volume.volumeKey;
-    job->watcher->setFuture(QtConcurrent::run([root, tracks, manifest, options, volume, job, cancel, self, databasePath, volumeKey, collectSaved, allowEmpty, requestedRows] {
+    const bool verifyAllMusic = collectSaved && device.syncEntireLibrary;
+    job->watcher->setFuture(QtConcurrent::run([root, tracks, manifest, options, volume, job, cancel, self, databasePath, volumeKey, collectSaved, allowEmpty, requestedRows, verifyAllMusic] {
+        QSet<QString> expectedLibraryKeys;
         QList<TrackMeta> prepared = tracks;
         if (collectSaved) {
             Database workerDb;
@@ -4681,6 +4683,12 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
                 SyncReport report;
                 report.fatalError = error;
                 return report;
+            }
+            if (verifyAllMusic) {
+                for (const auto &record : workerDb.allTracks()) {
+                    if (cancel->load()) { SyncReport report; report.cancelled = true; return report; }
+                    if (isAudioPath(record.path)) expectedLibraryKeys.insert(record.path);
+                }
             }
             QHash<QString, QByteArray> artworkCache;
             auto *artwork = options.vehicle.enabled && options.vehicle.skipArtwork ? nullptr : &artworkCache;
@@ -4719,7 +4727,7 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
         }
         QElapsedTimer throttle;
         throttle.start();
-        return runSyncJob(root, prepared, manifest, options, volume, [self, &throttle, volumeKey, job](const SyncProgress &progress) {
+        auto report = runSyncJob(root, prepared, manifest, options, volume, [self, &throttle, volumeKey, job](const SyncProgress &progress) {
             if (progress.percent < 100 && throttle.elapsed() < 250) {
                 return;
             }
@@ -4736,6 +4744,47 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
                 if (self->currentVolume().volumeKey == volumeKey) self->refreshSyncActivity();
             }, Qt::QueuedConnection);
         }, cancel);
+        if (!verifyAllMusic || report.cancelled || !report.fatalError.isEmpty()) return report;
+
+        // Compare the library snapshot with the committed manifest and physical files.
+        const auto finalManifest = readManifest(root);
+        QSet<QString> expectedPaths;
+        QSet<QString> verifiedKeys;
+        QSet<QString> diskPaths;
+        if (!finalManifest.error.isEmpty()) {
+            ++report.errors;
+            report.notices.append(QStringLiteral("Full sync verification: %1").arg(finalManifest.error));
+        } else {
+            for (const auto &entry : finalManifest.manifest.tracks) {
+                if (!expectedLibraryKeys.contains(entry.libraryKey)) continue;
+                QString error;
+                const QString path = resolvedDevicePath(root, entry.relativePath, &error);
+                if (!path.isEmpty() && error.isEmpty() && QFileInfo(path).isFile()
+                    && !QFileInfo(path).isSymLink() && isAudioPath(path)
+                    && !expectedPaths.contains(QDir::cleanPath(entry.relativePath))) {
+                    expectedPaths.insert(QDir::cleanPath(entry.relativePath));
+                    verifiedKeys.insert(entry.libraryKey);
+                }
+            }
+        }
+        QDirIterator files(root, QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDirIterator::Subdirectories);
+        while (files.hasNext() && !cancel->load()) {
+            const QString path = files.next();
+            if (isAudioPath(path)) diskPaths.insert(QDir::cleanPath(QDir(root).relativeFilePath(path)));
+        }
+        if (cancel->load()) { report.cancelled = true; return report; }
+        const auto missing = expectedLibraryKeys - verifiedKeys;
+        const auto unexpected = diskPaths - expectedPaths;
+        report.notices.append(QStringLiteral("Full sync verification: library=%1 disk=%2 matched=%3 missing=%4 unexpected=%5")
+            .arg(expectedLibraryKeys.size()).arg(diskPaths.size()).arg(verifiedKeys.size())
+            .arg(missing.size()).arg(unexpected.size()));
+        for (const auto &key : missing)
+            report.notices.append(QStringLiteral("Missing library file: %1").arg(key));
+        for (const auto &path : unexpected)
+            report.notices.append(QStringLiteral("Unexpected device audio file: %1").arg(path));
+        if (!missing.isEmpty() || !unexpected.isEmpty() || diskPaths.size() != expectedLibraryKeys.size())
+            ++report.errors;
+        return report;
     }));
 }
 
