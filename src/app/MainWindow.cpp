@@ -4727,7 +4727,7 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
         }
         QElapsedTimer throttle;
         throttle.start();
-        auto report = runSyncJob(root, prepared, manifest, options, volume, [self, &throttle, volumeKey, job](const SyncProgress &progress) {
+        const auto progressCallback = [self, &throttle, volumeKey, job](const SyncProgress &progress) {
             if (progress.percent < 100 && throttle.elapsed() < 250) {
                 return;
             }
@@ -4743,19 +4743,26 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
                 job->currentItem = progress.currentItem;
                 if (self->currentVolume().volumeKey == volumeKey) self->refreshSyncActivity();
             }, Qt::QueuedConnection);
-        }, cancel);
+        };
+        auto report = runSyncJob(root, prepared, manifest, options, volume, progressCallback, cancel);
         if (!verifyAllMusic || report.cancelled || !report.fatalError.isEmpty()) return report;
 
-        // Compare the library snapshot with the committed manifest and physical files.
-        const auto finalManifest = readManifest(root);
         QSet<QString> expectedPaths;
         QSet<QString> verifiedKeys;
         QSet<QString> diskPaths;
-        if (!finalManifest.error.isEmpty()) {
-            ++report.errors;
-            report.notices.append(QStringLiteral("Full sync verification: %1").arg(finalManifest.error));
-        } else {
+        int repairedCopies = 0;
+        for (int attempt = 0; attempt <= 3; ++attempt) {
+            if (cancel->load()) { report.cancelled = true; return report; }
+            const auto finalManifest = readManifest(root);
+            expectedPaths.clear();
+            verifiedKeys.clear();
+            if (!finalManifest.error.isEmpty() || !finalManifest.exists) {
+                ++report.errors;
+                report.notices.append(QStringLiteral("Full sync verification: valid manifest required. %1").arg(finalManifest.error));
+                return report;
+            }
             for (const auto &entry : finalManifest.manifest.tracks) {
+                if (cancel->load()) { report.cancelled = true; return report; }
                 if (!expectedLibraryKeys.contains(entry.libraryKey)) continue;
                 QString error;
                 const QString path = resolvedDevicePath(root, entry.relativePath, &error);
@@ -4766,7 +4773,23 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
                     verifiedKeys.insert(entry.libraryKey);
                 }
             }
+            const auto missing = expectedLibraryKeys - verifiedKeys;
+            if (missing.isEmpty() || attempt == 3) break;
+            bool repairable = false;
+            for (const auto &track : prepared) {
+                if (missing.contains(track.libraryKey)) { repairable = true; break; }
+            }
+            if (!repairable || report.skipped > 0) break;
+            // Replan the entire selection, not just missing tracks: a partial
+            // selection would mark healthy managed files for removal.
+            auto repairOptions = options;
+            repairOptions.takeOver = false;
+            auto retry = runSyncJob(root, prepared, finalManifest.manifest, repairOptions, volume, progressCallback, cancel);
+            repairedCopies += retry.copied;
+            report = std::move(retry);
+            if (report.cancelled || !report.fatalError.isEmpty()) return report;
         }
+        report.notices.append(QStringLiteral("Automatic full sync repair: %1 files copied during retries.").arg(repairedCopies));
         QDirIterator files(root, QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDirIterator::Subdirectories);
         while (files.hasNext() && !cancel->load()) {
             const QString path = files.next();
