@@ -5184,14 +5184,55 @@ void MainWindow::ejectDevice()
         QMessageBox::information(this, QStringLiteral("Eject"), QStringLiteral("The current sync target is not a removable drive."));
         return;
     }
-    QProcess process;
-    process.start(QStringLiteral("udisksctl"), {QStringLiteral("unmount"), QStringLiteral("-b"), volume.devicePath});
-    if (!process.waitForStarted(3000) || !process.waitForFinished(30000)
-        || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-        QMessageBox::warning(this, QStringLiteral("Eject"),
-                             QStringLiteral("Could not unmount %1.\n%2")
-                                 .arg(volume.devicePath, QString::fromUtf8(process.readAllStandardError())));
-        return;
+    auto unmount = [&](bool force, QString *error) {
+        QProcess process;
+        QStringList args{QStringLiteral("unmount"), QStringLiteral("-b"), volume.devicePath};
+        if (force) args.append(QStringLiteral("--force"));
+        process.start(QStringLiteral("udisksctl"), args);
+        const bool ok = process.waitForStarted(3000) && process.waitForFinished(30000)
+            && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+        *error = QString::fromUtf8(process.readAllStandardError());
+        if (process.state() != QProcess::NotRunning) {
+            process.kill();
+            process.waitForFinished(3000);
+        }
+        return ok;
+    };
+    QString error;
+    if (!unmount(false, &error)) {
+        const bool busy = error.contains(QStringLiteral("DeviceBusy"), Qt::CaseInsensitive)
+            || error.contains(QStringLiteral("target is busy"), Qt::CaseInsensitive);
+        // Do not force a drive with any active LMP operation, including a
+        // manifest rebuild. Never kill unrelated applications holding files.
+        bool active = false;
+        for (const auto &job : syncJobs_) {
+            if (syncTargetsOverlap(job->root, root) ||
+                (!volume.parentDevice.isEmpty() && volume.parentDevice == job->parentDevice)) {
+                active = true;
+                break;
+            }
+        }
+        if (!busy || active || !unmount(true, &error)) {
+            QMessageBox::warning(this, QStringLiteral("Eject"),
+                QStringLiteral("Could not unmount %1.\\n%2").arg(volume.devicePath, error));
+            return;
+        }
+    }
+    // A forced unmount may be lazy. Do not power off while the mount is
+    // still visible, or while another partition on this drive is mounted.
+    for (const auto &storage : QStorageInfo::mountedVolumes()) {
+        const QString device = QString::fromLocal8Bit(storage.device());
+        bool sameDrive = device == volume.devicePath || device == volume.parentDevice;
+        for (const auto &partition : probedVolumes_) {
+            if (!volume.parentDevice.isEmpty() && partition.parentDevice == volume.parentDevice
+                && device == partition.devicePath) sameDrive = true;
+        }
+        if (sameDrive) {
+            QMessageBox::warning(this, QStringLiteral("Eject"),
+                QStringLiteral("A partition is still mounted. Do not remove the drive yet."));
+            refreshDevices();
+            return;
+        }
     }
     if (!volume.parentDevice.isEmpty() && volume.parentDevice != volume.devicePath) {
         QProcess power;
