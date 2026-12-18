@@ -515,11 +515,15 @@ QStringList blockedFiles(const QString &root, const Manifest &manifest, qint64 *
 SyncReport runSyncJob(const QString &root, const QList<TrackMeta> &tracks, const Manifest &manifest, SyncOptions options,
                       const VolumeInfo &volume, const std::function<void(const SyncProgress &)> &progress, std::atomic<bool> *cancel)
 {
+    QElapsedTimer stageTimer;
+    stageTimer.start();
+    qInfo() << "SYNC device enumeration started" << root;
     qint64 usedBytes = volume.usedBytes;
     readDeviceSpace(root, &options.capacityBytes, &usedBytes);
     qint64 managed = 0;
     options.blockedRelativePaths = blockedFiles(root, manifest, &managed, cancel);
     if (cancel->load()) { SyncReport report; report.cancelled = true; return report; }
+    qInfo() << "SYNC device enumeration ms" << stageTimer.restart();
     options.unmanagedBytes = usedBytes > managed ? usedBytes - managed : 0;
     const QString filesystem = volume.fsType.isEmpty()
         ? QString::fromLatin1(QStorageInfo(root).fileSystemType()) : volume.fsType;
@@ -527,8 +531,10 @@ SyncReport runSyncJob(const QString &root, const QList<TrackMeta> &tracks, const
     if (filesystem == QLatin1String("vfat") || filesystem == QLatin1String("msdos"))
         options.maxFileBytes = 0xffffffffLL;
     SyncPlan plan = buildSyncPlan(tracks, manifest, options);
+    qInfo() << "SYNC plan construction ms" << stageTimer.restart();
     if (options.vehicle.enabled && plan.fatalError.isEmpty()) {
         plan = applyVehicleProfile(std::move(plan), options.vehicle, cancel);
+        qInfo() << "SYNC vehicle planning ms" << stageTimer.restart();
         switch (fat) {
         case Fat32Status::Verified:
             plan.filesystemNotice = QStringLiteral("Buick compatibility: FAT32 verified.");
@@ -4674,6 +4680,9 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
     const QString volumeKey = volume.volumeKey;
     const bool verifyAllMusic = collectSaved && device.syncEntireLibrary;
     job->watcher->setFuture(QtConcurrent::run([root, tracks, manifest, options, volume, job, cancel, self, databasePath, volumeKey, collectSaved, allowEmpty, requestedRows, verifyAllMusic] {
+        QElapsedTimer preparationTimer;
+        preparationTimer.start();
+        qInfo() << "SYNC preparation started" << root;
         QSet<QString> expectedLibraryKeys;
         QList<TrackMeta> prepared = tracks;
         if (collectSaved) {
@@ -4711,14 +4720,29 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
             }
         }
         if (cancel->load()) { SyncReport report; report.cancelled = true; return report; }
+        qInfo() << "SYNC library collection ms" << preparationTimer.restart() << "tracks" << prepared.size();
+        QHash<QString, ManifestTrack> previousSources;
+        for (const auto &entry : manifest.tracks) previousSources.insert(entry.libraryKey, entry);
         QHash<QString, bool> checkedSources;
+        int reusedSources = 0;
         prepared.removeIf([&](const TrackMeta &track) {
             if (cancel->load()) return true;
             if (pathContained(root, QDir(root).relativeFilePath(track.sourcePath))) return true;
-            if (!checkedSources.contains(track.sourcePath))
-                checkedSources.insert(track.sourcePath, syncSourceIsMusic(track.sourcePath));
+            if (!checkedSources.contains(track.sourcePath)) {
+                const auto prior = previousSources.constFind(track.libraryKey);
+                // A previously synchronized audio source with unchanged size
+                // and mtime does not require another expensive media probe.
+                const bool known = prior != previousSources.cend()
+                    && prior->sizeBytes == track.sizeBytes && prior->sourceMtime == track.sourceMtime
+                    && isAudioPath(prior->relativePath) && isAudioPath(track.sourcePath)
+                    && QFileInfo(track.sourcePath).isFile();
+                if (known) ++reusedSources;
+                checkedSources.insert(track.sourcePath, known || syncSourceIsMusic(track.sourcePath));
+            }
             return !checkedSources.value(track.sourcePath);
         });
+        qInfo() << "SYNC source validation ms" << preparationTimer.restart()
+                << "unique sources" << checkedSources.size() << "reused" << reusedSources;
         if (cancel->load()) { SyncReport report; report.cancelled = true; return report; }
         if (prepared.isEmpty() && !allowEmpty) {
             SyncReport report;
