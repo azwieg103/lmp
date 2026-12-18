@@ -78,7 +78,26 @@ ManifestLoad readManifestFile(const QString &path)
         result.error = file.errorString();
         return result;
     }
-    QXmlStreamReader xml(&file);
+    // Snapshot the bounded manifest before parsing. Avoid repeated device
+    // reads (including EOF retries) inside Qt's streaming XML parser.
+    constexpr qint64 maxManifestBytes = 128LL * 1024 * 1024;
+    QByteArray data;
+    while (true) {
+        const QByteArray chunk = file.read(256 * 1024);
+        if (file.error() != QFileDevice::NoError) {
+            result.error = file.errorString();
+            return result;
+        }
+        if (chunk.isEmpty()) break;
+        if (data.size() > maxManifestBytes - chunk.size()) {
+            result.error = QStringLiteral("Sync manifest exceeds the 128 MiB safety limit.");
+            return result;
+        }
+        data.append(chunk);
+    }
+    file.close();
+    qInfo() << "MANIFEST snapshot" << path << "bytes" << data.size();
+    QXmlStreamReader xml(data);
     bool rootSeen = false;
     while (!xml.atEnd()) {
         xml.readNext();
@@ -131,6 +150,7 @@ ManifestLoad readManifestFile(const QString &path)
         result.error = QStringLiteral("Unsupported sync relationship version %1.").arg(result.manifest.version);
         result.manifest = {};
     }
+    qInfo() << "MANIFEST parsed" << path << "tracks" << result.manifest.tracks.size() << "error" << result.error;
     return result;
 }
 
