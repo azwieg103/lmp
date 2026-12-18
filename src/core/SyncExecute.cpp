@@ -559,10 +559,13 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     QHash<QString, ManifestTrack> saved;
     for (const ManifestTrack &track : plan.baseline.tracks) {
         if (cancelled(cancel)) { report.cancelled = true; return report; }
-        QString error;
-        const QString full = resolvedDevicePath(deviceRoot, track.relativePath, &error);
-        const bool present = !full.isEmpty() && QFileInfo(full).isFile();
-        baselinePresence.insert(track.relativePath, present);
+        bool present = baselinePresence.value(track.relativePath, false);
+        if (!baselinePresence.contains(track.relativePath)) {
+            QString error;
+            const QString full = resolvedDevicePath(deviceRoot, track.relativePath, &error);
+            present = !full.isEmpty() && QFileInfo(full).isFile();
+            baselinePresence.insert(track.relativePath, present);
+        }
         if (present) {
             saved.insert(track.libraryKey, track);
         }
@@ -700,6 +703,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         std::shared_ptr<QTemporaryFile> file;
         QString error;
         bool ok = false;
+        bool sourceVerified = false;
     };
     qInfo() << "SYNC unchanged validation ms" << validationTimer.elapsed();
     const int workers = copies.isEmpty() ? 0 : std::max(1, std::min(3, QThread::idealThreadCount() - 1));
@@ -716,6 +720,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             Prepared result;
             if (legacy || full.isEmpty() || cancelled(cancel)) return result;
             if (!QFileInfo::exists(copy.sourcePath) || !syncSourceIsMusic(copy.sourcePath)) return result;
+            result.sourceVerified = true;
             result.file = std::make_shared<QTemporaryFile>();
             result.ok = prepareMedia(copy.sourcePath, full, *result.file, cancel, &result.error,
                                      plan.simplifyMp3Tags, plan.compressionKbps, plan.maxFileBytes, false);
@@ -750,7 +755,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             item.status = SyncStatus::Error;
             item.message = QStringLiteral("Source file is missing.");
             report.errors++;
-        } else if (!syncSourceIsMusic(copy.sourcePath)) {
+        } else if (!prepared.sourceVerified && !syncSourceIsMusic(copy.sourcePath)) {
             item.status = SyncStatus::Error;
             item.message = QStringLiteral("The source could not be verified as music.");
             report.errors++;
