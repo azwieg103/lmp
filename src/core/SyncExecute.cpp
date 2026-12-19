@@ -584,15 +584,33 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
 
     QElapsedTimer validationTimer;
     validationTimer.start();
+    // Cache only during the read-only baseline scan. All mutation paths
+    // continue to resolve and validate their destination independently.
+    const QString scanRoot = QFileInfo(deviceRoot).canonicalFilePath();
+    QHash<QString, QString> scanParents;
+    auto baselineFilePresent = [&](const QString &relativePath) {
+        const QString clean = QDir::cleanPath(relativePath);
+        if (clean.isEmpty() || clean == QLatin1String(".") ||
+            clean.startsWith(QLatin1String("..")) || QDir::isAbsolutePath(clean)) return false;
+        const int slash = clean.lastIndexOf(QLatin1Char('/'));
+        const QString parent = slash < 0 ? QString() : clean.left(slash);
+        const QString leaf = slash < 0 ? clean : clean.mid(slash + 1);
+        if (!scanParents.contains(parent)) {
+            const QString resolved = parent.isEmpty() ? scanRoot : resolvedDevicePath(deviceRoot, parent, nullptr);
+            scanParents.insert(parent, QFileInfo(resolved).isDir() ? resolved : QString());
+        }
+        const QString directory = scanParents.value(parent);
+        if (directory.isEmpty()) return false;
+        const QFileInfo info(QDir(directory).filePath(leaf));
+        return !info.isSymLink() && info.isFile();
+    };
     QHash<QString, bool> baselinePresence;
     QHash<QString, ManifestTrack> saved;
     for (const ManifestTrack &track : plan.baseline.tracks) {
         if (cancelled(cancel)) { report.cancelled = true; return report; }
         bool present = baselinePresence.value(track.relativePath, false);
         if (!baselinePresence.contains(track.relativePath)) {
-            QString error;
-            const QString full = resolvedDevicePath(deviceRoot, track.relativePath, &error);
-            present = !full.isEmpty() && QFileInfo(full).isFile();
+            present = baselineFilePresent(track.relativePath);
             baselinePresence.insert(track.relativePath, present);
         }
         if (present) {
@@ -600,6 +618,11 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         }
     }
 
+    if (scanRoot.isEmpty() || QFileInfo(deviceRoot).canonicalFilePath() != scanRoot) {
+        report.fatalError = QStringLiteral("Device root changed during validation.");
+        return report;
+    }
+    scanParents.clear();
     qInfo() << "SYNC baseline validation ms" << validationTimer.elapsed() << "entries" << baselinePresence.size();
     validationTimer.restart();
 
@@ -968,7 +991,9 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             byDirectory[folder].append(name);
         }
         for (const QString &folder : directories) {
-            const QString full = folder.isEmpty() ? deviceRoot : deviceRoot + QLatin1Char('/') + folder;
+            if (cancelled(cancel)) { report.cancelled = true; stop = true; break; }
+            const QString full = folder.isEmpty() ? QFileInfo(deviceRoot).canonicalFilePath() : resolvedDevicePath(deviceRoot, folder, nullptr);
+            if (full.isEmpty()) { ++report.errors; continue; }
             QString orderError;
             if (!orderDirectoryForPlayback(full, byDirectory.value(folder), &orderError)) {
                 report.notices.append(orderError);
@@ -1018,6 +1043,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         if (duplicates) report.notices.append(QStringLiteral("Removed %1 verified identical numbered duplicates.").arg(duplicates));
     }
 
+    if (cancelled(cancel)) report.cancelled = true;
     Manifest manifest;
     manifest.version = QStringLiteral("1.0");
     manifest.partnershipId = plan.partnershipId;
