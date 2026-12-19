@@ -239,10 +239,10 @@ QString resolvedDevicePath(const QString &deviceRoot, const QString &relativePat
         }
         const QString next = current + QLatin1Char('/') + part;
         const QFileInfo info(next);
+        if (info.isSymLink()) {
+            return fail(QStringLiteral("Refusing to follow a symlink on the device."));
+        }
         if (info.exists()) {
-            if (info.isSymLink()) {
-                return fail(QStringLiteral("Refusing to follow a symlink on the device."));
-            }
             const QString canon = info.canonicalFilePath();
             if (canon.isEmpty() || (canon != root && !canon.startsWith(root + QLatin1Char('/')))) {
                 return fail(QStringLiteral("Path escapes the device."));
