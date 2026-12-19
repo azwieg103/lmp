@@ -22,6 +22,9 @@
 #include <QHash>
 #include <QSet>
 #include <QProcess>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QUrl>
@@ -525,9 +528,35 @@ bool syncSourceIsMusic(const QString &path)
         gst_discoverer_stream_info_list_free(audio);
         gst_discoverer_stream_info_list_free(video);
     }
+    const bool conclusive = info && gst_discoverer_info_get_result(info) == GST_DISCOVERER_OK;
     if (info) gst_discoverer_info_unref(info);
     g_object_unref(discoverer);
-    return music;
+    if (conclusive && music) return true;
+    // Independently inspect container streams when GStreamer cannot classify
+    // WMA/MP4 or mistakes embedded artwork for a moving video stream.
+    QProcess probe;
+    probe.start(QStringLiteral("ffprobe"), {QStringLiteral("-v"), QStringLiteral("error"),
+        QStringLiteral("-show_entries"), QStringLiteral("stream=codec_type:stream_disposition=attached_pic"),
+        QStringLiteral("-of"), QStringLiteral("json"), QFileInfo(path).absoluteFilePath()});
+    if (!probe.waitForStarted(1000) || !probe.waitForFinished(5000)) {
+        probe.kill();
+        probe.waitForFinished(1000);
+        return music;
+    }
+    if (probe.exitStatus() != QProcess::NormalExit || probe.exitCode() != 0) return music;
+    QJsonParseError error;
+    const auto doc = QJsonDocument::fromJson(probe.readAllStandardOutput(), &error);
+    if (error.error != QJsonParseError::NoError || !doc.isObject()) return music;
+    bool audio = false;
+    for (const auto &value : doc.object().value(QStringLiteral("streams")).toArray()) {
+        const auto stream = value.toObject();
+        const auto type = stream.value(QStringLiteral("codec_type")).toString();
+        if (type == QLatin1String("audio")) audio = true;
+        if (type == QLatin1String("video") &&
+            stream.value(QStringLiteral("disposition")).toObject().value(QStringLiteral("attached_pic")).toInt() != 1)
+            return false;
+    }
+    return audio;
 }
 
 SyncReport executeSyncPlan(const QString &deviceRoot,
