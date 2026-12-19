@@ -4684,6 +4684,7 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
         preparationTimer.start();
         qInfo() << "SYNC preparation started" << root;
         QSet<QString> expectedLibraryKeys;
+        QSet<QString> excludedContainers;
         QList<TrackMeta> prepared = tracks;
         if (collectSaved) {
             Database workerDb;
@@ -4739,7 +4740,9 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
                 if (known) ++reusedSources;
                 checkedSources.insert(track.sourcePath, known || syncSourceIsMusic(track.sourcePath));
             }
-            return !checkedSources.value(track.sourcePath);
+            const bool accepted = checkedSources.value(track.sourcePath);
+            if (!accepted) excludedContainers.insert(track.libraryKey);
+            return !accepted;
         });
         qInfo() << "SYNC source validation ms" << preparationTimer.restart()
                 << "unique sources" << checkedSources.size() << "reused" << reusedSources;
@@ -4792,8 +4795,8 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
                 const QString path = resolvedDevicePath(root, entry.relativePath, &error);
                 if (!path.isEmpty() && error.isEmpty() && QFileInfo(path).isFile()
                     && !QFileInfo(path).isSymLink() && isAudioPath(path)
-                    && !expectedPaths.contains(QDir::cleanPath(entry.relativePath))) {
-                    expectedPaths.insert(QDir::cleanPath(entry.relativePath));
+                    && !expectedPaths.contains(QDir::cleanPath(entry.relativePath).toCaseFolded())) {
+                    expectedPaths.insert(QDir::cleanPath(entry.relativePath).toCaseFolded());
                     verifiedKeys.insert(entry.libraryKey);
                 }
             }
@@ -4821,12 +4824,17 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
         }
         if (cancel->load()) { report.cancelled = true; return report; }
         const auto missing = expectedLibraryKeys - verifiedKeys;
-        const auto unexpected = diskPaths - expectedPaths;
+        QSet<QString> unexpected;
+        for (const auto &path : diskPaths)
+            if (!expectedPaths.contains(path.toCaseFolded())) unexpected.insert(path);
+        report.notices.append(QStringLiteral("Source classification rejected %1 tracks (video or unrecognized audio); these remain visible in missing-file verification.").arg(excludedContainers.size()));
         report.notices.append(QStringLiteral("Full sync verification: library=%1 disk=%2 matched=%3 missing=%4 unexpected=%5")
             .arg(expectedLibraryKeys.size()).arg(diskPaths.size()).arg(verifiedKeys.size())
             .arg(missing.size()).arg(unexpected.size()));
         for (const auto &key : missing)
-            report.notices.append(QStringLiteral("Missing library file: %1").arg(key));
+            report.notices.append(excludedContainers.contains(key)
+                ? QStringLiteral("Missing library file (source classification rejected): %1").arg(key)
+                : QStringLiteral("Missing library file: %1").arg(key));
         for (const auto &path : unexpected)
             report.notices.append(QStringLiteral("Unexpected device audio file: %1").arg(path));
         if (!missing.isEmpty() || !unexpected.isEmpty() || diskPaths.size() != expectedLibraryKeys.size())
