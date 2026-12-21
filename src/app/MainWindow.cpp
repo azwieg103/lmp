@@ -103,6 +103,9 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QDBusConnection>
+#include <QScopedValueRollback>
+#include <QEventLoop>
+#include <sys/stat.h>
 #include <QDBusInterface>
 #include <QDBusMessage>
 #include <QStatusBar>
@@ -555,6 +558,11 @@ SyncReport runSyncJob(const QString &root, const QList<TrackMeta> &tracks, const
         return report;
     }
     if (cancel->load()) { SyncReport report; report.cancelled = true; return report; }
+    if (!deviceCurrent(volume)) {
+        SyncReport report;
+        report.fatalError = QStringLiteral("Device removed or replaced. Refresh and try again.");
+        return report;
+    }
     SyncReport report = executeSyncPlan(root, plan, progress, cancel);
     if (report.partnershipId.isEmpty()) {
         report.partnershipId = plan.partnershipId;
@@ -713,7 +721,15 @@ MainWindow::MainWindow(QWidget *parent)
         covers_->setEnabled(true);
         covers_->updateMissing();
     }
-    deviceTimer_->start(2000);
+    auto bus = QDBusConnection::systemBus();
+    const auto service = QStringLiteral("org.freedesktop.UDisks2");
+    for (const auto &signal : {QStringLiteral("InterfacesAdded"), QStringLiteral("InterfacesRemoved")})
+        bus.connect(service, QString(), QStringLiteral("org.freedesktop.DBus.ObjectManager"),
+                    signal, this, SLOT(devicesChanged()));
+    bus.connect(service, QString(), QStringLiteral("org.freedesktop.DBus.Properties"),
+                QStringLiteral("PropertiesChanged"), this, SLOT(devicesChanged()));
+    deviceTimer_->setTimerType(Qt::PreciseTimer);
+    deviceTimer_->start(30000);
     stream_ = new StreamServer(&db_, this);
     connect(stream_, &StreamServer::statusMessage, this, &MainWindow::setStatus);
     connect(stream_, &StreamServer::renderersChanged, this, &MainWindow::refreshPlayTo);
@@ -732,6 +748,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 {
     if (!closing_) qInfo() << "APPLICATION close requested";
     closing_ = true;
+    deviceTimer_->stop();
     cancelScan_.store(true);
     for (const auto &job : syncJobs_) job->cancel.store(true);
     // Keep the GUI event loop alive while workers finish their cancellation.
@@ -1956,19 +1973,31 @@ void MainWindow::rebuildLibraryTree()
     Q_UNUSED(previous);
 }
 
+void MainWindow::devicesChanged()
+{
+    invalidateDevices();
+    if (refreshPending_ || closing_) return;
+    refreshPending_ = true;
+    QTimer::singleShot(300, this, [this] {
+        refreshPending_ = false;
+        if (deviceProbeRunning_ || ejecting_) devicesChanged();
+        else refreshDevices();
+    });
+}
+
 void MainWindow::refreshDevices()
 {
-    if (!deviceRoot_ || deviceProbeRunning_) return;
+    if (closing_ || ejecting_ || !deviceRoot_ || deviceProbeRunning_) return;
     deviceProbeRunning_ = true;
     auto *watcher = new QFutureWatcher<QList<VolumeInfo>>(this);
     connect(watcher, &QFutureWatcher<QList<VolumeInfo>>::finished, this, [this, watcher] {
         const auto volumes = watcher->result();
         watcher->deleteLater();
         deviceProbeRunning_ = false;
-        if (closing_) return;
+        if (closing_ || refreshPending_ || ejecting_) return;
         const auto identity = [](const QList<VolumeInfo> &items) {
             QMap<QString, QString> result;
-            for (const auto &item : items) result.insert(item.volumeKey, item.mountPoint + QLatin1Char('|') + item.label);
+            for (const auto &item : items) result.insert(item.volumeKey, item.mountPoint + QLatin1Char('|') + item.label + QLatin1Char('|') + QString::number(item.mountId));
             return result;
         };
         const auto topology = identity(volumes);
@@ -4563,6 +4592,7 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool
     }
     auto job = std::make_shared<DeviceSyncJob>();
     job->root = QDir(volume.mountPoint).canonicalPath();
+    job->phase = QStringLiteral("Reading device manifest");
     job->parentDevice = volume.parentDevice;
     for (const auto &other : syncJobs_) {
         if (syncTargetsOverlap(other->root, job->root)) return;
@@ -4678,6 +4708,7 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
     std::atomic<bool> *cancel = &job->cancel;
     const QString databasePath = libraryDatabasePath();
     const QString volumeKey = volume.volumeKey;
+    job->phase = QStringLiteral("Scanning source library");
     const bool verifyAllMusic = collectSaved && device.syncEntireLibrary;
     job->watcher->setFuture(QtConcurrent::run([root, tracks, manifest, options, volume, job, cancel, self, databasePath, volumeKey, collectSaved, allowEmpty, requestedRows, verifyAllMusic] {
         QElapsedTimer preparationTimer;
@@ -4754,19 +4785,24 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
         }
         QElapsedTimer throttle;
         throttle.start();
-        const auto progressCallback = [self, &throttle, volumeKey, job](const SyncProgress &progress) {
-            if (progress.percent < 100 && throttle.elapsed() < 250) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        QString lastPhase;
+        const auto progressCallback = [self, &throttle, &elapsed, &lastPhase, volumeKey, job](const SyncProgress &progress) {
+            if (lastPhase == progress.phase && progress.percent < 100 && throttle.elapsed() < 250) {
                 return;
             }
             throttle.restart();
             if (!self) {
                 return;
             }
-            QMetaObject::invokeMethod(self.data(), [self, progress, volumeKey, job] {
+            lastPhase = progress.phase;
+            QMetaObject::invokeMethod(self.data(), [self, progress, volumeKey, job, seconds = elapsed.elapsed()/1000] {
                 if (!self || self->syncJobs_.value(volumeKey) != job || job->cancel.load()) return;
                 job->percent = qBound(0, progress.percent, 99);
-                job->phase = progress.percent >= 100 ? QStringLiteral("Finalizing sync…")
-                    : QStringLiteral("Syncing music");
+                job->phase = QStringLiteral("%1 %2/%3 · %4s").arg(progress.phase).arg(progress.completed).arg(progress.total).arg(seconds);
+                if (progress.phase.startsWith(QStringLiteral("Validating")) && seconds >= 2 && progress.completed > 100)
+                    job->phase += QStringLiteral(" · ~%1s left").arg(seconds * (progress.total - progress.completed) / progress.completed);
                 job->currentItem = progress.currentItem;
                 if (self->currentVolume().volumeKey == volumeKey) self->refreshSyncActivity();
             }, Qt::QueuedConnection);
@@ -4973,7 +5009,7 @@ void MainWindow::recalculateDeviceAudioMetadata()
             ? summary : report.fatalError);
     });
     const QPointer<MainWindow> self(this);
-    job->watcher->setFuture(QtConcurrent::run([job, root, key, self] {
+    job->watcher->setFuture(QtConcurrent::run([job, root, key, self, volume] {
         SyncReport report;
         const auto loaded = readManifest(root);
         if (!loaded.error.isEmpty() || !loaded.exists) {
@@ -5008,6 +5044,7 @@ void MainWindow::recalculateDeviceAudioMetadata()
                 ++report.skipped;
             } else {
                 seen.insert(path);
+                if (!deviceCurrent(volume)) { report.fatalError = QStringLiteral("Device changed."); return report; }
                 if (recalculateAudioMetadata(path, &job->cancel, &error)) ++report.copied;
                 else if (!job->cancel.load()) ++report.errors;
             }
@@ -5074,7 +5111,7 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
     });
     const QString databasePath = libraryDatabasePath();
     const QPointer<MainWindow> self(this);
-    job->watcher->setFuture(QtConcurrent::run([self, job, key, root, device, databasePath, recovered, force] {
+    job->watcher->setFuture(QtConcurrent::run([self, job, key, root, device, databasePath, recovered, force, volume] {
         int lastPercent = 0;
         QElapsedTimer progressThrottle;
         progressThrottle.start();
@@ -5153,7 +5190,7 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
         while (true) {
             if (job->cancel.load()) { report.cancelled = true; return report; }
             const QStorageInfo current(root);
-            if (!QFileInfo(root).isDir() || current.device() != mounted.device() || current.rootPath() != mounted.rootPath()) {
+            if (!deviceCurrent(volume) || !QFileInfo(root).isDir() || current.device() != mounted.device() || current.rootPath() != mounted.rootPath()) {
                 report.fatalError = QStringLiteral("The sync device was disconnected. Reconnect it and rebuild again.");
                 return report;
             }
@@ -5216,7 +5253,23 @@ void MainWindow::ejectDevice()
         QMessageBox::information(this, QStringLiteral("Eject"), QStringLiteral("The current sync target is not a removable drive."));
         return;
     }
+    if (ejecting_ || !deviceCurrent(volume)) { devicesChanged(); return; }
+    QScopedValueRollback<bool> guard(ejecting_, true);
+    devicesChanged();
+    struct stat original {};
+    const auto parent = QFile::encodeName(volume.parentDevice);
+    if (!parent.isEmpty() && ::stat(parent.constData(), &original)) return;
     auto unmount = [&](bool force, QString *error) {
+        for (const auto &job : syncJobs_) {
+            if (syncTargetsOverlap(job->root, root) || (!volume.parentDevice.isEmpty() && volume.parentDevice == job->parentDevice)) {
+                *error = QStringLiteral("A device operation is active.");
+                return false;
+            }
+        }
+        if (!deviceCurrent(volume) || !flushDevice(root, volume.mountId) || !deviceCurrent(volume)) {
+            *error = QStringLiteral("Device changed or pending writes could not be flushed.");
+            return false;
+        }
         QProcess process;
         QStringList args{QStringLiteral("unmount"), QStringLiteral("-b"), volume.devicePath};
         if (force) args.append(QStringLiteral("--force"));
@@ -5244,7 +5297,9 @@ void MainWindow::ejectDevice()
                 break;
             }
         }
-        if (!busy || active || !unmount(true, &error)) {
+        if (!busy || active || QMessageBox::question(this, QStringLiteral("Device busy"),
+            QStringLiteral("%1\nClose files, terminals and other programs using this drive. Force unmount may lose unsaved data. Continue?").arg(error),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes || !unmount(true, &error)) {
             QMessageBox::warning(this, QStringLiteral("Eject"),
                 QStringLiteral("Could not unmount %1.\\n%2").arg(volume.devicePath, error));
             return;
@@ -5267,6 +5322,8 @@ void MainWindow::ejectDevice()
         }
     }
     if (!volume.parentDevice.isEmpty() && volume.parentDevice != volume.devicePath) {
+        struct stat now {};
+        if (::stat(parent.constData(), &now) || now.st_ino != original.st_ino || now.st_rdev != original.st_rdev) return;
         QProcess power;
         power.start(QStringLiteral("udisksctl"), {QStringLiteral("power-off"), QStringLiteral("-b"), volume.parentDevice});
         if (!power.waitForStarted(3000) || !power.waitForFinished(30000)

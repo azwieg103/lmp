@@ -4,7 +4,7 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 **No warranty or support is provided.** Packages from this repository are supplied as-is.
 
-Current source version: **1.2.31** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11). Install the binary RPM from [GitHub Releases](https://github.com/azwieg103/lmp/releases/latest) after enabling EPEL.
+Current source version: **1.2.34** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11). Install the binary RPM from [GitHub Releases](https://github.com/azwieg103/lmp/releases/latest) after enabling EPEL.
 
 ![Linux Media Player library](docs/lmp-library.png)
 
@@ -15,6 +15,8 @@ The volume slider runs from 0 to 200 percent (100, 125, 150, or 200 in Options).
 EPEL 10 is required. Runtime dependencies are intended to resolve from BaseOS, AppStream, Extras and EPEL only. LMP registers its own GStreamer AV1 decoder backed by dav1d from EPEL; the library alone would not register a decoder.
 
 ## Changelog
+
+- **1.2.34** — Mount-aware sync validation, shared UDisks2 discovery, confirmed force unmount and [rotating system and user logs](docs/usb-diagnostics.md).
 
 - **1.2.31** — Correct false filename collisions involving manifest-owned paths and recovery naming. Existing duplicate cleanup remains pending.
 - **1.2.30** — Native streaming audio analysis and reuse of eligible compressed device files during metadata refresh.

@@ -18,7 +18,8 @@
 #include <QDebug>
 #include <cstdio>
 #include <unistd.h>
-#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/stat.h>
 
 namespace {
@@ -35,21 +36,14 @@ void logMessage(QtMsgType type, const QMessageLogContext &context, const QString
     const QByteArray line = QStringLiteral("%1 [%2] pid=%3 %4 %5\n")
         .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs), level)
         .arg(QCoreApplication::applicationPid()).arg(QString::fromUtf8(context.category ? context.category : "lmp"), clean).toUtf8();
-    const QByteArray path = QFile::encodeName(QStringLiteral("/var/log/lmp/lmp-%1.log").arg(getuid()));
-    int fd = ::open(path.constData(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
-    if (fd >= 0) {
-        struct stat st {};
-        if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() && st.st_nlink == 1 && (st.st_mode & 0022) == 0 && ::fchmod(fd, 0644) == 0) {
-            if (st.st_size >= 20 * 1024 * 1024) {
-                ::close(fd);
-                fd = -1;
-                const QByteArray old = path + ".1";
-                if (::rename(path.constData(), old.constData()) == 0)
-                    fd = ::open(path.constData(), O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
-            }
-            if (fd >= 0 && ::fchmod(fd, 0644) == 0) (void)::write(fd, line.constData(), size_t(line.size()));
-        }
-        if (fd >= 0) ::close(fd);
+    static const int fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    const sockaddr_un address{AF_UNIX, "/run/lmp-log.sock"};
+    const auto packet = (level + QLatin1Char(' ') + QString::fromUtf8(context.category ? context.category : "lmp")
+                         + QLatin1Char(' ') + clean).toUtf8().left(16384);
+    if (fd < 0 || ::sendto(fd, packet.constData(), packet.size(), MSG_NOSIGNAL,
+                          reinterpret_cast<const sockaddr *>(&address), sizeof(address)) < 0) {
+        std::fputs(line.constData(), stderr);
+        return;
     }
     if (type != QtInfoMsg && type != QtDebugMsg) std::fputs(line.constData(), stderr);
 }

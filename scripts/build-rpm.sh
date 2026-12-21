@@ -55,3 +55,13 @@ find "$RPMBUILD/SRPMS" -type f -name '*.src.rpm' -exec cp -v {} "$DIST/" \;
 echo
 echo "RPM build complete:"
 find "$DIST" -maxdepth 1 -type f -printf '%f\n' | sort
+
+# Integration checks are confined to the disposable Actions container.
+if [[ "${GITHUB_ACTIONS:-}" == true && $EUID == 0 && -f /.dockerenv ]]; then
+  binary=$(find "$DIST" -name 'lmp-[0-9]*.el10.x86_64.rpm' -print -quit)
+  dnf -y install "$binary"
+  printf 'legacy\n' >/var/log/lmp/lmp-123.log
+  dnf -y reinstall "$binary"
+  grep -qx legacy /var/log/lmp/lmp-123.log
+  python3 tests/logging.py
+fi

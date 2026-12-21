@@ -266,6 +266,94 @@ private slots:
 class TestSync : public QObject {
     Q_OBJECT
 private slots:
+    void discoveryAndMountIdentity()
+    {
+        lmp::invalidateDevices();
+        const auto before = lmp::discoveryStats();
+        std::vector<std::future<QList<lmp::VolumeInfo>>> calls;
+        for (int i = 0; i < 12; ++i)
+            calls.push_back(std::async(std::launch::async, lmp::probeVolumes));
+        for (auto &call : calls) call.get();
+        const auto after = lmp::discoveryStats();
+        QCOMPARE(after.executions - before.executions, quint64(1));
+        QCOMPARE(after.hits - before.hits, quint64(11));
+        lmp::invalidateDevices();
+        lmp::probeVolumes();
+        QCOMPARE(lmp::discoveryStats().executions, after.executions + 1);
+        QTemporaryDir dir;
+        const auto id = lmp::currentMountId(dir.path());
+        QVERIFY(id);
+        QVERIFY(!lmp::flushDevice(dir.path(), id + 1));
+        QVERIFY(dir.remove());
+        QCOMPARE(lmp::currentMountId(dir.path()), quint64(0));
+    }
+
+    void benchmarkUnchangedAndCancel()
+    {
+        QTemporaryDir device;
+        lmp::SyncPlan plan;
+        plan.partnershipId = plan.baseline.partnershipId = QStringLiteral("bench");
+        for (int i = 0; i < 10000; ++i) {
+            const QString dir = QStringLiteral("Music/%1").arg(i/16);
+            if (!(i % 16)) QVERIFY(QDir(device.path()).mkpath(dir));
+            lmp::ManifestTrack entry;
+            entry.libraryKey = QString::number(i);
+            entry.relativePath = dir + QLatin1Char('/') + entry.libraryKey + QStringLiteral(".mp3");
+            entry.sizeBytes = 8;
+            writeBytes(device.filePath(entry.relativePath), 8);
+            plan.baseline.tracks.append(entry);
+            lmp::SyncItemResult item;
+            item.libraryKey = entry.libraryKey;
+            item.relativePath = entry.relativePath;
+            item.status = lmp::SyncStatus::Unchanged;
+            plan.unchanged.append(item);
+        }
+        QString error;
+        QVERIFY(lmp::writeManifest(device.path(), plan.baseline, &error, QStringLiteral("WMPInfo.xml")));
+        QElapsedTimer timer;
+        timer.start();
+        qint64 validation = -1;
+        const auto result = lmp::executeSyncPlan(device.path(), plan, [&](const auto &tick) {
+            if (tick.total == 10000 && tick.completed == tick.total) validation = timer.elapsed();
+        }, nullptr);
+        qInfo() << "BENCH 10000 validation ms" << validation << "total ms" << timer.elapsed();
+        QVERIFY(validation >= 0 && validation < 10000);
+        QVERIFY2(result.fatalError.isEmpty(), qPrintable(result.fatalError));
+        QCOMPARE(result.unchanged, 10000);
+        QCOMPARE(result.copied, 0);
+        std::atomic<bool> cancel{false};
+        auto stopped = lmp::executeSyncPlan(device.path(), plan, [&](const auto &) {
+            timer.restart();
+            cancel.store(true);
+        }, &cancel);
+        QVERIFY(stopped.cancelled && timer.elapsed() < 1000);
+        QVERIFY(!QFile::exists(device.filePath(QStringLiteral(".LMPSync.pending"))));
+        const auto folder = device.filePath(QStringLiteral("Music/0"));
+        const auto moved = folder + QStringLiteral(".old");
+        bool swapped = false;
+        const auto unsafe = lmp::executeSyncPlan(device.path(), plan, [&](const auto &) {
+            if (!swapped) swapped = QDir().rename(folder, moved) && QFile::link(moved, folder);
+        }, nullptr);
+        QVERIFY(swapped && !unsafe.fatalError.isEmpty());
+    }
+
+    void truncatedDestinationIsRepaired()
+    {
+        QTemporaryDir library, device;
+        const auto source = library.filePath(QStringLiteral("sample.mp3"));
+        writeBytes(source, 8192);
+        const auto track = meta(source, 8192);
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("repair");
+        const auto first = lmp::buildSyncPlan({track}, {}, options);
+        QCOMPARE(lmp::executeSyncPlan(device.path(), first, {}, nullptr).copied, 1);
+        const auto target = device.filePath(first.copies.first().relativePath);
+        writeBytes(target, 32);
+        const auto next = lmp::buildSyncPlan({track}, lmp::readManifest(device.path()).manifest, options);
+        QCOMPARE(lmp::executeSyncPlan(device.path(), next, {}, nullptr).copied, 1);
+        QCOMPARE(readAll(source), readAll(target));
+    }
+
     void incrementalDuplicateCleanupPreservesMusicAndCounts()
     {
         QTemporaryDir library;

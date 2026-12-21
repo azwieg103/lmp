@@ -21,7 +21,11 @@ BuildRequires:  gstreamer1-plugins-base
 BuildRequires:  gstreamer1-plugins-good
 
 Requires(pre):  procps-ng
-Requires(pre):  shadow-utils
+Requires:       logrotate
+Requires:       python3
+Requires:       udisks2
+Requires:       util-linux-core
+Requires:       systemd
 Requires:       epel-release
 Requires:       libdav1d
 Requires:       lame
@@ -35,7 +39,6 @@ Requires:       gstreamer1-plugins-base
 Requires:       gstreamer1-plugins-good
 Recommends:     gstreamer1-plugins-ugly-free
 Recommends:     gstreamer1-plugins-bad-free
-Recommends:     udisks2
 Recommends:     cdparanoia
 Recommends:     flac
 Recommends:     vorbis-tools
@@ -68,15 +71,26 @@ cmake -S . -B build -G "Unix Makefiles" \
 cmake --build build -j"$(nproc)"
 
 %check
-cd build && QT_QPA_PLATFORM=offscreen ctest --output-on-failure
+cd build && QT_QPA_PLATFORM=offscreen ctest --verbose --output-on-failure
 
 %install
-install -d -m 0775 %{buildroot}/var/log/lmp
+install -d -m 0700 %{buildroot}/var/log/lmp/users
+install -Dm0644 packaging/lmp.logrotate %{buildroot}/etc/logrotate.d/lmp
+install -Dm0644 packaging/lmp-log %{buildroot}/usr/libexec/lmp-log
+for unit in lmp-log.socket lmp-log.service; do
+    install -Dm0644 packaging/$unit %{buildroot}/usr/lib/systemd/system/$unit
+done
 DESTDIR=%{buildroot} cmake --install build
 desktop-file-validate %{buildroot}%{_datadir}/applications/lmp.desktop
 
 %pre
-getent group lmp >/dev/null || /usr/sbin/groupadd -r lmp || exit 1
+# Refuse pre-planted entries in the formerly group-writable directory.
+if [ -L /var/log/lmp ]; then exit 1; fi
+if [ -d /var/log/lmp ]; then
+    chmod 0700 /var/log/lmp || exit 1
+    if [ -L /var/log/lmp/users ] || [ -L /var/log/lmp/main.log ]; then exit 1; fi
+    if [ -e /var/log/lmp/users ] && [ "$(stat -c %%u /var/log/lmp/users)" != 0 ]; then exit 1; fi
+fi
 # Stop old application instances before replacing the executable.
 # Match the exact process name across all logged-in users.
 if [ "$1" -gt 1 ]; then
@@ -89,9 +103,18 @@ if [ "$1" -gt 1 ]; then
 fi
 
 %post
+systemctl daemon-reload >/dev/null 2>&1 || :
+systemctl enable --now lmp-log.socket >/dev/null 2>&1 || :
+systemctl try-restart lmp-log.service >/dev/null 2>&1 || :
 touch --no-create %{_datadir}/icons/hicolor || :
 gtk-update-icon-cache -q %{_datadir}/icons/hicolor || :
 update-desktop-database %{_datadir}/applications || :
+
+%preun
+if [ "$1" = 0 ]; then
+    systemctl disable --now lmp-log.socket >/dev/null 2>&1 || :
+    systemctl stop lmp-log.service >/dev/null 2>&1 || :
+fi
 
 %postun
 touch --no-create %{_datadir}/icons/hicolor || :
@@ -104,7 +127,11 @@ gtk-update-icon-cache -q %{_datadir}/icons/hicolor || :
 update-desktop-database %{_datadir}/applications || :
 
 %files
-%attr(0775,root,lmp) %dir /var/log/lmp
+%attr(0700,root,root) %dir /var/log/lmp
+%attr(0700,root,root) %dir /var/log/lmp/users
+%config(noreplace) /etc/logrotate.d/lmp
+/usr/libexec/lmp-log
+/usr/lib/systemd/system/lmp-log.*
 %license LICENSE
 %doc README.md
 %{_bindir}/lmp

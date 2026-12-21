@@ -11,6 +11,14 @@
 #include <QProcess>
 
 #include <sys/statvfs.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <atomic>
+#include <QMutex>
+#include <QElapsedTimer>
+#include <QDebug>
 
 namespace lmp {
 namespace {
@@ -255,7 +263,7 @@ bool readDeviceSpace(const QString &mountPoint, qint64 *capacity, qint64 *used)
     return true;
 }
 
-QList<VolumeInfo> probeVolumes()
+static QList<VolumeInfo> discover()
 {
     QProcess process;
     process.start(QStringLiteral("lsblk"),
@@ -304,6 +312,74 @@ QList<VolumeInfo> probeVolumes()
         volumes.append(info);
     }
     return volumes;
+}
+
+
+quint64 currentMountId(const QString &root)
+{
+    struct statx st {};
+    if (::statx(AT_FDCWD, QFile::encodeName(root).constData(), AT_SYMLINK_NOFOLLOW,
+                STATX_MNT_ID | STATX_TYPE, &st) || !S_ISDIR(st.stx_mode)) return 0;
+    return st.stx_mnt_id;
+}
+
+bool deviceCurrent(const VolumeInfo &v)
+{
+    if (v.volumeKey.startsWith(QStringLiteral("folder:"))) return QFileInfo(v.mountPoint).isDir();
+    struct stat node {}, dir {};
+    return v.mountId && v.mountId == currentMountId(v.mountPoint)
+        && !::stat(QFile::encodeName(v.devicePath).constData(), &node) && S_ISBLK(node.st_mode)
+        && !::stat(QFile::encodeName(v.mountPoint).constData(), &dir) && dir.st_dev == node.st_rdev;
+}
+
+bool flushDevice(const QString &root, quint64 expected)
+{
+    const int fd = ::open(QFile::encodeName(root).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return false;
+    struct statx st {};
+    const bool ok = expected && !::statx(fd, "", AT_EMPTY_PATH, STATX_MNT_ID, &st)
+        && st.stx_mnt_id == expected && !::syncfs(fd);
+    ::close(fd);
+    return ok;
+}
+
+namespace {
+QMutex discoveryLock;
+DiscoveryStats stats;
+std::atomic<quint64> generation{1};
+}
+
+void invalidateDevices() { ++generation; }
+
+DiscoveryStats discoveryStats()
+{
+    QMutexLocker lock(&discoveryLock);
+    return stats;
+}
+
+QList<VolumeInfo> probeVolumes()
+{
+    static QList<VolumeInfo> snapshot;
+    static QElapsedTimer age;
+    static quint64 published = 0;
+    QMutexLocker lock(&discoveryLock);
+    ++stats.requests;
+    const auto requested = generation.load();
+    if (published == requested && age.isValid() && age.elapsed() < 30000) {
+        ++stats.hits;
+    } else {
+        ++stats.executions;
+        QElapsedTimer timer;
+        timer.start();
+        snapshot = discover();
+        for (auto &v : snapshot) v.mountId = currentMountId(v.mountPoint);
+        published = requested;
+        age.start();
+        stats.elapsedMs += timer.elapsed();
+    }
+    qInfo() << "DISCOVERY requests/hits/processes/ms" << stats.requests << stats.hits
+            << stats.executions << stats.elapsedMs;
+    return snapshot;
 }
 
 } // namespace lmp

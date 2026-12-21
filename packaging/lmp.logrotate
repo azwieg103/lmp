@@ -1,0 +1,12 @@
+/var/log/lmp/main.log /var/log/lmp/users/*.log {
+    daily
+    maxsize 50M
+    rotate 30
+    maxage 30
+    compress
+    delaycompress
+    missingok
+    notifempty
+    nocreate
+    nodateext
+}

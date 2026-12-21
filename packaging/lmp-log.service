@@ -1,0 +1,13 @@
+[Unit]
+Description=LMP credential-checked log writer
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/libexec/lmp-log
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/log/lmp
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=

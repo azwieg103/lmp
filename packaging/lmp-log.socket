@@ -1,0 +1,11 @@
+[Unit]
+Description=LMP local logging socket
+
+[Socket]
+ListenDatagram=/run/lmp-log.sock
+PassCredentials=yes
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

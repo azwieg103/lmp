@@ -18,6 +18,7 @@ struct VolumeInfo {
     qint64 capacityBytes = 0;
     qint64 usedBytes = 0;
     bool removable = false;
+    quint64 mountId = 0;
 };
 
 enum class Fat32Status { Verified, Incompatible, Unknown };
@@ -36,7 +37,13 @@ bool looksRemovable(bool removable, bool hotplug, const QString &transport,
 bool filesystemEligible(const QString &fsType);
 bool mountPointExcluded(const QString &mountPoint);
 QList<VolumeInfo> parseLsblkJson(const QByteArray &json);
+struct DiscoveryStats { quint64 requests = 0, hits = 0, executions = 0; qint64 elapsedMs = 0; };
+DiscoveryStats discoveryStats();
+void invalidateDevices();
 QList<VolumeInfo> probeVolumes();
+quint64 currentMountId(const QString &root);
+bool deviceCurrent(const VolumeInfo &volume);
+bool flushDevice(const QString &root, quint64 expected);
 bool readDeviceSpace(const QString &mountPoint, qint64 *capacity, qint64 *used);
 
 } // namespace lmp

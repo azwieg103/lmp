@@ -571,20 +571,15 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
         }
     }
     if (profile.maxFolders > 0) {
-        while (folderCount(items) > profile.maxFolders) {
-            int victim = -1;
-            for (int i = 0; i < items.size(); ++i) {
-                if (items.at(i).drop) {
-                    continue;
-                }
-                if (victim < 0 || items.at(i).originalIndex > items.at(victim).originalIndex) {
-                    victim = i;
-                }
-            }
-            if (victim < 0) {
-                break;
-            }
-            items[victim].drop = true;
+        // Keep the longest prefix that fits, equivalent to dropping the
+        // last surviving item repeatedly, without rescanning the library.
+        QSet<QString> folders;
+        for (int index : order) {
+            auto &slot = items[index];
+            if (slot.drop) continue;
+            for (auto dir = parentOf(slot.newPath); !dir.isEmpty(); dir = parentOf(dir))
+                folders.insert(dir.toLower());
+            if (folders.size() > profile.maxFolders) slot.drop = true;
         }
     }
     if (profile.maxTracks > 0) {

@@ -79,7 +79,10 @@ private:
     void saveSettings();
     void openLibrary();
     void rebuildLibraryTree();
+    Q_SLOT void devicesChanged();
     void refreshDevices();
+    bool refreshPending_ = false;
+    bool ejecting_ = false;
     void rebuildDeviceList();
     void reloadTracks();
     void refreshMediaFiles();

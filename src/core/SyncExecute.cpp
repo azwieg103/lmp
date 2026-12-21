@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "SyncExecute.h"
+#include "DeviceProbe.h"
+#include <linux/openat2.h>
+#include <sys/syscall.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <QScopeGuard>
 #include "AudioLevels.h"
 #include "SyncPlan.h"
 
@@ -587,32 +594,62 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     // Cache only during the read-only baseline scan. All mutation paths
     // continue to resolve and validate their destination independently.
     const QString scanRoot = QFileInfo(deviceRoot).canonicalFilePath();
-    QHash<QString, QString> scanParents;
-    auto baselineFilePresent = [&](const QString &relativePath) {
-        const QString clean = QDir::cleanPath(relativePath);
-        if (clean.isEmpty() || clean == QLatin1String(".") ||
-            clean.startsWith(QLatin1String("..")) || QDir::isAbsolutePath(clean)) return false;
-        const int slash = clean.lastIndexOf(QLatin1Char('/'));
-        const QString parent = slash < 0 ? QString() : clean.left(slash);
-        const QString leaf = slash < 0 ? clean : clean.mid(slash + 1);
-        if (!scanParents.contains(parent)) {
-            const QString resolved = parent.isEmpty() ? scanRoot : resolvedDevicePath(deviceRoot, parent, nullptr);
-            scanParents.insert(parent, QFileInfo(resolved).isDir() ? resolved : QString());
-        }
-        const QString directory = scanParents.value(parent);
-        if (directory.isEmpty()) return false;
-        const QFileInfo info(QDir(directory).filePath(leaf));
-        return !info.isSymLink() && info.isFile();
+    const auto mount = currentMountId(scanRoot);
+    auto attached = [&] {
+        if (mount && currentMountId(deviceRoot) == mount) return true;
+        report.fatalError = QStringLiteral("Device disconnected or replaced.");
+        return false;
     };
+    if (!attached()) return report;
+    // Pin the root and cache encoded parent prefixes only. The kernel checks
+    // the entire walk atomically for each leaf, even after a parent rename.
+    int rootFd = ::open(QFile::encodeName(scanRoot).constData(), O_PATH | O_DIRECTORY | O_CLOEXEC);
+    auto closeRoot = qScopeGuard([&] { if (rootFd >= 0) ::close(rootFd); });
+    if (rootFd < 0) { report.fatalError = QStringLiteral("Cannot open device root."); return report; }
+    QHash<QString, QByteArray> prefixes;
+    QHash<QString, qint64> lengths;
+    auto baselineFilePresent = [&](const ManifestTrack &track) {
+        const auto &relative = track.relativePath;
+        if (relative.isEmpty() || relative.startsWith(QLatin1String("..")) ||
+            QDir::isAbsolutePath(relative) || relative.contains(QChar::Null) ||
+            QDir::cleanPath(relative) != relative) return false;
+        const int start = relative.lastIndexOf(QLatin1Char('/')) + 1;
+        const QString parent = relative.left(start);
+        auto prefix = prefixes.find(parent);
+        if (prefix == prefixes.end()) prefix = prefixes.insert(parent, QFile::encodeName(parent));
+        const auto path = *prefix + QFile::encodeName(relative.mid(start));
+        struct open_how how {};
+        how.flags = O_PATH | O_CLOEXEC;
+        how.resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV;
+        const int fd = ::syscall(SYS_openat2, rootFd, path.constData(), &how, sizeof(how));
+        if (fd < 0) {
+            if (errno != ENOENT && errno != ENOTDIR)
+                report.fatalError = QStringLiteral("Cannot safely validate %1").arg(relative);
+            return false;
+        }
+        struct stat st {};
+        const bool ok = !::fstat(fd, &st) && S_ISREG(st.st_mode);
+        ::close(fd);
+        if (ok) lengths.insert(relative, st.st_size);
+        return ok && (track.sizeBytes <= 0 || st.st_size > 0)
+            && (track.compressionKbps || track.metadataRevision || !track.sizeBytes || track.sizeBytes == st.st_size);
+    };
+    int checked = 0;
+    const int count = int(plan.baseline.tracks.size());
     QHash<QString, bool> baselinePresence;
     QHash<QString, ManifestTrack> saved;
     for (const ManifestTrack &track : plan.baseline.tracks) {
         if (cancelled(cancel)) { report.cancelled = true; return report; }
         bool present = baselinePresence.value(track.relativePath, false);
         if (!baselinePresence.contains(track.relativePath)) {
-            present = baselineFilePresent(track.relativePath);
+            present = baselineFilePresent(track);
+            if (!report.fatalError.isEmpty()) return report;
             baselinePresence.insert(track.relativePath, present);
         }
+        ++checked;
+        if (progress && (checked == 1 || checked % 64 == 0 || checked == count))
+            progress({QStringLiteral("Validating unchanged tracks"), track.relativePath, checked, count,
+                      0, 0, int(25LL * checked / count)});
         if (present) {
             saved.insert(track.libraryKey, track);
         }
@@ -622,31 +659,46 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         report.fatalError = QStringLiteral("Device root changed during validation.");
         return report;
     }
-    scanParents.clear();
+    ::close(rootFd);
+    rootFd = -1;
+    if (cancelled(cancel)) { report.cancelled = true; return report; }
+    if (!attached()) return report;
     qInfo() << "SYNC baseline validation ms" << validationTimer.elapsed() << "entries" << baselinePresence.size();
     validationTimer.restart();
 
     const QString journalPath = QDir(deviceRoot).filePath(QStringLiteral(".LMPSync.journal"));
     const QString markerPath = QDir(deviceRoot).filePath(QStringLiteral(".LMPSync.pending"));
-    // Consolidate a recovered baseline before starting a new transaction.
-    if (QFileInfo::exists(markerPath) || plan.baseline.partnershipId.isEmpty()) {
-        Manifest baseline = plan.baseline;
-        baseline.partnershipId = plan.partnershipId;
-        baseline.deviceName = plan.deviceName;
-        const QString name = plan.relationshipFile.isEmpty() ? QStringLiteral("WMPInfo.xml") : plan.relationshipFile;
-        if (!writeManifest(deviceRoot, baseline, &report.fatalError, name)) return report;
-    }
-    if (QFileInfo::exists(journalPath) && !QFile::remove(journalPath)) {
-        report.fatalError = QStringLiteral("Could not clear previous sync journal.");
-        return report;
-    }
-    { QFile journal(journalPath);
-      if (!journal.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-          report.fatalError = journal.errorString(); return report;
-      }
-    }
-    if (!markManifestPending(deviceRoot, &report.fatalError)) return report;
+    const bool transaction = !plan.copies.isEmpty() || !plan.removals.isEmpty()
+        || saved.size() != plan.baseline.tracks.size() || plan.baseline.partnershipId.isEmpty()
+        || QFileInfo::exists(markerPath) || QFileInfo::exists(journalPath)
+        || std::any_of(plan.unchanged.cbegin(), plan.unchanged.cend(), [&](const auto &item) {
+            return !baselinePresence.value(item.relativePath);
+        });
+    if (transaction) {
+        // Consolidate a recovered baseline before starting a new transaction.
+        if (QFileInfo::exists(markerPath) || plan.baseline.partnershipId.isEmpty()) {
+            Manifest baseline = plan.baseline;
+            baseline.partnershipId = plan.partnershipId;
+            baseline.deviceName = plan.deviceName;
+            const QString name = plan.relationshipFile.isEmpty() ? QStringLiteral("WMPInfo.xml") : plan.relationshipFile;
+            if (!writeManifest(deviceRoot, baseline, &report.fatalError, name)) return report;
+        }
+        if (QFileInfo::exists(journalPath) && !QFile::remove(journalPath)) {
+            report.fatalError = QStringLiteral("Could not clear previous sync journal.");
+            return report;
+        }
+        { QFile journal(journalPath);
+          if (!journal.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+              report.fatalError = journal.errorString(); return report;
+          }
+        }
+        if (!markManifestPending(deviceRoot, &report.fatalError)) return report;
 
+    }
+    qInfo() << "SYNC journal setup ms" << validationTimer.restart();
+    QElapsedTimer phaseTimer;
+    phaseTimer.start();
+    QString lastPhase;
     int total = plan.removals.size() + plan.copies.size() + plan.artwork.size() + plan.playlists.size() + 1;
     int completed = 0;
     qint64 bytesCopied = 0;
@@ -659,15 +711,22 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         tick.total = total > 0 ? total : 1;
         tick.bytesCopied = bytesCopied;
         tick.bytesTotal = bytesTotal;
-        tick.percent = static_cast<int>((qint64(completed) * 100) / tick.total);
-        qInfo() << "SYNC" << deviceRoot << phase << tick.completed << "/" << tick.total << item;
+        tick.percent = 25 + static_cast<int>((qint64(completed) * 75) / tick.total);
+        if (lastPhase != phase) {
+            if (!lastPhase.isEmpty()) qInfo() << "SYNC phase ms" << lastPhase << phaseTimer.restart();
+            lastPhase = phase;
+        }
+
         if (progress) {
             progress(tick);
         }
     };
 
     bool stop = false;
+    QSet<QString> removedPaths;
     auto remove = [&](const PlannedRemoval &removal) {
+        if (!attached() || cancelled(cancel)) { stop = true; return; }
+        removedPaths.insert(QDir::cleanPath(removal.relativePath).toCaseFolded());
         QString error;
         const QString full = resolvedDevicePath(deviceRoot, removal.relativePath, &error);
         SyncItemResult item;
@@ -715,13 +774,14 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         else remove(removal);
     }
 
+    qInfo() << "SYNC removals ms" << validationTimer.restart();
     QHash<QString, QString> pathByKey;
     QList<PlannedCopy> repairs;
     for (const SyncItemResult &kept : plan.unchanged) {
         QString error;
         if (cancelled(cancel)) { stop = true; report.cancelled = true; break; }
         bool present;
-        if (plan.removals.isEmpty() && baselinePresence.contains(kept.relativePath)) {
+        if (!removedPaths.contains(kept.relativePath.toCaseFolded()) && baselinePresence.contains(kept.relativePath)) {
             present = baselinePresence.value(kept.relativePath);
         } else {
             const QString full = resolvedDevicePath(deviceRoot, kept.relativePath, &error);
@@ -779,6 +839,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             return result;
         }));
     };
+    if (workers) emitProgress(QStringLiteral("Preparing tracks"), QString());
     if (!stop) for (int i = 0; i < workers; ++i) submit();
     for (const PlannedCopy &copy : copies) {
         if (stop || cancelled(cancel)) {
@@ -787,7 +848,11 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             break;
         }
         if (pending.empty()) break;
+        if (plan.compressionKbps && pending.front().wait_for(std::chrono::milliseconds(200)) != std::future_status::ready)
+            emitProgress(QStringLiteral("Converting tracks"), copy.title);
         Prepared prepared = pending.front().get();
+        if (cancelled(cancel)) { report.cancelled = stop = true; break; }
+        if (!attached()) return report;
         pending.pop_front();
         // Refill before writing: the three preparation slots can run while
         // this single consumer commits the previous staged file to USB.
@@ -844,7 +909,9 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 if (plan.simplifyMp3Tags && QFileInfo(copy.relativePath).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0) track.metadataRevision = 7;
                 track.playlistName = copy.playlistName;
                 track.title = copy.title;
+                lengths.remove(track.relativePath);
                 saved.insert(track.libraryKey, track);
+                if (!attached()) return report;
                 if (!appendManifestJournal(deviceRoot, plan.partnershipId, track, &report.fatalError)) {
                     ++report.errors;
                     stop = true;
@@ -868,7 +935,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         }
         report.items.append(item);
         ++completed;
-        emitProgress(QStringLiteral("Copying"), copy.title.isEmpty() ? copy.relativePath : copy.title);
+        emitProgress(QStringLiteral("Copying tracks"), copy.title.isEmpty() ? copy.relativePath : copy.title);
         if (stop) {
             break;
         }
@@ -876,6 +943,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
 
     pending.clear(); // Join outstanding preparation before finalizing the device.
     for (const auto &removal : deferred) {
+        if (stop || cancelled(cancel)) break;
         const auto replacement = pathByKey.value(removal.libraryKey);
         if (!replacement.isEmpty() && replacement.compare(removal.relativePath, Qt::CaseInsensitive) != 0)
             remove(removal);
@@ -883,6 +951,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
 
     if (!stop) {
         for (const PlannedArt &art : plan.artwork) {
+            if (!attached()) return report;
             if (cancelled(cancel)) {
                 report.cancelled = true;
                 stop = true;
@@ -912,7 +981,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 ++report.errors;
             }
             ++completed;
-            emitProgress(QStringLiteral("Artwork"), art.relativePath);
+            emitProgress(QStringLiteral("Synchronizing artwork"), art.relativePath);
         }
     }
 
@@ -923,6 +992,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     }
     if (!stop) {
         for (const PlannedPlaylist &playlist : plan.playlists) {
+            if (!attached()) return report;
             if (cancelled(cancel)) {
                 report.cancelled = true;
                 stop = true;
@@ -958,11 +1028,12 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 }
             }
             ++completed;
-            emitProgress(QStringLiteral("Playlists"), playlist.name);
+            emitProgress(QStringLiteral("Synchronizing playlists"), playlist.name);
         }
     }
 
     if (plan.orderDirectories && !stop) {
+        emitProgress(QStringLiteral("Checking playback order"), QString());
         QList<ManifestTrack> ordered = saved.values();
         std::sort(ordered.begin(), ordered.end(), [](const ManifestTrack &a, const ManifestTrack &b) {
             const QStringList left = a.relativePath.split(QLatin1Char('/'), Qt::SkipEmptyParts);
@@ -991,6 +1062,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             byDirectory[folder].append(name);
         }
         for (const QString &folder : directories) {
+            if (!attached()) return report;
             if (cancelled(cancel)) { report.cancelled = true; stop = true; break; }
             const QString full = folder.isEmpty() ? QFileInfo(deviceRoot).canonicalFilePath() : resolvedDevicePath(deviceRoot, folder, nullptr);
             if (full.isEmpty()) { ++report.errors; continue; }
@@ -1008,35 +1080,35 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         for (const auto &track : saved) owned.insert(track.relativePath.toCaseFolded());
         const QRegularExpression numbered(QStringLiteral(" \\([0-9]+\\)$"));
         int duplicates = 0;
-        QHash<QString, QFileInfoList> numberedByDirectory;
+        emitProgress(QStringLiteral("Checking duplicate files"), QString());
+        QHash<QString, QMultiHash<QString, QString>> index;
         for (const auto &track : saved) {
             if (cancelled(cancel)) break;
-            const QString full = resolvedDevicePath(deviceRoot, track.relativePath, nullptr);
-            const QFileInfo info(full);
-            if (full.isEmpty() || !info.isFile() || info.isSymLink() || info.suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) != 0) continue;
-            QString stem = info.completeBaseName();
-            stem.remove(numbered);
-            const QString directory = info.absolutePath();
-            if (!numberedByDirectory.contains(directory)) {
-                QFileInfoList candidates;
-                for (const auto &entry : info.dir().entryInfoList(QDir::Files | QDir::NoSymLinks)) {
-                    if (entry.suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0 && numbered.match(entry.completeBaseName()).hasMatch())
-                        candidates.append(entry);
-                }
-                numberedByDirectory.insert(directory, candidates);
-            }
-            for (const QFileInfo &candidate : numberedByDirectory.value(directory)) {
-                if (!QFileInfo::exists(candidate.absoluteFilePath())) continue;
-                if (cancelled(cancel)) break;
-                if (candidate.suffix().compare(info.suffix(), Qt::CaseInsensitive) != 0 || !numbered.match(candidate.completeBaseName()).hasMatch()) continue;
-                QString other = candidate.completeBaseName();
-                other.remove(numbered);
-                if (other.compare(stem, Qt::CaseInsensitive) != 0) continue;
-                const QString relative = QDir(deviceRoot).relativeFilePath(candidate.absoluteFilePath());
-                if (owned.contains(relative.toCaseFolded()) || resolvedDevicePath(deviceRoot, relative, nullptr) != candidate.absoluteFilePath()) continue;
-                if (identicalFiles(full, candidate.absoluteFilePath(), cancel) && !cancelled(cancel)) {
-                    if (QFile::remove(candidate.absoluteFilePath())) { ++duplicates; ++report.removed; }
+            if (!track.relativePath.endsWith(QLatin1String(".mp3"), Qt::CaseInsensitive)) continue;
+            const QFileInfo info(track.relativePath);
+            index[info.path()].insert(info.completeBaseName().remove(numbered).toCaseFolded(), track.relativePath);
+        }
+        for (auto it = index.cbegin(); it != index.cend() && !cancelled(cancel); ++it) {
+            const auto directory = it.key() == QLatin1String(".") ? scanRoot : resolvedDevicePath(deviceRoot, it.key(), nullptr);
+            if (directory.isEmpty()) continue;
+            QDirIterator entries(directory, QDir::Files | QDir::NoSymLinks);
+            while (!cancelled(cancel) && entries.hasNext()) {
+                const auto candidate = entries.nextFileInfo();
+                if (!candidate.fileName().endsWith(QLatin1String(".mp3"), Qt::CaseInsensitive)) continue;
+                QString stem = candidate.completeBaseName();
+                if (!numbered.match(stem).hasMatch()) continue;
+                const auto relative = QDir(scanRoot).relativeFilePath(candidate.absoluteFilePath());
+                if (owned.contains(relative.toCaseFolded())) continue;
+                for (const auto &source : it.value().values(stem.remove(numbered).toCaseFolded())) {
+                    if (cancelled(cancel)) break;
+                    const auto full = resolvedDevicePath(deviceRoot, source, nullptr);
+                    if (full.isEmpty() || resolvedDevicePath(deviceRoot, relative, nullptr) != candidate.absoluteFilePath()) continue;
+                    if (!identicalFiles(full, candidate.absoluteFilePath(), cancel) || cancelled(cancel)) continue;
+                    if (!attached()) return report;
+                    if (resolvedDevicePath(deviceRoot, relative, nullptr) == candidate.absoluteFilePath()
+                        && QFile::remove(candidate.absoluteFilePath())) { ++duplicates; ++report.removed; }
                     else { ++report.errors; report.notices.append(QStringLiteral("Could not remove duplicate: %1").arg(relative)); }
+                    break;
                 }
             }
         }
@@ -1044,6 +1116,8 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     }
 
     if (cancelled(cancel)) report.cancelled = true;
+    if (!attached()) return report;
+    emitProgress(QStringLiteral("Updating manifest"), QString());
     Manifest manifest;
     manifest.version = QStringLiteral("1.0");
     manifest.partnershipId = plan.partnershipId;
@@ -1080,11 +1154,17 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             }
         }
     }
-    if (plan.simplifyMp3Tags) {
+    if (plan.simplifyMp3Tags && !report.cancelled) {
         qint64 sourceBytes = 0;
         qint64 deviceBytes = 0;
         for (const auto &track : saved) {
             if (track.libraryKey.startsWith(QLatin1String("lmp:art:"))) continue;
+            if (cancelled(cancel)) break;
+            if (lengths.contains(track.relativePath)) {
+                sourceBytes += track.sizeBytes;
+                deviceBytes += lengths.value(track.relativePath);
+                continue;
+            }
             const QString full = resolvedDevicePath(deviceRoot, track.relativePath, nullptr);
             if (full.isEmpty() || !QFileInfo(full).isFile()) continue;
             sourceBytes += track.sizeBytes;
@@ -1102,6 +1182,11 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             .arg(item.title.isEmpty() ? item.relativePath : item.title,
                  syncStatusText(item.status), item.message));
     }
+    if (!report.cancelled && (report.copied || report.removed || transaction)) {
+        emitProgress(QStringLiteral("Flushing writes"), QString());
+        if (!flushDevice(scanRoot, mount)) report.fatalError = QStringLiteral("Could not flush device writes.");
+    }
+    emitProgress(QStringLiteral("Releasing device resources"), QString());
     if (!report.cancelled && report.fatalError.isEmpty()) completed = total;
     qInfo() << "SYNC result" << deviceRoot << "copied" << report.copied << "unchanged" << report.unchanged << "removed" << report.removed << "errors" << report.errors << "cancelled" << report.cancelled << report.fatalError;
     for (const auto &notice : report.notices) qInfo() << "SYNC notice" << notice;
