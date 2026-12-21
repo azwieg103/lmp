@@ -97,10 +97,10 @@ bool runEncoder(const QString &program, const QStringList &arguments, std::atomi
         if (error) *error = process.errorString();
         return false;
     }
-    while (!process.waitForFinished(200)) {
+    while (process.state() != QProcess::NotRunning && !process.waitForFinished(200)) {
         if (cancelled(cancel)) {
             process.kill();
-            process.waitForFinished();
+            process.waitForFinished(1000);
             if (error) *error = QStringLiteral("Sync cancelled.");
             return false;
         }
@@ -374,8 +374,9 @@ bool prepareMedia(const QString &source, const QString &destination, QTemporaryF
     return true;
 }
 
-bool writePreparedMedia(const QString &temporary, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, qint64 maxFileBytes, qint64 reservedBytes, bool *spaceLimited)
+bool writePreparedMedia(const QString &temporary, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, qint64 maxFileBytes, qint64 reservedBytes, bool *spaceLimited, const std::function<bool()> &valid)
 {
+    if (!valid()) return false;
     QElapsedTimer stageClock;
     stageClock.start();
     if (!canStageMedia(QFileInfo(destination).absolutePath(), QFileInfo(temporary).size(), reservedBytes)) {
@@ -404,17 +405,18 @@ bool writePreparedMedia(const QString &temporary, const QString &destination, qi
         if (block.isEmpty() || target.write(block) != block.size()) { target.cancelWriting(); if (error) *error = QStringLiteral("Device write failed."); return false; }
     }
     if (cancelled(cancel)) { target.cancelWriting(); if (error) *error = QStringLiteral("Sync cancelled."); return false; }
+    if (!valid()) { target.cancelWriting(); return false; }
     if (!target.commit()) { if (error) *error = target.errorString(); return false; }
     if (copied) *copied += ready.size();
     qInfo() << "SYNC USB transfer" << destination << "bytes" << ready.size() << "ms" << stageClock.elapsed();
     return true;
 }
 
-bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags, int compressionKbps, qint64 maxFileBytes, qint64 reservedBytes, bool *spaceLimited, bool reuseEncoded)
+bool copyContents(const QString &source, const QString &destination, qint64 *copied, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags, int compressionKbps, qint64 maxFileBytes, qint64 reservedBytes, bool *spaceLimited, bool reuseEncoded, const std::function<bool()> &valid)
 {
     QTemporaryFile staged;
     return prepareMedia(source, destination, staged, cancel, error, simplifyMp3Tags, compressionKbps, maxFileBytes, reuseEncoded)
-        && writePreparedMedia(staged.fileName(), destination, copied, cancel, error, maxFileBytes, reservedBytes, spaceLimited);
+        && writePreparedMedia(staged.fileName(), destination, copied, cancel, error, maxFileBytes, reservedBytes, spaceLimited, valid);
 }
 
 void pruneEmptyParents(const QString &root, const QString &removedFile)
@@ -594,7 +596,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     // Cache only during the read-only baseline scan. All mutation paths
     // continue to resolve and validate their destination independently.
     const QString scanRoot = QFileInfo(deviceRoot).canonicalFilePath();
-    const auto mount = currentMountId(scanRoot);
+    const auto mount = plan.expectedMount ? plan.expectedMount : currentMountId(scanRoot);
     auto attached = [&] {
         if (mount && currentMountId(deviceRoot) == mount) return true;
         report.fatalError = QStringLiteral("Device disconnected or replaced.");
@@ -606,6 +608,11 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     int rootFd = ::open(QFile::encodeName(scanRoot).constData(), O_PATH | O_DIRECTORY | O_CLOEXEC);
     auto closeRoot = qScopeGuard([&] { if (rootFd >= 0) ::close(rootFd); });
     if (rootFd < 0) { report.fatalError = QStringLiteral("Cannot open device root."); return report; }
+    struct statx pinned {};
+    if (::statx(rootFd, "", AT_EMPTY_PATH, STATX_MNT_ID, &pinned) || pinned.stx_mnt_id != mount) {
+        report.fatalError = QStringLiteral("Device changed before validation.");
+        return report;
+    }
     QHash<QString, QByteArray> prefixes;
     QHash<QString, qint64> lengths;
     auto baselineFilePresent = [&](const ManifestTrack &track) {
@@ -854,6 +861,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         Prepared prepared = pending.front().get();
         if (cancelled(cancel)) { report.cancelled = stop = true; break; }
         if (!attached()) return report;
+        emitProgress(QStringLiteral("Copying tracks"), copy.title);
         pending.pop_front();
         // Refill before writing: the three preparation slots can run while
         // this single consumer commits the previous staged file to USB.
@@ -887,16 +895,19 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 prior->sizeBytes == QFileInfo(copy.sourcePath).size() &&
                 prior->compressionKbps == plan.compressionKbps && QFileInfo(full).isFile() &&
                 !QFileInfo(full).isSymLink() && QFileInfo(full).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0;
+            auto valid = [&] {
+                return attached() && resolvedDevicePath(deviceRoot, copy.relativePath, &copyError) == full;
+            };
             bool success = false;
             if (reuseEncoded && prior->metadataRevision == 6)
                 success = recalculateAudioMetadata(full, cancel, &copyError);
             else if (prepared.file && !reuseEncoded) {
                 copyError = prepared.error;
                 success = prepared.ok && writePreparedMedia(prepared.file->fileName(), full, &bytesCopied, cancel,
-                    &copyError, plan.maxFileBytes, plan.reservedBytes, &spaceLimited);
+                    &copyError, plan.maxFileBytes, plan.reservedBytes, &spaceLimited, valid);
             } else
                 success = copyContents(copy.sourcePath, full, &bytesCopied, cancel, &copyError, plan.simplifyMp3Tags,
-                    plan.compressionKbps, plan.maxFileBytes, plan.reservedBytes, &spaceLimited, reuseEncoded);
+                    plan.compressionKbps, plan.maxFileBytes, plan.reservedBytes, &spaceLimited, reuseEncoded, valid);
             if (success) {
                 item.status = SyncStatus::Copied;
                 item.message = syncStatusText(SyncStatus::Copied);
@@ -952,6 +963,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     }
 
     if (!stop) {
+        if (!plan.artwork.isEmpty()) emitProgress(QStringLiteral("Synchronizing artwork"), QString());
         for (const PlannedArt &art : plan.artwork) {
             if (!attached()) return report;
             if (cancelled(cancel)) {
@@ -972,7 +984,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             if (!unchanged && !canStageMedia(QFileInfo(full).absolutePath(), art.jpeg.size(), plan.reservedBytes)) {
                 ++report.skipped;
             } else if (unchanged || (QDir().mkpath(QFileInfo(full).absolutePath())
-                                     && file.open(QIODevice::WriteOnly) && file.write(art.jpeg) == art.jpeg.size() && file.commit())) {
+                                     && file.open(QIODevice::WriteOnly) && file.write(art.jpeg) == art.jpeg.size() && attached() && file.commit())) {
                 ManifestTrack track;
                 track.libraryKey = art.libraryKey;
                 track.relativePath = art.relativePath;
@@ -993,6 +1005,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         if (!full.isEmpty() && QFileInfo(full).isFile()) playlists.insert(entry.relativePath.toLower(), entry);
     }
     if (!stop) {
+        if (!plan.playlists.isEmpty()) emitProgress(QStringLiteral("Synchronizing playlists"), QString());
         for (const PlannedPlaylist &playlist : plan.playlists) {
             if (!attached()) return report;
             if (cancelled(cancel)) {
@@ -1022,7 +1035,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 if (!unchanged && !canStageMedia(QFileInfo(full).absolutePath(), bytes.size(), plan.reservedBytes)) {
                     ++report.skipped;
                 } else if (unchanged || (QDir().mkpath(QFileInfo(full).absolutePath())
-                                         && file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit())) {
+                                         && file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && attached() && file.commit())) {
                     ManifestPlaylist savedPlaylist;
                     savedPlaylist.name = playlist.name;
                     savedPlaylist.relativePath = playlist.relativePath;
@@ -1136,13 +1149,14 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     });
     const QString relationship = plan.relationshipFile.isEmpty() ? QStringLiteral("WMPInfo.xml") : plan.relationshipFile;
     QString manifestError;
+    if (!attached()) return report;
     if (!writeManifest(deviceRoot, manifest, &manifestError, relationship)) {
         report.errors++;
         if (report.fatalError.isEmpty()) {
             report.fatalError = manifestError;
         }
     } else {
-        if (!QFile::remove(journalPath) && QFileInfo::exists(journalPath)) {
+        if (transaction && !QFile::remove(journalPath) && QFileInfo::exists(journalPath)) {
             ++report.errors;
             report.notices.append(QStringLiteral("Could not remove consolidated sync journal."));
         }

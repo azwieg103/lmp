@@ -94,7 +94,7 @@ int main(int argc, char *argv[])
     }
 
     qInstallMessageHandler(logMessage);
-    qInfo() << "LMP startup" << LMP_VERSION;
+    qInfo() << "APPLICATION startup" << LMP_VERSION;
     lmp::MainWindow window;
     window.show();
     if (parser.isSet(play)) {
@@ -110,6 +110,6 @@ int main(int argc, char *argv[])
         });
     }
     const int result = application.exec();
-    qInfo() << "LMP shutdown" << result;
+    qInfo() << "APPLICATION shutdown" << result;
     return result;
 }

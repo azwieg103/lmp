@@ -170,6 +170,7 @@ struct SyncPlan {
     bool orderDirectories = false;
     bool simplifyMp3Tags = false;
     QString filesystemNotice;
+    quint64 expectedMount = 0;
 };
 
 struct SyncProgress {

@@ -59,9 +59,16 @@ find "$DIST" -maxdepth 1 -type f -printf '%f\n' | sort
 # Integration checks are confined to the disposable Actions container.
 if [[ "${GITHUB_ACTIONS:-}" == true && $EUID == 0 && -f /.dockerenv ]]; then
   binary=$(find "$DIST" -name 'lmp-[0-9]*.el10.x86_64.rpm' -print -quit)
-  dnf -y install "$binary"
+  previous=lmp-1.2.33-ZWIEGNET.20.el10
+  legacy="$WORK/$previous.x86_64.rpm"
+  curl -fsSL --retry 3 "https://github.com/azwieg103/lmp/releases/download/$previous/$previous.x86_64.rpm" -o "$legacy"
+  echo "2ee9e9460f7e79ac5c3aedd5396e9bc5c387aa3b08b8ab290ef36a3bf68bb3d8  $legacy" | sha256sum -c -
+  dnf -y --setopt=install_weak_deps=False install "$legacy"
   printf 'legacy\n' >/var/log/lmp/lmp-123.log
-  dnf -y reinstall "$binary"
+  dnf -y --setopt=install_weak_deps=False install "$binary"
+  test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' lmp)" = "$VERSION-$RPM_RELEASE"
+  test "$(stat -c '%a:%U' /var/log/lmp/users)" = 700:root
+  test "$(stat -c '%a:%U' /var/log/lmp)" = 700:root
   grep -qx legacy /var/log/lmp/lmp-123.log
   python3 tests/check_logs.py
 fi

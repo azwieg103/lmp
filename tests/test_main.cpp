@@ -266,6 +266,41 @@ private slots:
 class TestSync : public QObject {
     Q_OBJECT
 private slots:
+    void journalRecoveryAndReplacement()
+    {
+        QTemporaryDir device;
+        lmp::Manifest manifest;
+        manifest.partnershipId = QStringLiteral("recover");
+        QString error;
+        QVERIFY(lmp::writeManifest(device.path(), manifest, &error));
+        lmp::ManifestTrack track;
+        track.libraryKey = QStringLiteral("key");
+        track.relativePath = QStringLiteral("song.mp3");
+        track.destinationBytes = 20;
+        writeBytes(device.filePath(track.relativePath), 20);
+        QVERIFY(lmp::markManifestPending(device.path(), &error));
+        QVERIFY(lmp::appendManifestJournal(device.path(), manifest.partnershipId, track, &error));
+        QFile journal(device.filePath(QStringLiteral(".LMPSync.journal")));
+        QVERIFY(journal.open(QIODevice::Append));
+        journal.write("{\"partial");
+        journal.close();
+        const auto recovered = lmp::readManifest(device.path());
+        QVERIFY2(recovered.error.isEmpty(), qPrintable(recovered.error));
+        QCOMPARE(recovered.manifest.tracks.size(), 1);
+        QCOMPARE(recovered.manifest.tracks.first().destinationBytes, qint64(20));
+        lmp::SyncPlan plan;
+        plan.baseline = recovered.manifest;
+        plan.partnershipId = manifest.partnershipId;
+        plan.expectedMount = lmp::currentMountId(device.path()) + 1;
+        const auto before = readAll(journal.fileName());
+        QVERIFY(!lmp::executeSyncPlan(device.path(), plan, {}, nullptr).fatalError.isEmpty());
+        QCOMPARE(readAll(journal.fileName()), before);
+        plan.expectedMount = lmp::currentMountId(device.path());
+        QVERIFY(lmp::executeSyncPlan(device.path(), plan, {}, nullptr).fatalError.isEmpty());
+        QVERIFY(!journal.exists());
+        QCOMPARE(lmp::readManifest(device.path()).manifest.tracks.size(), 1);
+    }
+
     void discoveryAndMountIdentity()
     {
         lmp::invalidateDevices();
@@ -672,6 +707,16 @@ private slots:
         QCOMPARE(second.copied, 0);
         QCOMPARE(second.unchanged, 1);
         QVERIFY(QFile::exists(song));
+        art.close();
+        track.artworkJpeg = QByteArray::fromHex("ffd801ffd9");
+        track.playlistName = QStringLiteral("Travel");
+        const auto update = lmp::buildSyncPlan({track}, loaded.manifest, options);
+        const auto refreshed = lmp::executeSyncPlan(device.path(), update, {}, nullptr);
+        QCOMPARE(refreshed.copied, 0);
+        QCOMPARE(refreshed.unchanged, 1);
+        QCOMPARE(readAll(art.fileName()), track.artworkJpeg);
+        QVERIFY(QFile::exists(device.filePath(QStringLiteral("Playlists/Travel.wpl"))));
+        QVERIFY(!QFile::exists(device.filePath(QStringLiteral("Playlists/Road.wpl"))));
     }
 
     void recopiesWhenSourceChangesAndDeletesWhenRemoved()

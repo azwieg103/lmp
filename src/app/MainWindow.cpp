@@ -539,6 +539,7 @@ SyncReport runSyncJob(const QString &root, const QList<TrackMeta> &tracks, const
         report.fatalError = QStringLiteral("Device removed or replaced. Refresh and try again.");
         return report;
     }
+    plan.expectedMount = volume.mountId;
     SyncReport report = executeSyncPlan(root, plan, progress, cancel);
     if (report.partnershipId.isEmpty()) {
         report.partnershipId = plan.partnershipId;
@@ -1272,7 +1273,11 @@ void MainWindow::buildUi()
     deviceTimer_ = new QTimer(this);
     rescanTimer_ = new QTimer(this);
     rescanTimer_->setSingleShot(true);
-    connect(deviceTimer_, &QTimer::timeout, this, &MainWindow::refreshDevices);
+    connect(deviceTimer_, &QTimer::timeout, this, [this] {
+        if (deviceProbeRunning_ || closing_ || ejecting_ || refreshPending_) return;
+        invalidateDevices();
+        refreshDevices();
+    });
     connect(rescanTimer_, &QTimer::timeout, this, &MainWindow::rescan);
     connect(watcher_, &QFileSystemWatcher::directoryChanged, this, [this] {
         if (!rescanTimer_->isActive()) {
@@ -1954,6 +1959,7 @@ void MainWindow::devicesChanged()
 {
     invalidateDevices();
     if (refreshPending_ || closing_) return;
+    deviceTimer_->start(30000);
     refreshPending_ = true;
     QTimer::singleShot(300, this, [this] {
         refreshPending_ = false;
@@ -1978,7 +1984,17 @@ void MainWindow::refreshDevices()
             return result;
         };
         const auto topology = identity(volumes);
-        const bool changed = topology != identity(probedVolumes_);
+        const auto previous = identity(probedVolumes_);
+        const bool changed = topology != previous;
+        QHash<QString, quint64> mounts;
+        for (const auto &v : volumes) mounts.insert(v.volumeKey, v.mountId);
+        for (const auto &old : probedVolumes_) {
+            if (old.mountId && mounts.value(old.volumeKey) != old.mountId) {
+                if (auto job = syncJobs_.value(old.volumeKey)) job->cancel.store(true);
+                autoSynced_.remove(old.volumeKey);
+                if (browseCancel_) browseCancel_->store(true);
+            }
+        }
         probedVolumes_ = volumes;
         if (changed) rebuildDeviceList();
         for (const auto &volume : probedVolumes_) {
@@ -4695,6 +4711,8 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
     job->phase = QStringLiteral("Scanning source library");
     const bool verifyAllMusic = collectSaved && device.syncEntireLibrary;
     job->watcher->setFuture(QtConcurrent::run([root, tracks, manifest, options, volume, job, cancel, self, databasePath, volumeKey, collectSaved, allowEmpty, requestedRows, verifyAllMusic] {
+        QElapsedTimer jobClock;
+        jobClock.start();
         QElapsedTimer preparationTimer;
         preparationTimer.start();
         qInfo() << "SYNC preparation started" << root;
@@ -4769,10 +4787,9 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
         }
         QElapsedTimer throttle;
         throttle.start();
-        QElapsedTimer elapsed;
-        elapsed.start();
+        QElapsedTimer phaseClock;
         QString lastPhase;
-        const auto progressCallback = [self, &throttle, &elapsed, &lastPhase, volumeKey, job](const SyncProgress &progress) {
+        const auto progressCallback = [self, &throttle, &jobClock, &phaseClock, &lastPhase, volumeKey, job](const SyncProgress &progress) {
             if (lastPhase == progress.phase && progress.percent < 100 && throttle.elapsed() < 250) {
                 return;
             }
@@ -4780,13 +4797,14 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
             if (!self) {
                 return;
             }
+            if (lastPhase != progress.phase) phaseClock.start();
             lastPhase = progress.phase;
-            QMetaObject::invokeMethod(self.data(), [self, progress, volumeKey, job, seconds = elapsed.elapsed()/1000] {
+            QMetaObject::invokeMethod(self.data(), [self, progress, volumeKey, job, seconds = jobClock.elapsed()/1000, phaseSeconds = phaseClock.elapsed()/1000] {
                 if (!self || self->syncJobs_.value(volumeKey) != job || job->cancel.load()) return;
                 job->percent = qBound(0, progress.percent, 99);
                 job->phase = QStringLiteral("%1 %2/%3 · %4s").arg(progress.phase).arg(progress.completed).arg(progress.total).arg(seconds);
-                if (progress.phase.startsWith(QStringLiteral("Validating")) && seconds >= 2 && progress.completed > 100)
-                    job->phase += QStringLiteral(" · ~%1s left").arg(seconds * (progress.total - progress.completed) / progress.completed);
+                if (progress.phase.startsWith(QStringLiteral("Validating")) && phaseSeconds >= 2 && progress.completed > 100)
+                    job->phase += QStringLiteral(" · ~%1s left").arg(phaseSeconds * (progress.total - progress.completed) / progress.completed);
                 job->currentItem = progress.currentItem;
                 if (self->currentVolume().volumeKey == volumeKey) self->refreshSyncActivity();
             }, Qt::QueuedConnection);
@@ -4809,8 +4827,9 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
                 return report;
             }
             if (!deviceCurrent(volume)) { report.fatalError = QStringLiteral("Device changed."); return report; }
+            progressCallback({QStringLiteral("Scanning device music"), QString(), 0, 1, 0, 0, 99});
             diskPaths.clear();
-            QHash<QString, QString> byPath;
+            QSet<QString> byPath;
             const QDir base(root);
             QDirIterator files(root, QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDirIterator::Subdirectories);
             while (files.hasNext() && !cancel->load()) {
@@ -4818,7 +4837,7 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
                 if (!isAudioPath(path)) continue;
                 const auto relative = QDir::cleanPath(base.relativeFilePath(path));
                 diskPaths.insert(relative);
-                byPath.insert(relative.toCaseFolded(), relative);
+                byPath.insert(relative.toCaseFolded());
             }
             int verified = 0;
             for (const auto &entry : finalManifest.manifest.tracks) {
