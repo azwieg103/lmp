@@ -39,6 +39,7 @@ struct ManifestTrack {
     qint64 sourceMtime = 0;
     QString playlistName;
     QString title;
+    qint64 destinationBytes = 0;
 };
 
 struct ManifestPlaylist {

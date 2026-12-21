@@ -378,6 +378,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
     }
     QSet<QString> removing;
     for (const PlannedRemoval &removal : plan.removals) {
+        if (cancel && cancel->load()) return {};
         removing.insert(removal.relativePath.toLower());
     }
     if (profile.skipPlaylists) {
@@ -401,6 +402,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
     int shortened = 0;
     int flattened = 0;
     for (const PlannedCopy &copy : plan.copies) {
+        if (cancel && cancel->load()) return {};
         Slot slot;
         slot.libraryKey = copy.libraryKey;
         slot.sourcePath = copy.sourcePath;
@@ -431,6 +433,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
         items.append(slot);
     }
     for (const SyncItemResult &kept : plan.unchanged) {
+        if (cancel && cancel->load()) return {};
         Slot slot;
         slot.libraryKey = kept.libraryKey;
         slot.sourcePath = kept.sourcePath;
@@ -515,6 +518,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
     QList<int> order;
     order.reserve(items.size());
     for (int i = 0; i < items.size(); ++i) {
+        if (cancel && cancel->load()) return {};
         order.append(i);
     }
     std::sort(order.begin(), order.end(), [&](int a, int b) { return items.at(a).originalIndex < items.at(b).originalIndex; });
@@ -522,6 +526,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
     // A stable library key must not change filenames merely because selection order changes.
     QSet<int> retained;
     for (int slotIndex : order) {
+        if (cancel && cancel->load()) return {};
         Slot &slot = items[slotIndex];
         if (slot.drop) continue;
         const auto prior = previous.value(slot.libraryKey);
@@ -541,6 +546,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
         retained.insert(slotIndex);
     }
     for (int slotIndex : order) {
+        if (cancel && cancel->load()) return {};
         if (retained.contains(slotIndex)) continue;
         Slot &slot = items[slotIndex];
         if (slot.drop) continue;
@@ -603,6 +609,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
     qint64 bytes = 0;
     QList<int> writeOrder;
     for (int i = 0; i < items.size(); ++i) {
+        if (cancel && cancel->load()) return {};
         const Slot &slot = items.at(i);
         if (!slot.drop) {
             writeOrder.append(i);
@@ -632,6 +639,7 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
     plan.artwork.clear();
     QSet<QString> finalArtwork;
     for (int index : writeOrder) {
+        if (cancel && cancel->load()) return {};
         const Slot &slot = items.at(index);
         const auto prior = previous.value(slot.libraryKey);
         for (auto art : artworkByFolder.value(parentOf(slot.oldPath))) {

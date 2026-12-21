@@ -82,7 +82,8 @@ qint64 manifestReserveBytes(qint64 capacityBytes)
     return qMin(oneGigabyte, onePercent);
 }
 
-SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest, const SyncOptions &options)
+SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest, const SyncOptions &options,
+                       const std::atomic<bool> *cancel)
 {
     SyncPlan plan;
     plan.baseline = manifest;
@@ -115,6 +116,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
 
     QHash<QString, QStringList> membership;
     for (const TrackMeta &track : tracks) {
+        if (cancel && cancel->load()) return {};
         if (isAudioPath(track.sourcePath) && !track.playlistName.isEmpty() && !track.libraryKey.isEmpty()) {
             membership[track.playlistName].append(track.libraryKey);
         }
@@ -125,6 +127,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     QList<TrackMeta> unique;
     QSet<QString> seen;
     for (const TrackMeta &track : ordered) {
+        if (cancel && cancel->load()) return {};
         if (!isAudioPath(track.sourcePath) || track.libraryKey.isEmpty() || seen.contains(track.libraryKey)) {
             continue;
         }
@@ -138,6 +141,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     qint64 sum = unmanaged;
     bool overflow = false;
     for (const TrackMeta &track : unique) {
+        if (cancel && cancel->load()) return {};
         const qint64 size = budgetSize(track);
         if (sum > std::numeric_limits<qint64>::max() - size) {
             overflow = true;
@@ -154,6 +158,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     QList<TrackMeta> skipped;
     qint64 used = unmanaged;
     for (const TrackMeta &track : unique) {
+        if (cancel && cancel->load()) return {};
         const qint64 size = budgetSize(track);
         if ((plan.maxFileBytes > 0 && size > plan.maxFileBytes) || used > plan.budgetBytes || size > plan.budgetBytes - used) {
             skipped.append(track);
@@ -166,6 +171,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     QHash<QString, ManifestTrack> previous;
     QList<ManifestTrack> previousArt;
     for (const ManifestTrack &track : manifest.tracks) {
+        if (cancel && cancel->load()) return {};
         if (artKey(track.libraryKey)) {
             previousArt.append(track);
         } else {
@@ -179,6 +185,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     for (const auto &entry : manifest.playlists) ownedPaths.insert(QDir::cleanPath(entry.relativePath).toLower());
     plan.blockedRelativePaths.clear();
     for (const QString &blocked : options.blockedRelativePaths) {
+        if (cancel && cancel->load()) return {};
         const auto key = QDir::cleanPath(blocked).toLower();
         if (!ownedPaths.contains(key)) {
             usedLower.insert(key);
@@ -194,6 +201,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     QSet<QString> artDirsWritten;
 
     for (const TrackMeta &track : namingOrder) {
+        if (cancel && cancel->load()) return {};
         plan.selectionOrder.append(track.libraryKey);
         TrackMeta destination = track;
         destination.artist = destination.artist.normalized(QString::NormalizationForm_C).simplified();
@@ -273,13 +281,16 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
 
     QSet<QString> selectedKeys;
     for (const TrackMeta &track : selected) {
+        if (cancel && cancel->load()) return {};
         selectedKeys.insert(track.libraryKey);
     }
     QSet<QString> destinationLower;
     for (const QString &path : pathByKey) {
+        if (cancel && cancel->load()) return {};
         destinationLower.insert(path.toLower());
     }
     for (const ManifestTrack &track : manifest.tracks) {
+        if (cancel && cancel->load()) return {};
         if (artKey(track.libraryKey)) {
             continue;
         }
@@ -296,6 +307,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     }
 
     for (const ManifestTrack &art : previousArt) {
+        if (cancel && cancel->load()) return {};
         if (!albumDirs.contains(parentDir(art.relativePath))) {
             PlannedRemoval removal;
             removal.libraryKey = art.libraryKey;
@@ -309,6 +321,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     QStringList playlistNames = membership.keys();
     std::sort(playlistNames.begin(), playlistNames.end());
     for (const QString &name : playlistNames) {
+        if (cancel && cancel->load()) return {};
         QStringList keys;
         QSet<QString> seenKeys;
         for (const QString &key : membership.value(name)) {
@@ -329,6 +342,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
         plan.playlists.append(playlist);
     }
     for (const ManifestPlaylist &old : manifest.playlists) {
+        if (cancel && cancel->load()) return {};
         if (!playlistPaths.contains(old.relativePath.toLower())) {
             PlannedRemoval removal;
             removal.libraryKey = QStringLiteral("lmp:playlist:") + old.name;
@@ -339,6 +353,7 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
     }
 
     for (const TrackMeta &track : skipped) {
+        if (cancel && cancel->load()) return {};
         SyncItemResult item;
         item.libraryKey = track.libraryKey;
         item.title = track.title;

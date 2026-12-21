@@ -182,6 +182,9 @@ private:
     void startSync();
     void cancelSync();
     void ejectDevice();
+    void attemptEject(VolumeInfo volume, bool force);
+    std::shared_ptr<std::atomic<bool>> browseCancel_;
+    int activeBrowsers_ = 0;
     void recalculateDeviceAudioMetadata();
     void rebuildSyncManifest(bool force = false);
     void startManifestRebuild(const VolumeInfo &volume,

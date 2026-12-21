@@ -269,6 +269,11 @@ private slots:
     void discoveryAndMountIdentity()
     {
         lmp::invalidateDevices();
+        const auto busy = QStringLiteral("org.freedesktop.UDisks2.Error.DeviceBusy");
+        QVERIFY(lmp::canOfferForceUnmount(busy, false, false));
+        QVERIFY(!lmp::canOfferForceUnmount(busy, true, false));
+        QVERIFY(!lmp::canOfferForceUnmount(busy, false, true));
+        QVERIFY(!lmp::canOfferForceUnmount(QStringLiteral("Permission denied"), false, false));
         const auto before = lmp::discoveryStats();
         std::vector<std::future<QList<lmp::VolumeInfo>>> calls;
         for (int i = 0; i < 12; ++i)

@@ -120,6 +120,7 @@ ManifestLoad readManifestFile(const QString &path)
             track.libraryKey = attrs.value(QLatin1String("libraryKey")).toString();
             track.relativePath = attrs.value(QLatin1String("relativePath")).toString();
             track.sizeBytes = attrs.value(QLatin1String("size")).toLongLong();
+            track.destinationBytes = attrs.value(QLatin1String("destinationBytes")).toLongLong();
             track.sourceMtime = attrs.value(QLatin1String("mtime")).toLongLong();
             track.compressionKbps = attrs.value(QLatin1String("compressionKbps")).toInt();
             track.metadataRevision = attrs.value(QLatin1String("metadataRevision")).toInt();
@@ -219,7 +220,7 @@ bool appendManifestJournal(const QString &root, const QString &partnership, cons
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Append)) { if (error) *error = f.errorString(); return false; }
     QJsonObject o{{"partnership", partnership}, {"key", t.libraryKey}, {"path", t.relativePath},
-        {"size", QString::number(t.sizeBytes)}, {"mtime", QString::number(t.sourceMtime)},
+        {"destinationBytes", QString::number(t.destinationBytes)}, {"size", QString::number(t.sizeBytes)}, {"mtime", QString::number(t.sourceMtime)},
         {"compression", t.compressionKbps}, {"revision", t.metadataRevision}, {"playlist", t.playlistName}, {"title", t.title}};
     const auto line = QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n';
     if (f.write(line) != line.size() || !f.flush()) { if (error) *error = f.errorString(); return false; }
@@ -247,6 +248,7 @@ static bool replayJournal(const QString &root, Manifest &m)
         t.libraryKey = o.value("key").toString();
         t.relativePath = o.value("path").toString();
         t.sizeBytes = o.value("size").toString().toLongLong();
+        t.destinationBytes = o.value("destinationBytes").toString().toLongLong();
         t.sourceMtime = o.value("mtime").toString().toLongLong();
         t.compressionKbps = o.value("compression").toInt();
         t.metadataRevision = o.value("revision").toInt();
@@ -509,7 +511,7 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
             const auto &a = tracks.at(i);
             const auto &b = desired.at(i);
             same = a.libraryKey == b.libraryKey && a.relativePath == b.relativePath &&
-                a.sizeBytes == b.sizeBytes && a.sourceMtime == b.sourceMtime &&
+                a.destinationBytes == b.destinationBytes && a.sizeBytes == b.sizeBytes && a.sourceMtime == b.sourceMtime &&
                 a.compressionKbps == b.compressionKbps && a.metadataRevision == b.metadataRevision &&
                 a.playlistName == b.playlistName && a.title == b.title;
         }
@@ -575,6 +577,8 @@ bool writeManifest(const QString &deviceRoot, const Manifest &manifest, QString 
         xml.writeEmptyElement(QStringLiteral("Track"));
         xml.writeAttribute(QStringLiteral("libraryKey"), track.libraryKey);
         xml.writeAttribute(QStringLiteral("relativePath"), track.relativePath);
+        if (track.destinationBytes > 0)
+            xml.writeAttribute(QStringLiteral("destinationBytes"), QString::number(track.destinationBytes));
         xml.writeAttribute(QStringLiteral("size"), QString::number(track.sizeBytes));
         xml.writeAttribute(QStringLiteral("mtime"), QString::number(track.sourceMtime));
         xml.writeAttribute(QStringLiteral("compressionKbps"), QString::number(track.compressionKbps));

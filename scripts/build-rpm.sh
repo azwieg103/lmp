@@ -63,5 +63,5 @@ if [[ "${GITHUB_ACTIONS:-}" == true && $EUID == 0 && -f /.dockerenv ]]; then
   printf 'legacy\n' >/var/log/lmp/lmp-123.log
   dnf -y reinstall "$binary"
   grep -qx legacy /var/log/lmp/lmp-123.log
-  python3 tests/logging.py
+  python3 tests/check_logs.py
 fi

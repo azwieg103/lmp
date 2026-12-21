@@ -349,6 +349,12 @@ DiscoveryStats stats;
 std::atomic<quint64> generation{1};
 }
 
+bool canOfferForceUnmount(const QString &error, bool alreadyForced, bool active)
+{
+    return !active && !alreadyForced && (error.contains(QStringLiteral("DeviceBusy"), Qt::CaseInsensitive)
+        || error.contains(QStringLiteral("target is busy"), Qt::CaseInsensitive));
+}
+
 void invalidateDevices() { ++generation; }
 
 DiscoveryStats discoveryStats()

@@ -103,8 +103,6 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QDBusConnection>
-#include <QScopedValueRollback>
-#include <QEventLoop>
 #include <sys/stat.h>
 #include <QDBusInterface>
 #include <QDBusMessage>
@@ -473,45 +471,23 @@ QStringList blockedFiles(const QString &root, const Manifest &manifest, qint64 *
 {
     QSet<QString> managed;
     qint64 bytes = 0;
-    for (const ManifestTrack &track : manifest.tracks) {
+    for (const auto &track : manifest.tracks)
         managed.insert(QDir::cleanPath(track.relativePath).toLower());
-        const QFileInfo info(root + QLatin1Char('/') + track.relativePath);
-        if (info.isFile()) {
-            bytes += info.size();
-        }
-    }
-    for (const ManifestPlaylist &playlist : manifest.playlists) {
+    for (const auto &playlist : manifest.playlists)
         managed.insert(QDir::cleanPath(playlist.relativePath).toLower());
-        const QFileInfo info(root + QLatin1Char('/') + playlist.relativePath);
-        if (info.isFile()) {
-            bytes += info.size();
-        }
-    }
-    const QFileInfo relationship(root + QStringLiteral("/WMPInfo.xml"));
-    if (relationship.isFile()) {
-        bytes += relationship.size();
-    }
-    const QFileInfo hiddenRelationship(root + QStringLiteral("/.LMPSync.xml"));
-    if (hiddenRelationship.isFile()) {
-        bytes += hiddenRelationship.size();
-    }
-    if (managedBytes) {
-        *managedBytes = bytes;
-    }
+    managed.insert(QStringLiteral("wmpinfo.xml"));
+    managed.insert(QStringLiteral(".lmpsync.xml"));
     QStringList blocked;
     const QDir directory(root);
     QDirIterator iterator(root, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
     while (iterator.hasNext() && !cancel->load()) {
         const QString full = iterator.next();
         const QString relative = QDir::cleanPath(directory.relativeFilePath(full));
-        if (relative.compare(QLatin1String("WMPInfo.xml"), Qt::CaseInsensitive) == 0
-            || relative.compare(QLatin1String(".LMPSync.xml"), Qt::CaseInsensitive) == 0) {
-            continue;
-        }
-        if (!managed.contains(relative.toLower())) {
-            blocked.append(relative);
-        }
+        if (!managed.contains(relative.toLower())) blocked.append(relative);
+        else if (!iterator.fileInfo().isSymLink() && iterator.fileInfo().isFile())
+            bytes += iterator.fileInfo().size();
     }
+    if (managedBytes) *managedBytes = bytes;
     return blocked;
 }
 
@@ -533,7 +509,7 @@ SyncReport runSyncJob(const QString &root, const QList<TrackMeta> &tracks, const
     const auto fat = fat32Status(filesystem, volume.fsVersion);
     if (filesystem == QLatin1String("vfat") || filesystem == QLatin1String("msdos"))
         options.maxFileBytes = 0xffffffffLL;
-    SyncPlan plan = buildSyncPlan(tracks, manifest, options);
+    SyncPlan plan = buildSyncPlan(tracks, manifest, options, cancel);
     qInfo() << "SYNC plan construction ms" << stageTimer.restart();
     if (options.vehicle.enabled && plan.fatalError.isEmpty()) {
         plan = applyVehicleProfile(std::move(plan), options.vehicle, cancel);
@@ -749,11 +725,12 @@ void MainWindow::closeEvent(QCloseEvent *event)
     if (!closing_) qInfo() << "APPLICATION close requested";
     closing_ = true;
     deviceTimer_->stop();
+    if (browseCancel_) browseCancel_->store(true);
     cancelScan_.store(true);
     for (const auto &job : syncJobs_) job->cancel.store(true);
     // Keep the GUI event loop alive while workers finish their cancellation.
     // Completion callbacks own watcher cleanup and must not be blocked here.
-    if (scanWatcher_.isRunning() || !syncJobs_.isEmpty() || deviceProbeRunning_) {
+    if (scanWatcher_.isRunning() || !syncJobs_.isEmpty() || deviceProbeRunning_ || ejecting_) {
         event->ignore();
         setStatus(QStringLiteral("Cancelling background tasks before exit…"));
         QTimer::singleShot(150, this, [this] { close(); });
@@ -3200,6 +3177,10 @@ void MainWindow::loadDeviceTracks()
 {
     const auto volume = currentVolume();
     if (volume.mountPoint.isEmpty()) return;
+    if (closing_ || ejecting_) return;
+    if (browseCancel_) browseCancel_->store(true);
+    const auto cancelled = browseCancel_ = std::make_shared<std::atomic<bool>>(false);
+    ++activeBrowsers_;
     const int generation = ++deviceBrowseGeneration_;
     if (deviceBrowseKey_ != volume.volumeKey) {
         deviceTracks_.clear();
@@ -3210,13 +3191,14 @@ void MainWindow::loadDeviceTracks()
     connect(watcher, &QFutureWatcher<QList<TrackRecord>>::finished, this, [=] {
         const auto records = watcher->result();
         watcher->deleteLater();
-        if (generation != deviceBrowseGeneration_ || volume.volumeKey != currentVolume().volumeKey) return;
+        --activeBrowsers_;
+        if (closing_ || cancelled->load() || generation != deviceBrowseGeneration_ || volume.volumeKey != currentVolume().volumeKey) return;
         deviceTracks_ = records;
         deviceBrowseKey_ = volume.volumeKey;
         updateDeviceGroups();
         if (mode_ == ViewMode::Device) reloadTracks();
     });
-    watcher->setFuture(QtConcurrent::run([volume, databasePath] {
+    watcher->setFuture(QtConcurrent::run([volume, databasePath, cancelled] {
         Database db;
         QString error;
         QHash<QString, TrackRecord> local;
@@ -3228,7 +3210,7 @@ void MainWindow::loadDeviceTracks()
         const QDir root(volume.mountPoint);
         QDirIterator files(volume.mountPoint, QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
         QList<TrackRecord> records;
-        while (files.hasNext()) {
+        while (!cancelled->load() && files.hasNext()) {
             const QString path = files.next();
             if (!syncSourceIsMusic(path)) continue;
             const auto entry = managed.value(root.relativeFilePath(path).toLower());
@@ -4572,6 +4554,7 @@ void MainWindow::startSync()
 
 void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool collectSaved, bool includeQueue)
 {
+    if (closing_ || ejecting_) return;
     const VolumeInfo volume = currentVolume();
     if (syncJobs_.contains(volume.volumeKey) || syncJobs_.size() >= 2) return;
     if (volume.mountPoint.isEmpty()) {
@@ -4622,6 +4605,7 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
                            bool collectSaved, const QList<QPair<qint64, QString>> &requestedRows,
                            const ManifestLoad &loaded)
 {
+    if (closing_ || ejecting_) return;
     if (!loaded.error.isEmpty()) {
         SyncReport report;
         report.fatalError = loaded.error;
@@ -4824,15 +4808,28 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
                 report.notices.append(QStringLiteral("Full sync verification: valid manifest required. %1").arg(finalManifest.error));
                 return report;
             }
+            if (!deviceCurrent(volume)) { report.fatalError = QStringLiteral("Device changed."); return report; }
+            diskPaths.clear();
+            QHash<QString, QString> byPath;
+            const QDir base(root);
+            QDirIterator files(root, QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDirIterator::Subdirectories);
+            while (files.hasNext() && !cancel->load()) {
+                const auto path = files.next();
+                if (!isAudioPath(path)) continue;
+                const auto relative = QDir::cleanPath(base.relativeFilePath(path));
+                diskPaths.insert(relative);
+                byPath.insert(relative.toCaseFolded(), relative);
+            }
+            int verified = 0;
             for (const auto &entry : finalManifest.manifest.tracks) {
                 if (cancel->load()) { report.cancelled = true; return report; }
+                if (++verified % 64 == 1)
+                    progressCallback({QStringLiteral("Verifying music"), entry.relativePath, verified,
+                                      int(finalManifest.manifest.tracks.size()), 0, 0, 99});
                 if (!expectedLibraryKeys.contains(entry.libraryKey)) continue;
-                QString error;
-                const QString path = resolvedDevicePath(root, entry.relativePath, &error);
-                if (!path.isEmpty() && error.isEmpty() && QFileInfo(path).isFile()
-                    && !QFileInfo(path).isSymLink() && isAudioPath(path)
-                    && !expectedPaths.contains(QDir::cleanPath(entry.relativePath).toCaseFolded())) {
-                    expectedPaths.insert(QDir::cleanPath(entry.relativePath).toCaseFolded());
+                const auto key = QDir::cleanPath(entry.relativePath).toCaseFolded();
+                if (byPath.contains(key) && !expectedPaths.contains(key)) {
+                    expectedPaths.insert(key);
                     verifiedKeys.insert(entry.libraryKey);
                 }
             }
@@ -4853,11 +4850,6 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
             if (report.cancelled || !report.fatalError.isEmpty()) return report;
         }
         report.notices.append(QStringLiteral("Automatic full sync repair: %1 files copied during retries.").arg(repairedCopies));
-        QDirIterator files(root, QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDirIterator::Subdirectories);
-        while (files.hasNext() && !cancel->load()) {
-            const QString path = files.next();
-            if (isAudioPath(path)) diskPaths.insert(QDir::cleanPath(QDir(root).relativeFilePath(path)));
-        }
         if (cancel->load()) { report.cancelled = true; return report; }
         const auto missing = expectedLibraryKeys - verifiedKeys;
         QSet<QString> unexpected;
@@ -4975,6 +4967,7 @@ void MainWindow::rebuildSyncManifest(bool force)
 
 void MainWindow::recalculateDeviceAudioMetadata()
 {
+    if (closing_ || ejecting_) return;
     const auto volume = currentVolume();
     const QString key = volume.volumeKey;
     const QString root = QDir(volume.mountPoint).canonicalPath();
@@ -5011,7 +5004,7 @@ void MainWindow::recalculateDeviceAudioMetadata()
     const QPointer<MainWindow> self(this);
     job->watcher->setFuture(QtConcurrent::run([job, root, key, self, volume] {
         SyncReport report;
-        const auto loaded = readManifest(root);
+        auto loaded = readManifest(root);
         if (!loaded.error.isEmpty() || !loaded.exists) {
             report.fatalError = loaded.error.isEmpty() ? QStringLiteral("A valid sync manifest is required.") : loaded.error;
             return report;
@@ -5033,7 +5026,7 @@ void MainWindow::recalculateDeviceAudioMetadata()
                 if (self->currentVolume().volumeKey == key) self->refreshSyncActivity();
             }, Qt::QueuedConnection);
         };
-        for (const auto &track : loaded.manifest.tracks) {
+        for (auto &track : loaded.manifest.tracks) {
             if (job->cancel.load()) { report.cancelled = true; break; }
             progress(QFileInfo(track.relativePath).fileName());
             QString error;
@@ -5045,7 +5038,10 @@ void MainWindow::recalculateDeviceAudioMetadata()
             } else {
                 seen.insert(path);
                 if (!deviceCurrent(volume)) { report.fatalError = QStringLiteral("Device changed."); return report; }
-                if (recalculateAudioMetadata(path, &job->cancel, &error)) ++report.copied;
+                if (recalculateAudioMetadata(path, &job->cancel, &error)) {
+                    track.destinationBytes = QFileInfo(path).size();
+                    ++report.copied;
+                }
                 else if (!job->cancel.load()) ++report.errors;
             }
             if (!error.isEmpty() && !job->cancel.load())
@@ -5053,6 +5049,11 @@ void MainWindow::recalculateDeviceAudioMetadata()
             if (job->cancel.load()) break;
             ++done;
             progress(QFileInfo(track.relativePath).fileName());
+        }
+        if (report.copied && deviceCurrent(volume)) {
+            const auto name = QFile::exists(QDir(root).filePath(QStringLiteral(".LMPSync.xml")))
+                ? QStringLiteral(".LMPSync.xml") : QStringLiteral("WMPInfo.xml");
+            if (!writeManifest(root, loaded.manifest, &report.fatalError, name)) ++report.errors;
         }
         report.cancelled = job->cancel.load();
         return report;
@@ -5062,6 +5063,7 @@ void MainWindow::recalculateDeviceAudioMetadata()
 void MainWindow::startManifestRebuild(const VolumeInfo &volume,
                                       std::function<void(const ManifestLoad &)> retry, bool force)
 {
+    if (closing_ || ejecting_) return;
     const QString key = volume.volumeKey;
     const QString root = volume.mountPoint;
     if (root.isEmpty() || syncJobs_.contains(key)) return;
@@ -5153,6 +5155,7 @@ void MainWindow::startManifestRebuild(const VolumeInfo &volume,
                 const QString path = resolvedDevicePath(root, name, &report.fatalError);
                 if (path.isEmpty()) return report;
                 const QString localPath = localBackups.filePath(name);
+                if (!deviceCurrent(volume)) { report.fatalError = QStringLiteral("Device changed."); return report; }
                 const QString backupPath = backupManifestFile(path, path + QStringLiteral(".rebuild-") + stamp,
                                                               localPath, &report.fatalError);
                 if (backupPath.isEmpty()) return report;
@@ -5241,102 +5244,89 @@ void MainWindow::ejectDevice()
         QMessageBox::information(this, QStringLiteral("Eject"), QStringLiteral("Wait for synchronization or manifest recovery to finish on this drive."));
         return;
     }
-    for (const auto &partition : probedVolumes_) {
-        if (partition.mountPoint.isEmpty() || (partition.volumeKey != volume.volumeKey &&
-            (volume.parentDevice.isEmpty() || partition.parentDevice != volume.parentDevice))) continue;
-        if (readManifest(partition.mountPoint).error.isEmpty()) continue;
-        QMessageBox::warning(this, QStringLiteral("Eject"),
-            QStringLiteral("Rebuild Sync Manifest for %1 before ejecting this drive.").arg(partition.label));
+    if (closing_ || ejecting_ || volume.devicePath.isEmpty() || !deviceCurrent(volume)) {
+        devicesChanged();
         return;
     }
-    if (volume.devicePath.isEmpty() || volume.volumeKey.startsWith(QLatin1String("folder:"))) {
-        QMessageBox::information(this, QStringLiteral("Eject"), QStringLiteral("The current sync target is not a removable drive."));
+    ejecting_ = true;
+    if (browseCancel_) browseCancel_->store(true);
+    if (queuePos_ >= 0 && queuePos_ < order_.size()
+        && syncTargetsOverlap(root, QFileInfo(queue_.at(order_.at(queuePos_)).path).canonicalFilePath()))
+        player_->stop();
+    setStatus(QStringLiteral("Releasing device resources…"));
+    attemptEject(volume, false);
+}
+
+void MainWindow::attemptEject(VolumeInfo volume, bool force)
+{
+    if (closing_) { ejecting_ = false; return; }
+    if (activeBrowsers_) {
+        QTimer::singleShot(50, this, [this, volume, force] { attemptEject(volume, force); });
         return;
     }
-    if (ejecting_ || !deviceCurrent(volume)) { devicesChanged(); return; }
-    QScopedValueRollback<bool> guard(ejecting_, true);
-    devicesChanged();
-    struct stat original {};
-    const auto parent = QFile::encodeName(volume.parentDevice);
-    if (!parent.isEmpty() && ::stat(parent.constData(), &original)) return;
-    auto unmount = [&](bool force, QString *error) {
-        for (const auto &job : syncJobs_) {
-            if (syncTargetsOverlap(job->root, root) || (!volume.parentDevice.isEmpty() && volume.parentDevice == job->parentDevice)) {
-                *error = QStringLiteral("A device operation is active.");
-                return false;
+    const auto partitions = probedVolumes_;
+    auto *watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, volume, force] {
+        const auto error = watcher->result();
+        watcher->deleteLater();
+        if (!closing_ && canOfferForceUnmount(error, force, !syncJobs_.isEmpty())
+            && QMessageBox::question(this, QStringLiteral("Device busy"),
+                QStringLiteral("%1\nClose programs using the drive. Force unmount can lose unsaved data. Continue?").arg(error),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes) {
+            attemptEject(volume, true);
+            return;
+        }
+        ejecting_ = false;
+        devicesChanged();
+        if (closing_) return;
+        if (error.isEmpty()) setStatus(QStringLiteral("Device unmounted successfully"));
+        else QMessageBox::warning(this, QStringLiteral("Eject"), error);
+    });
+    watcher->setFuture(QtConcurrent::run([volume, partitions, force]() -> QString {
+        const auto changed = QStringLiteral("Drive removed or replaced. Refresh device status.");
+        if (!deviceCurrent(volume)) return changed;
+        for (const auto &part : partitions) {
+            if (part.volumeKey != volume.volumeKey &&
+                (volume.parentDevice.isEmpty() || part.parentDevice != volume.parentDevice)) continue;
+            if (!deviceCurrent(part)) return changed;
+            if (!readManifest(part.mountPoint).error.isEmpty())
+                return QStringLiteral("Rebuild the sync manifest for %1 before ejecting.").arg(part.label);
+        }
+        const auto parent = QFile::encodeName(volume.parentDevice);
+        struct stat original {};
+        if (!parent.isEmpty() && ::stat(parent.constData(), &original)) return changed;
+        auto run = [](const QStringList &args) -> QString {
+            QProcess process;
+            process.start(QStringLiteral("udisksctl"), args);
+            if (!process.waitForStarted(3000) || !process.waitForFinished(30000)) {
+                process.kill();
+                process.waitForFinished(1000);
+                return QStringLiteral("UDisks2 did not respond. Check the mount before unplugging.");
             }
-        }
-        if (!deviceCurrent(volume) || !flushDevice(root, volume.mountId) || !deviceCurrent(volume)) {
-            *error = QStringLiteral("Device changed or pending writes could not be flushed.");
-            return false;
-        }
-        QProcess process;
+            if (process.exitStatus() == QProcess::NormalExit && !process.exitCode()) return {};
+            return QStringLiteral("UDisks2 failed. %1").arg(QString::fromUtf8(process.readAllStandardError()));
+        };
         QStringList args{QStringLiteral("unmount"), QStringLiteral("-b"), volume.devicePath};
         if (force) args.append(QStringLiteral("--force"));
-        process.start(QStringLiteral("udisksctl"), args);
-        const bool ok = process.waitForStarted(3000) && process.waitForFinished(30000)
-            && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
-        *error = QString::fromUtf8(process.readAllStandardError());
-        if (process.state() != QProcess::NotRunning) {
-            process.kill();
-            process.waitForFinished(3000);
+        if (!deviceCurrent(volume) || !flushDevice(volume.mountPoint, volume.mountId) || !deviceCurrent(volume))
+            return QStringLiteral("Device changed or pending writes could not be flushed.");
+        const auto error = run(args);
+        if (!error.isEmpty()) return error;
+        for (const auto &storage : QStorageInfo::mountedVolumes()) {
+            const auto device = QString::fromLocal8Bit(storage.device());
+            if (device == volume.devicePath || device == volume.parentDevice)
+                return QStringLiteral("Drive still mounted. Do not unplug.");
+            for (const auto &part : partitions)
+                if (!parent.isEmpty() && part.parentDevice == volume.parentDevice && device == part.devicePath)
+                    return QStringLiteral("Another partition is mounted. Do not unplug.");
         }
-        return ok;
-    };
-    QString error;
-    if (!unmount(false, &error)) {
-        const bool busy = error.contains(QStringLiteral("DeviceBusy"), Qt::CaseInsensitive)
-            || error.contains(QStringLiteral("target is busy"), Qt::CaseInsensitive);
-        // Do not force a drive with any active LMP operation, including a
-        // manifest rebuild. Never kill unrelated applications holding files.
-        bool active = false;
-        for (const auto &job : syncJobs_) {
-            if (syncTargetsOverlap(job->root, root) ||
-                (!volume.parentDevice.isEmpty() && volume.parentDevice == job->parentDevice)) {
-                active = true;
-                break;
-            }
-        }
-        if (!busy || active || QMessageBox::question(this, QStringLiteral("Device busy"),
-            QStringLiteral("%1\nClose files, terminals and other programs using this drive. Force unmount may lose unsaved data. Continue?").arg(error),
-            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes || !unmount(true, &error)) {
-            QMessageBox::warning(this, QStringLiteral("Eject"),
-                QStringLiteral("Could not unmount %1.\\n%2").arg(volume.devicePath, error));
-            return;
-        }
-    }
-    // A forced unmount may be lazy. Do not power off while the mount is
-    // still visible, or while another partition on this drive is mounted.
-    for (const auto &storage : QStorageInfo::mountedVolumes()) {
-        const QString device = QString::fromLocal8Bit(storage.device());
-        bool sameDrive = device == volume.devicePath || device == volume.parentDevice;
-        for (const auto &partition : probedVolumes_) {
-            if (!volume.parentDevice.isEmpty() && partition.parentDevice == volume.parentDevice
-                && device == partition.devicePath) sameDrive = true;
-        }
-        if (sameDrive) {
-            QMessageBox::warning(this, QStringLiteral("Eject"),
-                QStringLiteral("A partition is still mounted. Do not remove the drive yet."));
-            refreshDevices();
-            return;
-        }
-    }
-    if (!volume.parentDevice.isEmpty() && volume.parentDevice != volume.devicePath) {
+        if (parent.isEmpty()) return {};
         struct stat now {};
-        if (::stat(parent.constData(), &now) || now.st_ino != original.st_ino || now.st_rdev != original.st_rdev) return;
-        QProcess power;
-        power.start(QStringLiteral("udisksctl"), {QStringLiteral("power-off"), QStringLiteral("-b"), volume.parentDevice});
-        if (!power.waitForStarted(3000) || !power.waitForFinished(30000)
-            || power.exitStatus() != QProcess::NormalExit || power.exitCode() != 0) {
-            QMessageBox::warning(this, QStringLiteral("Eject"),
-                                 QStringLiteral("The volume was unmounted, but the drive could not be powered off. Check other mounted partitions before removing it.\n%1")
-                                     .arg(QString::fromUtf8(power.readAllStandardError())));
-            refreshDevices();
-            return;
-        }
-    }
-    setStatus(QStringLiteral("Device unmounted successfully"));
-    refreshDevices();
+        if (::stat(parent.constData(), &now) || now.st_ino != original.st_ino || now.st_rdev != original.st_rdev)
+            return changed;
+        const auto power = run({QStringLiteral("power-off"), QStringLiteral("-b"), volume.parentDevice});
+        return power.isEmpty() ? QString() : QStringLiteral("Unmounted, but power off failed. %1").arg(power);
+    }));
 }
 
 void MainWindow::refreshSyncActivity()

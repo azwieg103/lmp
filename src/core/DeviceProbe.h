@@ -39,6 +39,7 @@ bool mountPointExcluded(const QString &mountPoint);
 QList<VolumeInfo> parseLsblkJson(const QByteArray &json);
 struct DiscoveryStats { quint64 requests = 0, hits = 0, executions = 0; qint64 elapsedMs = 0; };
 DiscoveryStats discoveryStats();
+bool canOfferForceUnmount(const QString &error, bool alreadyForced, bool active);
 void invalidateDevices();
 QList<VolumeInfo> probeVolumes();
 quint64 currentMountId(const QString &root);

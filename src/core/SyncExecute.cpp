@@ -631,6 +631,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         const bool ok = !::fstat(fd, &st) && S_ISREG(st.st_mode);
         ::close(fd);
         if (ok) lengths.insert(relative, st.st_size);
+        if (track.destinationBytes > 0) return ok && st.st_size == track.destinationBytes;
         return ok && (track.sizeBytes <= 0 || st.st_size > 0)
             && (track.compressionKbps || track.metadataRevision || !track.sizeBytes || track.sizeBytes == st.st_size);
     };
@@ -693,7 +694,6 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
           }
         }
         if (!markManifestPending(deviceRoot, &report.fatalError)) return report;
-
     }
     qInfo() << "SYNC journal setup ms" << validationTimer.restart();
     QElapsedTimer phaseTimer;
@@ -804,6 +804,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         repairs.append(repair);
     }
     for (const SyncItemResult &item : plan.skipped) {
+        if (cancelled(cancel)) break;
         report.items.append(item);
         report.skipped++;
     }
@@ -903,6 +904,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 ManifestTrack track;
                 track.libraryKey = copy.libraryKey;
                 track.relativePath = copy.relativePath;
+                track.destinationBytes = QFileInfo(full).size();
                 track.sizeBytes = QFileInfo(copy.sourcePath).size();
                 track.sourceMtime = copy.sourceMtime;
                 track.compressionKbps = plan.compressionKbps;
@@ -1000,12 +1002,14 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             }
             QStringList srcs;
             for (const QString &key : playlist.libraryKeys) {
+                if (cancelled(cancel)) break;
                 const auto found = pathByKey.constFind(key);
                 if (found != pathByKey.cend()) {
                     srcs.append(deviceMediaSrc(*found));
                 }
             }
             QString error;
+            if (cancelled(cancel)) { report.cancelled = stop = true; break; }
             const QString full = resolvedDevicePath(deviceRoot, playlist.relativePath, &error);
             if (full.isEmpty()) {
                 report.errors++;
@@ -1182,7 +1186,7 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             .arg(item.title.isEmpty() ? item.relativePath : item.title,
                  syncStatusText(item.status), item.message));
     }
-    if (!report.cancelled && (report.copied || report.removed || transaction)) {
+    if (!report.cancelled && (report.copied || report.removed || transaction || !plan.artwork.isEmpty() || !plan.playlists.isEmpty())) {
         emitProgress(QStringLiteral("Flushing writes"), QString());
         if (!flushDevice(scanRoot, mount)) report.fatalError = QStringLiteral("Could not flush device writes.");
     }
