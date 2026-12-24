@@ -21,6 +21,42 @@ QString limitText(int value)
     return value > 0 ? QString::number(value) : QStringLiteral("no limit");
 }
 
+QStringList stagingEntries(const QString &temp)
+{
+    return QDir(temp).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+}
+
+void restoreStagedTracks(const QDir &dir, const QString &temp, const QStringList &names)
+{
+    for (const QString &name : names) {
+        const QString staged = QDir(temp).filePath(name);
+        if (!QFileInfo::exists(staged)) {
+            continue;
+        }
+        const QString original = dir.filePath(name);
+        if (QFileInfo::exists(original)) {
+            continue;
+        }
+        QFile::rename(staged, original);
+    }
+}
+
+void finishFailedRewrite(const QDir &dir, const QString &temp, const QStringList &names, QString *error,
+                         const QString &message)
+{
+    restoreStagedTracks(dir, temp, names);
+    if (stagingEntries(temp).isEmpty()) {
+        QDir().rmdir(temp);
+    }
+    if (!error) {
+        return;
+    }
+    *error = message;
+    if (!stagingEntries(temp).isEmpty()) {
+        *error += QStringLiteral(" Remaining tracks were left in %1.").arg(temp);
+    }
+}
+
 QString clipComponent(QString name, int maxLen, bool isFile)
 {
     if (maxLen <= 0 || name.size() <= maxLen) {
@@ -789,26 +825,16 @@ bool orderDirectoryForPlayback(const QString &directory, const QStringList &file
     }
     for (const QString &name : desired) {
         if (!QFile::rename(dir.filePath(name), QDir(temp).filePath(name))) {
-            for (const QString &done : desired) {
-                const QString staged = QDir(temp).filePath(done);
-                if (QFileInfo::exists(staged)) {
-                    QFile::rename(staged, dir.filePath(done));
-                }
-            }
-            QDir(temp).removeRecursively();
-            if (error) {
-                *error = QStringLiteral("Could not reorder %1.").arg(directory);
-            }
+            finishFailedRewrite(dir, temp, desired, error,
+                                QStringLiteral("Could not reorder %1.").arg(directory));
             return false;
         }
     }
     QStringList created;
     for (const QString &name : desired) {
         if (!QFile::rename(QDir(temp).filePath(name), dir.filePath(name))) {
-            if (error) {
-                *error = QStringLiteral("Could not write %1 back in playback order.").arg(name);
-            }
-            QDir(temp).removeRecursively();
+            finishFailedRewrite(dir, temp, desired, error,
+                                QStringLiteral("Could not write %1 back in playback order.").arg(name));
             return false;
         }
         created.append(name);

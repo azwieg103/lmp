@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" LMP_VERSION_FILE)
 string(STRIP "${LMP_VERSION_FILE}" LMP_VERSION_FILE)
-project(lmp VERSION ${LMP_VERSION_FILE} LANGUAGES CXX)
+project(lmp VERSION ${LMP_VERSION_FILE} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -74,10 +74,29 @@ add_executable(lmp ${LMP_APP_SOURCES})
 target_link_libraries(lmp PRIVATE lmp-core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::DBus PkgConfig::GST PkgConfig::GST_VIDEO PkgConfig::DAV1D)
 target_compile_definitions(lmp PRIVATE LMP_VERSION="${PROJECT_VERSION}")
 
+add_library(lmp-fail-reorder-moveback MODULE tests/fail_reorder_moveback.c)
+set_target_properties(lmp-fail-reorder-moveback PROPERTIES
+    PREFIX ""
+    C_STANDARD 11
+    AUTOMOC OFF
+    AUTOUIC OFF
+    AUTORCC OFF
+)
+target_link_libraries(lmp-fail-reorder-moveback PRIVATE ${CMAKE_DL_LIBS})
+
+add_executable(lmp-reorder-moveback-check tests/reorder_moveback_check.cpp)
+target_link_libraries(lmp-reorder-moveback-check PRIVATE lmp-core Qt6::Core)
+add_dependencies(lmp-reorder-moveback-check lmp-fail-reorder-moveback)
+
 add_executable(lmp-tests tests/test_main.cpp src/app/PlaybackEngine.cpp src/app/Av1Decoder.cpp)
 target_include_directories(lmp-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/app")
 target_link_libraries(lmp-tests PRIVATE lmp-core Qt6::Test Qt6::Gui PkgConfig::GST PkgConfig::GST_VIDEO PkgConfig::DAV1D)
-target_compile_definitions(lmp-tests PRIVATE LMP_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(lmp-tests PRIVATE
+    LMP_VERSION="${PROJECT_VERSION}"
+    LMP_FAIL_REORDER_MOVEBACK_LIB="$<TARGET_FILE:lmp-fail-reorder-moveback>"
+    LMP_REORDER_MOVEBACK_CHECK="$<TARGET_FILE:lmp-reorder-moveback-check>"
+)
+add_dependencies(lmp-tests lmp-fail-reorder-moveback lmp-reorder-moveback-check)
 
 enable_testing()
 add_test(NAME lmp-tests COMMAND lmp-tests)
