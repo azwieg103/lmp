@@ -42,6 +42,7 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -1882,6 +1883,39 @@ private slots:
         QVERIFY(QFile::exists(dir.path() + QStringLiteral("/b.mp3")));
     }
 
+    void keepsTracksWhenWritingPlaybackOrderBackFails()
+    {
+        QTemporaryDir parent;
+        QVERIFY(parent.isValid());
+        const QString album = parent.filePath(QStringLiteral("album"));
+        QVERIFY(QDir().mkpath(album));
+        const QStringList names = {QStringLiteral("a.mp3"), QStringLiteral("b.mp3"), QStringLiteral("c.mp3")};
+        for (const QString &name : names) {
+            QFile file(QDir(album).filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(name.toUtf8()), qint64(name.size()));
+        }
+
+        QProcess child;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("LD_PRELOAD"), QString::fromUtf8(LMP_FAIL_REORDER_MOVEBACK_LIB));
+        child.setProcessEnvironment(env);
+        child.start(QString::fromUtf8(LMP_REORDER_MOVEBACK_CHECK), {album});
+        QVERIFY(child.waitForFinished(30000));
+        QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+        QVERIFY2(child.exitCode() == 0,
+                 (child.readAllStandardError() + child.readAllStandardOutput()).constData());
+
+        for (const QString &name : names) {
+            const QString inAlbum = QDir(album).filePath(name);
+            const QString inStage = parent.filePath(QStringLiteral(".lmp-reorder/") + name);
+            QVERIFY2(QFile::exists(inAlbum) || QFile::exists(inStage), qPrintable(name));
+            QFile kept(QFile::exists(inAlbum) ? inAlbum : inStage);
+            QVERIFY(kept.open(QIODevice::ReadOnly));
+            QCOMPARE(kept.readAll(), name.toUtf8());
+        }
+    }
+
     void storesTheProfileAndUpgradesAnOlderDatabase()
     {
         QTemporaryDir dir;
@@ -2044,6 +2078,56 @@ private slots:
         QFile still(root + QStringLiteral("/top.jpg"));
         QVERIFY(still.open(QIODevice::ReadOnly));
         QCOMPARE(still.readAll(), payload);
+    }
+
+    void rejectsSymlinkedSubdirectoryOutsideRoot()
+    {
+        QTemporaryDir pictures;
+        QTemporaryDir videos;
+        QTemporaryDir outside;
+        QVERIFY(pictures.isValid() && videos.isValid() && outside.isValid());
+
+        const QByteArray secret("outside-secret");
+        const auto write = [](const QString &path, const QByteArray &payload) {
+            QFile file(path);
+            return file.open(QIODevice::WriteOnly) && file.write(payload) == payload.size();
+        };
+        QVERIFY(write(pictures.path() + QStringLiteral("/inside.jpg"), QByteArray("inside-picture")));
+        QVERIFY(write(videos.path() + QStringLiteral("/inside.mp4"), QByteArray("inside-video")));
+        QVERIFY(write(outside.path() + QStringLiteral("/secret.jpg"), secret));
+        QVERIFY(write(outside.path() + QStringLiteral("/secret.mp4"), secret));
+        QVERIFY(QFile::link(outside.path(), pictures.path() + QStringLiteral("/escape")));
+        QVERIFY(QFile::link(outside.path(), videos.path() + QStringLiteral("/escape")));
+
+        const QString escapedPicture = pictures.path() + QStringLiteral("/escape/secret.jpg");
+        const QString escapedVideo = videos.path() + QStringLiteral("/escape/secret.mp4");
+        QVERIFY(QFileInfo::exists(escapedPicture));
+        QVERIFY(QFileInfo::exists(escapedVideo));
+        QVERIFY(!lmp::mediaFileAllowed(escapedPicture, pictures.path(), videos.path(), true));
+        QVERIFY(!lmp::mediaFileAllowed(escapedVideo, pictures.path(), videos.path(), true));
+        QVERIFY(lmp::mediaFileAllowed(pictures.path() + QStringLiteral("/inside.jpg"), pictures.path(), videos.path(), true));
+        QVERIFY(lmp::mediaFileAllowed(videos.path() + QStringLiteral("/inside.mp4"), pictures.path(), videos.path(), true));
+
+        lmp::Database db;
+        QString error;
+        QVERIFY2(db.open(pictures.path() + QStringLiteral("/library.db"), &error), qPrintable(error));
+        const auto fetch = [&](const QString &path) {
+            const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(path));
+            lmp::HttpRequest request = lmp::parseHttpRequest(
+                "GET /library/" + encoded.toUtf8() + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+            return lmp::handleDlnaRequest(&db, request, QStringLiteral("127.0.0.1"), {},
+                                          QStringLiteral("Zwiegnet LMP"), QStringLiteral("uuid"),
+                                          QStringLiteral("http://127.0.0.1:9"), 1, pictures.path(),
+                                          videos.path(), true);
+        };
+        QCOMPARE(fetch(escapedPicture).status, 404);
+        QCOMPARE(fetch(escapedVideo).status, 404);
+        const lmp::DlnaHttpResult allowed = fetch(pictures.path() + QStringLiteral("/inside.jpg"));
+        QCOMPARE(allowed.status, 200);
+        QCOMPARE(allowed.filePath, QFileInfo(pictures.path() + QStringLiteral("/inside.jpg")).absoluteFilePath());
+        QFile leftover(outside.path() + QStringLiteral("/secret.jpg"));
+        QVERIFY(leftover.open(QIODevice::ReadOnly));
+        QCOMPARE(leftover.readAll(), secret);
     }
 };
 

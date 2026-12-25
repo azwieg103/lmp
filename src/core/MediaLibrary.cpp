@@ -36,6 +36,14 @@ bool extensionMatches(const QString &path, const QStringList &extensions)
     return extensions.contains(suffix);
 }
 
+bool pathInsideRoot(const QString &rootPath, const QString &filePath, bool allowSubfolders)
+{
+    if (allowSubfolders) {
+        return filePath == rootPath || filePath.startsWith(rootPath + QLatin1Char('/'));
+    }
+    return QFileInfo(filePath).absolutePath() == rootPath;
+}
+
 bool insideRoot(const QString &root, const QString &candidate, bool allowSubfolders)
 {
     if (root.trimmed().isEmpty()) {
@@ -45,12 +53,19 @@ bool insideRoot(const QString &root, const QString &candidate, bool allowSubfold
     if (!info.exists() || !info.isFile() || info.isSymLink() || info.fileName().startsWith(QLatin1Char('.'))) {
         return false;
     }
+    // Compare both the requested path and the resolved path so a symlinked
+    // subdirectory cannot expose a file that lives outside the media root.
     const QString rootPath = QDir(root).absolutePath();
     const QString filePath = info.absoluteFilePath();
-    if (allowSubfolders) {
-        return filePath == rootPath || filePath.startsWith(rootPath + QLatin1Char('/'));
+    if (!pathInsideRoot(rootPath, filePath, allowSubfolders)) {
+        return false;
     }
-    return info.absolutePath() == rootPath;
+    const QString rootCanon = QFileInfo(root).canonicalFilePath();
+    const QString fileCanon = info.canonicalFilePath();
+    if (rootCanon.isEmpty() || fileCanon.isEmpty() || !QFileInfo(rootCanon).isDir()) {
+        return false;
+    }
+    return pathInsideRoot(rootCanon, fileCanon, allowSubfolders);
 }
 
 } // namespace
