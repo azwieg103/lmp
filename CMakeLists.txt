@@ -30,6 +30,7 @@ set(LMP_CORE_SOURCES
     src/core/Manifest.cpp
     src/core/SyncPlan.cpp
     src/core/SyncExecute.cpp
+    src/core/SyncLog.cpp
     src/core/Vehicle.cpp
     src/core/Paths.cpp
     src/core/DeviceProbe.cpp

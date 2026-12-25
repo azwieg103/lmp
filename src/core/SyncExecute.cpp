@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "SyncExecute.h"
+#include "SyncLog.h"
 #include "DeviceProbe.h"
 #include <linux/openat2.h>
 #include <sys/syscall.h>
@@ -106,7 +107,7 @@ bool runEncoder(const QString &program, const QStringList &arguments, std::atomi
         }
     }
     if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) return true;
-    if (error) *error = QStringLiteral("%1 failed: %2").arg(program, QString::fromLocal8Bit(process.readAllStandardError()));
+    if (error) *error = sanitizeSyncError(program, QString::fromLocal8Bit(process.readAllStandardError()));
     return false;
 }
 
@@ -185,10 +186,18 @@ bool prepareMedia(const QString &source, const QString &destination, QTemporaryF
     QTemporaryFile encoded;
     QString input = reuseEncoded ? destination : source;
     const bool mp3 = QFileInfo(source).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0;
+    if (!reuseEncoded && asfFileIsEncrypted(source)) {
+        if (error) *error = drmEncryptedTrackMessage();
+        return false;
+    }
     if (!reuseEncoded && compressionKbps > 0) {
         const QByteArray name = QFile::encodeName(source);
         TagLib::FileRef original(name.constData(), mp3);
-        if (!mp3 || (!original.isNull() && original.audioProperties() && original.audioProperties()->bitrate() > compressionKbps)) {
+        const int bitrate = (!original.isNull() && original.audioProperties()) ? original.audioProperties()->bitrate() : 0;
+        // Re-encode when the source is not MP3, the bitrate is unknown, or it is
+        // above the configured target. Skipping unknown bitrates previously copied
+        // full-quality MP3s onto devices that asked for 96 kbps compression.
+        if (!mp3 || bitrate <= 0 || bitrate > compressionKbps) {
             if (!encoded.open()) { if (error) *error = encoded.errorString(); return false; }
             encoded.close();
             QTemporaryFile pcm;
@@ -795,10 +804,15 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             present = !full.isEmpty() && QFileInfo(full).isFile();
         }
         if (present) {
-            pathByKey.insert(kept.libraryKey, kept.relativePath);
-            report.items.append(kept);
-            report.unchanged++;
-            continue;
+            const QString full = resolvedDevicePath(deviceRoot, kept.relativePath, &error);
+            if (plan.compressionKbps > 0 && !full.isEmpty() && mp3ExceedsCompression(full, plan.compressionKbps)) {
+                present = false;
+            } else {
+                pathByKey.insert(kept.libraryKey, kept.relativePath);
+                report.items.append(kept);
+                report.unchanged++;
+                continue;
+            }
         }
         PlannedCopy repair;
         repair.libraryKey = kept.libraryKey;
@@ -881,6 +895,10 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
             item.status = SyncStatus::Error;
             item.message = QStringLiteral("Source file is missing.");
             report.errors++;
+        } else if (asfFileIsEncrypted(copy.sourcePath)) {
+            item.status = SyncStatus::Error;
+            item.message = drmEncryptedTrackMessage();
+            report.errors++;
         } else if (!prepared.sourceVerified && !syncSourceIsMusic(copy.sourcePath)) {
             item.status = SyncStatus::Error;
             item.message = QStringLiteral("The source could not be verified as music.");
@@ -942,7 +960,10 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 report.errors++;
             } else {
                 item.status = SyncStatus::Error;
-                item.message = copyError;
+                item.message = (copyError.contains(QLatin1String("gst-launch"))
+                                || copyError.contains(QLatin1String("failed:")))
+                    ? sanitizeSyncError(QString(), copyError) : copyError;
+                if (asfFileIsEncrypted(copy.sourcePath)) item.message = drmEncryptedTrackMessage();
                 report.errors++;
             }
         }
@@ -1198,7 +1219,10 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         if (item.status == SyncStatus::Copied || item.status == SyncStatus::Unchanged || item.status == SyncStatus::Removed) continue;
         report.notices.append(QStringLiteral("%1 — %2: %3")
             .arg(item.title.isEmpty() ? item.relativePath : item.title,
-                 syncStatusText(item.status), item.message));
+                 syncStatusText(item.status),
+                 item.status == SyncStatus::Error
+                     && (item.message.contains(QLatin1String("gst-launch")) || item.message.contains(QLatin1Char('\n')))
+                     ? sanitizeSyncError(QString(), item.message) : item.message));
     }
     if (!report.cancelled && (report.copied || report.removed || transaction || !plan.artwork.isEmpty() || !plan.playlists.isEmpty())) {
         emitProgress(QStringLiteral("Flushing writes"), QString());

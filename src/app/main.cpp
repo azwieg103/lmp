@@ -3,6 +3,7 @@
 #include "MainWindow.h"
 
 #include "Session.h"
+#include "SyncLog.h"
 
 #include <QApplication>
 #include <QGuiApplication>
@@ -40,6 +41,7 @@ void logMessage(QtMsgType type, const QMessageLogContext &context, const QString
     const sockaddr_un address{AF_UNIX, "/run/lmp-log.sock"};
     const auto packet = (level + QLatin1Char(' ') + QString::fromUtf8(context.category ? context.category : "lmp")
                          + QLatin1Char(' ') + clean).toUtf8().left(16384);
+    lmp::persistUserLogLine(QString::fromUtf8(line).trimmed());
     if (fd < 0 || ::sendto(fd, packet.constData(), packet.size(), MSG_NOSIGNAL,
                           reinterpret_cast<const sockaddr *>(&address), sizeof(address)) < 0) {
         std::fputs(line.constData(), stderr);
