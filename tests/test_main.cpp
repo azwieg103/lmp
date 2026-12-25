@@ -25,6 +25,7 @@
 #include "Scanner.h"
 #include "Search.h"
 #include "SyncExecute.h"
+#include "SyncLog.h"
 #include "AudioLevels.h"
 #include <limits>
 #include "SyncPlan.h"
@@ -945,6 +946,184 @@ private slots:
         QVERIFY(QFile::exists(device.path() + QStringLiteral("/Music/The Band/Later/01 Song.mp3")));
     }
 
+    void syncLogHidesDiscoveryAndListsTrackErrors()
+    {
+        const QStringList raw = {
+            QStringLiteral("2026-12-25T12:00:00 INFO default DISCOVERY requests/hits/processes/ms 12 11 1 4"),
+            QStringLiteral("2026-12-25T12:00:01 INFO default SYNC start /run/media/andrew/BUICK copies 2"),
+            QStringLiteral("2026-12-25T12:00:02 INFO default SYNC notice Heartland — Error: /usr/bin/gst-launch-1.0 failed: ERROR: from element /GstASFDemux:asfdemux0: The stream is encrypted and decryption is not supported.\\nAdditional debug info:\\ngstasfdemux.c(4616)\\nstreaming stopped, reason error (-5)\\nERROR: pipeline doesn't want to preroll."),
+            QStringLiteral("2026-12-25T12:00:03 INFO default SYNC phase ms Copying tracks 18"),
+            QStringLiteral("2026-12-25T12:00:30 INFO default DISCOVERY requests/hits/processes/ms 13 12 1 4"),
+        };
+        const QStringList filtered = lmp::filterSyncLogLines(raw);
+        QCOMPARE(filtered.size(), 3);
+        QVERIFY(filtered.join(QLatin1Char('\n')).contains(QStringLiteral("SYNC start")));
+        QVERIFY(!filtered.join(QLatin1Char('\n')).contains(QStringLiteral("DISCOVERY")));
+        QVERIFY(filtered.at(1).contains(QStringLiteral("This file is DRM-encrypted and cannot be converted.")));
+        QVERIFY(!filtered.at(1).contains(QStringLiteral("gstasfdemux.c")));
+
+        lmp::SyncReport report;
+        report.copied = 1;
+        report.errors = 1;
+        lmp::SyncItemResult failed;
+        failed.title = QStringLiteral("Heartland");
+        failed.status = lmp::SyncStatus::Error;
+        failed.message = QStringLiteral("/usr/bin/gst-launch-1.0 failed: ERROR: from element /GstPipeline:pipeline0/GstASFDemux:asfdemux0: The stream is encrypted and decryption is not supported.\nAdditional debug info:\ngstasfdemux.c(4616)\nstreaming stopped, reason error (-5)\nERROR: pipeline doesn't want to preroll.");
+        report.items.append(failed);
+        const QString view = lmp::formatSyncLog(&report, raw);
+        QVERIFY(view.contains(QStringLiteral("Heartland — Error: This file is DRM-encrypted and cannot be converted.")));
+        QVERIFY(view.contains(QStringLiteral("SYNC start")));
+        QVERIFY(!view.contains(QStringLiteral("DISCOVERY requests")));
+        QVERIFY(!view.contains(QStringLiteral("gstasfdemux.c")));
+        QVERIFY(view.indexOf(QStringLiteral("Tracks with errors")) < view.indexOf(QStringLiteral("Sync activity")));
+    }
+
+    void sanitizesEncryptedWmaErrorsAndDetectsAsfDrm()
+    {
+        const QString raw = QStringLiteral(
+            "ERROR: from element /GstPipeline:pipeline0/GstURIDecodeBin:uridecodebin0/GstDecodeBin:decodebin0/GstASFDemux:asfdemux0: The stream is encrypted and decryption is not supported.\n"
+            "Additional debug info:\n"
+            "gstasfdemux.c(4616): gst_asf_demux_process_chunk (): /GstPipeline:pipeline0/GstURIDecodeBin:uridecodebin0/GstDecodeBin:decodebin0/GstASFDemux:asfdemux0:\n"
+            "streaming stopped, reason error (-5)\n"
+            "ERROR: pipeline doesn't want to preroll.\n");
+        QCOMPARE(lmp::sanitizeSyncError(QStringLiteral("/usr/bin/gst-launch-1.0"), raw),
+                 lmp::drmEncryptedTrackMessage());
+
+        QTemporaryDir library;
+        QVERIFY(library.isValid());
+        const QString encrypted = library.filePath(QStringLiteral("locked.wma"));
+        QVERIFY(writeEncryptedAsf(encrypted));
+        QVERIFY(lmp::asfFileIsEncrypted(encrypted));
+        const QString plain = library.filePath(QStringLiteral("plain.wma"));
+        QVERIFY(writePlainAsfHeader(plain));
+        QVERIFY(!lmp::asfFileIsEncrypted(plain));
+        QVERIFY(!lmp::asfFileIsEncrypted(library.filePath(QStringLiteral("song.mp3"))));
+    }
+
+    void drmEncryptedWmaFailsCleanlyAndSyncContinues()
+    {
+        QTemporaryDir library;
+        QTemporaryDir device;
+        QVERIFY(library.isValid() && device.isValid());
+        const QString wav = library.filePath(QStringLiteral("ok.wav"));
+        QVERIFY(writeSilenceWav(wav));
+        const QString locked = library.filePath(QStringLiteral("locked.wma"));
+        QVERIFY(writeEncryptedAsf(locked));
+
+        auto good = meta(wav, QFileInfo(wav).size());
+        good.extension = QStringLiteral("wav");
+        good.title = QStringLiteral("Open Track");
+        good.durationMs = 1000;
+        auto bad = meta(locked, QFileInfo(locked).size());
+        bad.libraryKey = locked;
+        bad.extension = QStringLiteral("wma");
+        bad.title = QStringLiteral("Locked Track");
+        bad.trackNumber = 2;
+        bad.durationMs = 1000;
+
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("drm");
+        options.compressionKbps = 96;
+        const auto plan = lmp::buildSyncPlan({good, bad}, {}, options);
+        QCOMPARE(plan.copies.size(), 2);
+        const auto report = lmp::executeSyncPlan(device.path(), plan, {}, nullptr);
+        QVERIFY2(report.fatalError.isEmpty(), qPrintable(report.fatalError));
+        QCOMPARE(report.copied, 1);
+        QCOMPARE(report.errors, 1);
+        QVERIFY(!report.cancelled);
+        bool sawDrm = false;
+        for (const auto &item : report.items) {
+            if (item.title == QLatin1String("Locked Track")) {
+                QCOMPARE(item.status, lmp::SyncStatus::Error);
+                QCOMPARE(item.message, lmp::drmEncryptedTrackMessage());
+                sawDrm = true;
+            }
+        }
+        QVERIFY(sawDrm);
+        const QString notices = report.notices.join(QLatin1Char('\n'));
+        QVERIFY(notices.contains(QStringLiteral("Locked Track — Error: This file is DRM-encrypted and cannot be converted.")));
+        QVERIFY(!notices.contains(QStringLiteral("gstasfdemux")));
+        QVERIFY(!notices.contains(QStringLiteral("pipeline doesn't want to preroll")));
+        QVERIFY(lmp::readManifest(device.path()).error.isEmpty());
+        QVERIFY(QFile::exists(device.filePath(plan.copies.first().relativePath))
+                || QFile::exists(device.filePath(plan.copies.last().relativePath)));
+    }
+
+    void compressesHigherBitrateMp3ToConfiguredRate()
+    {
+        QTemporaryDir library;
+        QTemporaryDir device;
+        QVERIFY(library.isValid() && device.isValid());
+        const QString wav = library.filePath(QStringLiteral("source.wav"));
+        QVERIFY(writeSilenceWav(wav, 2));
+        const QString mp3 = library.filePath(QStringLiteral("source.mp3"));
+        QVERIFY(encodeMp3(wav, mp3, 320));
+        QVERIFY(lmp::mp3BitrateKbps(mp3) > 96);
+
+        auto track = meta(mp3, QFileInfo(mp3).size());
+        track.bitrate = lmp::mp3BitrateKbps(mp3);
+        track.durationMs = 2000;
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("compress");
+        options.compressionKbps = 96;
+        const auto plan = lmp::buildSyncPlan({track}, {}, options);
+        QCOMPARE(plan.compressionKbps, 96);
+        QCOMPARE(plan.copies.size(), 1);
+        const auto report = lmp::executeSyncPlan(device.path(), plan, {}, nullptr);
+        QVERIFY2(report.copied == 1, report.items.isEmpty() ? qPrintable(report.fatalError) : qPrintable(report.items.first().message));
+        const QString dest = device.filePath(plan.copies.first().relativePath);
+        QVERIFY(lmp::mp3BitrateKbps(dest) > 0);
+        QVERIFY(lmp::mp3BitrateKbps(dest) <= 104);
+        QVERIFY(!lmp::mp3ExceedsCompression(dest, 96));
+        QVERIFY(QFileInfo(dest).size() < QFileInfo(mp3).size());
+
+        const auto loaded = lmp::readManifest(device.path());
+        QVERIFY(loaded.error.isEmpty());
+        QCOMPARE(loaded.manifest.tracks.first().compressionKbps, 96);
+        auto again = lmp::buildSyncPlan({track}, loaded.manifest, options);
+        QCOMPARE(again.copies.size(), 0);
+        QCOMPARE(again.unchanged.size(), 1);
+
+        options.compressionKbps = 128;
+        // Destination is already 96 kbps, so raising the target does not recopy
+        // solely because the configured rate changed upward after a 96 kbps encode.
+        auto raised = lmp::buildSyncPlan({track}, loaded.manifest, options);
+        QCOMPARE(raised.copies.size(), 1);
+
+        options.compressionKbps = 96;
+        QVERIFY(QFile::remove(dest));
+        QVERIFY(QFile::copy(mp3, dest));
+        auto stale = loaded.manifest;
+        for (auto &saved : stale.tracks) {
+            if (saved.relativePath == plan.copies.first().relativePath)
+                saved.destinationBytes = QFileInfo(dest).size();
+        }
+        QVERIFY(lmp::writeManifest(device.path(), stale, nullptr));
+        const auto stalePlan = lmp::buildSyncPlan({track}, stale, options);
+        QCOMPARE(stalePlan.copies.size(), 0);
+        QCOMPARE(stalePlan.unchanged.size(), 1);
+        const auto healed = lmp::executeSyncPlan(device.path(), stalePlan, {}, nullptr);
+        QVERIFY2(healed.copied == 1, healed.items.isEmpty() ? qPrintable(healed.fatalError) : qPrintable(healed.items.first().message));
+        QVERIFY(lmp::mp3BitrateKbps(dest) > 0);
+        QVERIFY(!lmp::mp3ExceedsCompression(dest, 96));
+    }
+
+    void reportsLiveAvailableDeviceSpace()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        qint64 capacity = 0, used = 0;
+        QVERIFY(lmp::readDeviceSpace(dir.path(), &capacity, &used));
+        QVERIFY(capacity > 0);
+        QVERIFY(used >= 0);
+        QVERIFY(used <= capacity);
+        const QStorageInfo storage(dir.path());
+        QCOMPARE(capacity, storage.bytesTotal());
+        QCOMPARE(capacity - used, storage.bytesAvailable());
+        const qint64 twentyNineGiB = 29LL * 1024 * 1024 * 1024;
+        QCOMPARE(lmp::manifestReserveBytes(twentyNineGiB), twentyNineGiB / 100 + 1);
+    }
+
 private:
     static void writeBytes(const QString &path, int count)
     {
@@ -961,6 +1140,72 @@ private:
         file.open(QIODevice::ReadOnly);
         return file.readAll();
     }
+
+    static bool writeSilenceWav(const QString &path, int seconds = 1)
+    {
+        QByteArray wav("RIFF");
+        QDataStream writer(&wav, QIODevice::Append);
+        writer.setByteOrder(QDataStream::LittleEndian);
+        const QByteArray samples(44100 * 2 * seconds, char(0));
+        writer << quint32(36 + samples.size());
+        writer.writeRawData("WAVEfmt ", 8);
+        writer << quint32(16) << quint16(1) << quint16(1) << quint32(44100) << quint32(88200)
+               << quint16(2) << quint16(16);
+        writer.writeRawData("data", 4);
+        writer << quint32(samples.size());
+        writer.writeRawData(samples.constData(), samples.size());
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(wav) != wav.size()) return false;
+        return true;
+    }
+
+    static bool encodeMp3(const QString &wav, const QString &mp3, int kbps)
+    {
+        QProcess lame;
+        lame.start(QStringLiteral("/usr/bin/lame"),
+                   {QStringLiteral("--silent"), QStringLiteral("--cbr"), QStringLiteral("-b"),
+                    QString::number(kbps), wav, mp3});
+        return lame.waitForFinished(15000) && lame.exitStatus() == QProcess::NormalExit && lame.exitCode() == 0
+            && QFileInfo::exists(mp3);
+    }
+
+    static QByteArray asfGuid(quint32 first, quint16 second, quint16 third, const char tail[8])
+    {
+        QByteArray guid(16, 0);
+        guid[0] = char(first);
+        guid[1] = char(first >> 8);
+        guid[2] = char(first >> 16);
+        guid[3] = char(first >> 24);
+        guid[4] = char(second);
+        guid[5] = char(second >> 8);
+        guid[6] = char(third);
+        guid[7] = char(third >> 8);
+        for (int i = 0; i < 8; ++i) guid[8 + i] = tail[i];
+        return guid;
+    }
+
+    static bool writeAsfHeader(const QString &path, bool encrypted)
+    {
+        QByteArray fileBytes = asfGuid(0x75B22630, 0x668E, 0x11CF, "\xA6\xD9\x00\xAA\x00\x62\xCE\x6C");
+        QByteArray object;
+        if (encrypted) {
+            object = asfGuid(0x2211B3FB, 0xBD23, 0x11D2, "\xB4\xB7\x00\xA0\xC9\x55\xFC\x6E");
+            QDataStream objectStream(&object, QIODevice::Append);
+            objectStream.setByteOrder(QDataStream::LittleEndian);
+            objectStream << quint64(24);
+        }
+        QDataStream stream(&fileBytes, QIODevice::Append);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        stream << quint64(30 + object.size());
+        stream << quint32(encrypted ? 1 : 0);
+        stream << quint8(1) << quint8(2);
+        fileBytes.append(object);
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(fileBytes) == fileBytes.size();
+    }
+
+    static bool writeEncryptedAsf(const QString &path) { return writeAsfHeader(path, true); }
+    static bool writePlainAsfHeader(const QString &path) { return writeAsfHeader(path, false); }
 
     static lmp::TrackMeta meta(const QString &source, int size)
     {

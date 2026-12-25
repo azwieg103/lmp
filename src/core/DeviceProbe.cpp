@@ -257,8 +257,11 @@ bool readDeviceSpace(const QString &mountPoint, qint64 *capacity, qint64 *used)
         *capacity = static_cast<qint64>(stat.f_blocks) * block;
     }
     if (used) {
-        const qint64 freeBlocks = static_cast<qint64>(stat.f_blocks) - static_cast<qint64>(stat.f_bfree);
-        *used = freeBlocks > 0 ? freeBlocks * block : 0;
+        // f_bavail is the space an unprivileged writer can still use. f_bfree
+        // includes reserved blocks and made the Sync tab overstate free space.
+        const qint64 available = static_cast<qint64>(stat.f_bavail) * block;
+        const qint64 capacityBytes = static_cast<qint64>(stat.f_blocks) * block;
+        *used = capacityBytes > available ? capacityBytes - available : 0;
     }
     return true;
 }

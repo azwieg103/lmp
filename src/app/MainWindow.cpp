@@ -25,6 +25,7 @@
 #include "Playlists.h"
 #include "Search.h"
 #include "SyncExecute.h"
+#include "SyncLog.h"
 #include "SyncPlan.h"
 #include "TagReader.h"
 #include "Thumbnails.h"
@@ -998,7 +999,7 @@ void MainWindow::buildUi()
     syncStart_ = start;
     syncCancelButton_ = cancel;
     refreshSyncActivity();
-    auto *load = new QPushButton(QStringLiteral("Load playlists"), syncPage);
+    auto *syncLog = new QPushButton(QStringLiteral("Sync Log"), syncPage);
     auto *setup = new QPushButton(QStringLiteral("Set Up Sync"), syncPage);
     auto *compatibility = new QPushButton(QStringLiteral("Compatibility Report"), syncPage);
     connect(compatibility, &QPushButton::clicked, this, [this] {
@@ -1051,7 +1052,7 @@ void MainWindow::buildUi()
     });
     syncButtons->addWidget(start);
     syncButtons->addWidget(cancel);
-    syncButtons->addWidget(load);
+    syncButtons->addWidget(syncLog);
     syncButtons->addWidget(setup);
     syncButtons->addWidget(compatibility);
     syncLayout->addLayout(syncButtons);
@@ -1390,7 +1391,27 @@ void MainWindow::buildUi()
     });
     connect(start, &QPushButton::clicked, this, [this] { startSync(); });
     connect(cancel, &QPushButton::clicked, this, &MainWindow::cancelSync);
-    connect(load, &QPushButton::clicked, this, &MainWindow::loadPlaylistsIntoSyncList);
+    connect(syncLog, &QPushButton::clicked, this, [this] {
+        const auto key = currentVolume().volumeKey;
+        const SyncReport *report = syncReports_.contains(key) ? &syncReports_[key] : nullptr;
+        QDialog dialog(this);
+        dialog.setWindowTitle(QStringLiteral("Sync Log"));
+        dialog.resize(760, 520);
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *details = new QPlainTextEdit(&dialog);
+        details->setReadOnly(true);
+        details->setPlainText(formatSyncLog(report, loadSyncLogLines()));
+        layout->addWidget(details);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        auto *refresh = buttons->addButton(QStringLiteral("Refresh"), QDialogButtonBox::ActionRole);
+        connect(refresh, &QPushButton::clicked, &dialog, [this, details, key] {
+            const SyncReport *current = syncReports_.contains(key) ? &syncReports_[key] : nullptr;
+            details->setPlainText(formatSyncLog(current, loadSyncLogLines()));
+        });
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+        dialog.exec();
+    });
     connect(setup, &QPushButton::clicked, this, &MainWindow::setupSync);
     connect(deviceCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this, &MainWindow::onDeviceCombo);
     connect(playlistUp_, &QPushButton::clicked, this, &MainWindow::movePlaylistItemUp);
@@ -2057,10 +2078,28 @@ VolumeInfo MainWindow::currentVolume() const
 
 void MainWindow::updateSpaceLabel()
 {
-    const VolumeInfo volume = currentVolume();
+    VolumeInfo volume = currentVolume();
     if (volume.mountPoint.isEmpty()) {
         spaceLabel_->setText(QStringLiteral("Connect a USB drive, or use Tools → Sync to folder."));
         return;
+    }
+    qint64 capacity = volume.capacityBytes;
+    qint64 used = volume.usedBytes;
+    if (readDeviceSpace(volume.mountPoint, &capacity, &used)) {
+        volume.capacityBytes = capacity;
+        volume.usedBytes = used;
+        for (VolumeInfo &cached : probedVolumes_) {
+            if (cached.volumeKey == volume.volumeKey) {
+                cached.capacityBytes = capacity;
+                cached.usedBytes = used;
+            }
+        }
+        for (VolumeInfo &cached : manualVolumes_) {
+            if (cached.volumeKey == volume.volumeKey) {
+                cached.capacityBytes = capacity;
+                cached.usedBytes = used;
+            }
+        }
     }
     const DeviceRecord device = db_.device(volume.volumeKey);
     const auto reserved = manifestReserveBytes(volume.capacityBytes);
@@ -4951,11 +4990,13 @@ void MainWindow::showSyncReport(const SyncReport &report, bool notify)
                           .arg(report.removed)
                           .arg(report.skipped)
                           .arg(report.errors);
-    if (!report.notices.isEmpty()) {
-        summary += QLatin1Char(' ');
-        summary += report.notices.join(QLatin1Char(' '));
+    if (report.errors > 0) {
+        summary += QStringLiteral(" Open Sync Log to see which tracks failed.");
+        syncActivity_->setText(QStringLiteral("%1 tracks failed. Open Sync Log for the track names and reasons.").arg(report.errors));
+        syncActivity_->setVisible(true);
     }
     setStatus(summary);
+    invalidateDevices();
     QStringList warnings;
     for (const QString &notice : report.notices) {
         if (notice.startsWith(QLatin1String("Warning:"))) {
@@ -5847,7 +5888,7 @@ void MainWindow::help()
                        "Right-click an album for Find album info or Update album art. "
                        "Tools can refresh every album that has no cover. "
                        "The Play, Burn, and Sync tabs are on the right. Drag songs onto Sync, or set up playlists "
-                       "with Set Up Sync, then click Start Sync. Right-click a library folder, or choose "
+                       "with Set Up Sync, then click Start Sync. Open Sync Log to review sync errors. Right-click a library folder, or choose "
                        "Tools → Sync entire library, to keep that music on the device.\n\n"
                        "Remove from library only drops the database entry. LMP does not delete your files.\n\n"
                        "Library data is stored in the XDG data directory under lmp/library.db.\n"

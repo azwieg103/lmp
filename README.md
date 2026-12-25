@@ -4,7 +4,7 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 **No warranty or support is provided.** Packages from this repository are supplied as-is.
 
-Current source version: **1.2.34** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11). Install the binary RPM from [GitHub Releases](https://github.com/azwieg103/lmp/releases/latest) after enabling EPEL.
+Current source version: **1.2.35** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11). Install the binary RPM from [GitHub Releases](https://github.com/azwieg103/lmp/releases/latest) after enabling EPEL.
 
 ![Linux Media Player library](docs/lmp-library.png)
 
@@ -16,6 +16,7 @@ EPEL 10 is required. Runtime dependencies are intended to resolve from BaseOS, A
 
 ## Changelog
 
+- **1.2.35** — Sync Log in the Sync pane, concise DRM/WMA transcode errors, 96 kbps recompression of higher-bitrate device copies, and live USB free-space reporting.
 - **1.2.34** — Mount-aware sync validation, shared UDisks2 discovery, confirmed force unmount and [rotating system and user logs](docs/usb-diagnostics.md).
 
 - **1.2.31** — Correct false filename collisions involving manifest-owned paths and recovery naming. Existing duplicate cleanup remains pending.
@@ -164,7 +165,7 @@ LMP uses source identity, size, modification time, destination path, compression
 
 A December test found DATA at 99% usage (29 GiB used, 338 MiB available, 11,698 MP3 files). Numbered duplicates were observed for all five sampled tracks. SHA-256 confirmed that 01 Heartland.mp3 and 01 Heartland (2).mp3 were byte-identical. The onset was reported around 1.2.29, but the introducing commit is not established. Version 1.2.31 corrects manifest-owned path collisions and recovery planning; runtime validation and safe cleanup of existing redundant copies remain outstanding. Do not assume all numbered files are duplicates: distinct recordings may legitimately share a title. Unmanaged files must not be automatically deleted.
 
-Use Compatibility Report in the Sync pane after a completed sync to inspect results and export CSV. Reports are session-local unless exported. The relationship is WMPInfo.xml or .LMPSync.xml, not a file named manifest. For the 2013 Buick Regal IntelliLink profile, 9,500 tracks and 255 files per folder are configurable project defaults, not a certified head-unit limit. Physical indexing and playback testing remain necessary.
+Use Sync Log in the Sync pane to review sync activity and per-track errors without the 30-second discovery heartbeat lines. Use Compatibility Report after a completed sync to inspect results and export CSV. Reports are session-local unless exported. The relationship is WMPInfo.xml or .LMPSync.xml, not a file named manifest. For the 2013 Buick Regal IntelliLink profile, 9,500 tracks and 255 files per folder are configurable project defaults, not a certified head-unit limit. Physical indexing and playback testing remain necessary.
 
 Read-only diagnostics (adjust the mount path):
 
