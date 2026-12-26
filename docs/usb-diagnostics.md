@@ -4,7 +4,7 @@ Device discovery listens to UDisks2 events and polls every 30 seconds. DISCOVERY
 
 The RPM enables lmp-log.socket. The log writer uses kernel credentials and root-only directories. Administrators can inspect /var/log/lmp/main.log and /var/log/lmp/users/USERNAME.log. Legacy UID logs remain in place. If the socket is unavailable or full, messages go to stderr. Check systemctl status lmp-log.socket and journalctl -u lmp-log.service. Logrotate checks daily and at 50 MiB whenever invoked. Rotations use rename and delayed gzip. The writer reopens on each message. Run logrotate more frequently for tighter size control.
 
-The Sync pane's Sync Log view reads the current user's log when it is readable, plus LMP's own user-writable log, and hides DISCOVERY heartbeat lines so SYNC results and errors stay visible. DRM-encrypted WMA/ASF files are reported as a single track error instead of a GStreamer traceback.
+The Sync pane's Sync Log view reads the current user's log when it is readable, plus LMP's own user-writable log, and hides DISCOVERY heartbeat lines so SYNC results and errors stay visible. A failed or unfinished sync keeps its summary and the last error instead of reporting that no sync is stored. DRM-encrypted WMA/ASF files are reported as a single track error instead of a GStreamer traceback. Manifest track counts include album artwork; music copies, unchanged files, and removals are counted separately. When free space is below the recovery reserve, LMP still replaces tracks already on the device and reclaims leftover managed files.
 
 ## Physical checks
 

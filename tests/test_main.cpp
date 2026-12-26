@@ -1124,6 +1124,191 @@ private slots:
         QCOMPARE(lmp::manifestReserveBytes(twentyNineGiB), twentyNineGiB / 100 + 1);
     }
 
+    void replacesExistingTrackWhenReserveExceedsFreeSpace()
+    {
+        QTemporaryDir drive;
+        QTemporaryDir library;
+        QVERIFY(drive.isValid() && library.isValid());
+        const QString source = library.filePath(QStringLiteral("song.mp3"));
+        writeBytes(source, 32);
+        auto track = meta(source, 32);
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("replace-reserve");
+        const auto first = lmp::executeSyncPlan(drive.path(), lmp::buildSyncPlan({track}, {}, options), {}, nullptr);
+        QCOMPARE(first.copied, 1);
+        const auto loaded = lmp::readManifest(drive.path());
+        QVERIFY(loaded.error.isEmpty());
+
+        writeBytes(source, 48);
+        track.sizeBytes = 48;
+        track.sourceMtime = QFileInfo(source).lastModified().toSecsSinceEpoch();
+        auto plan = lmp::buildSyncPlan({track}, loaded.manifest, options);
+        QCOMPARE(plan.copies.size(), 1);
+        plan.reservedBytes = QStorageInfo(drive.path()).bytesAvailable();
+        QVERIFY(plan.reservedBytes > 0);
+        const auto report = lmp::executeSyncPlan(drive.path(), plan, {}, nullptr);
+        QVERIFY2(report.fatalError.isEmpty(), qPrintable(report.fatalError));
+        QCOMPARE(report.copied, 1);
+        QCOMPARE(report.skipped, 0);
+        QCOMPARE(QFileInfo(drive.filePath(plan.copies.first().relativePath)).size(), 48);
+
+        QTemporaryDir emptyDrive;
+        auto fresh = lmp::buildSyncPlan({track}, {}, options);
+        fresh.reservedBytes = QStorageInfo(emptyDrive.path()).bytesAvailable();
+        const auto skipped = lmp::executeSyncPlan(emptyDrive.path(), fresh, {}, nullptr);
+        QCOMPARE(skipped.copied, 0);
+        QCOMPARE(skipped.skipped, 1);
+    }
+
+    void removesStaleDuplicateManifestPaths()
+    {
+        QTemporaryDir drive;
+        QTemporaryDir library;
+        QVERIFY(drive.isValid() && library.isValid());
+        const QString source = library.filePath(QStringLiteral("song.mp3"));
+        writeBytes(source, 32);
+        auto track = meta(source, 32);
+        track.artworkJpeg = QByteArray::fromHex("ffd8ffd9");
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("stale-paths");
+        QCOMPARE(lmp::executeSyncPlan(drive.path(), lmp::buildSyncPlan({track}, {}, options), {}, nullptr).copied, 1);
+
+        auto loaded = lmp::readManifest(drive.path());
+        QVERIFY(loaded.error.isEmpty());
+        int music = 0;
+        int artwork = 0;
+        for (const auto &entry : loaded.manifest.tracks) {
+            if (entry.libraryKey.startsWith(QLatin1String("lmp:art:"))) ++artwork;
+            else ++music;
+        }
+        QCOMPARE(music, 1);
+        QCOMPARE(artwork, 2);
+        QCOMPARE(loaded.manifest.tracks.size(), 3);
+
+        const QString livePath = loaded.manifest.tracks.first().libraryKey.startsWith(QLatin1String("lmp:art:"))
+            ? loaded.manifest.tracks.at(1).relativePath
+            : loaded.manifest.tracks.first().relativePath;
+        QString musicPath = livePath;
+        for (const auto &entry : loaded.manifest.tracks) {
+            if (!entry.libraryKey.startsWith(QLatin1String("lmp:art:"))) musicPath = entry.relativePath;
+        }
+        const QString stalePath = QStringLiteral("Music/The Band/Debut/01 Old Song.mp3");
+        QVERIFY(QFile::copy(drive.filePath(musicPath), drive.filePath(stalePath)));
+        lmp::Manifest dirty = loaded.manifest;
+        lmp::ManifestTrack stale;
+        stale.libraryKey = track.libraryKey;
+        stale.relativePath = stalePath;
+        stale.sizeBytes = 32;
+        stale.sourceMtime = track.sourceMtime;
+        stale.title = track.title;
+        dirty.tracks.append(stale);
+        lmp::ManifestTrack missing;
+        missing.libraryKey = QStringLiteral("missing-track");
+        missing.relativePath = QStringLiteral("Music/Gone/Gone/01 Gone.mp3");
+        missing.title = QStringLiteral("Gone");
+        dirty.tracks.append(missing);
+        QVERIFY(lmp::writeManifest(drive.path(), dirty, nullptr));
+
+        loaded = lmp::readManifest(drive.path());
+        QCOMPARE(loaded.manifest.tracks.size(), 5);
+        const auto plan = lmp::buildSyncPlan({track}, loaded.manifest, options);
+        QCOMPARE(plan.unchanged.size() + plan.copies.size(), 1);
+        bool sawStale = false;
+        bool sawMissing = false;
+        for (const auto &removal : plan.removals) {
+            if (removal.relativePath == stalePath) sawStale = true;
+            if (removal.relativePath == missing.relativePath) sawMissing = true;
+        }
+        QVERIFY(sawStale);
+        QVERIFY(sawMissing);
+        const auto report = lmp::executeSyncPlan(drive.path(), plan, {}, nullptr);
+        QVERIFY2(report.fatalError.isEmpty(), qPrintable(report.fatalError));
+        QVERIFY(!QFile::exists(drive.filePath(stalePath)));
+        QVERIFY(QFile::exists(drive.filePath(musicPath)));
+        const auto cleaned = lmp::readManifest(drive.path());
+        QCOMPARE(cleaned.manifest.tracks.size(), 3);
+        for (const auto &entry : cleaned.manifest.tracks) {
+            QVERIFY(entry.relativePath != stalePath);
+            QVERIFY(entry.libraryKey != missing.libraryKey);
+        }
+    }
+
+    void vehiclePlanRemovesStaleManifestPaths()
+    {
+        lmp::TrackMeta track = meta(QStringLiteral("/music/song.mp3"), 32);
+        track.libraryKey = QStringLiteral("song-key");
+        lmp::Manifest manifest;
+        manifest.partnershipId = QStringLiteral("partner");
+        lmp::ManifestTrack current;
+        current.libraryKey = track.libraryKey;
+        current.relativePath = QStringLiteral("Music/The Band/Debut/01 Song.mp3");
+        current.sizeBytes = 32;
+        current.sourceMtime = track.sourceMtime;
+        current.compressionKbps = 128;
+        current.metadataRevision = 7;
+        current.title = track.title;
+        lmp::ManifestTrack stale = current;
+        stale.relativePath = QStringLiteral("Music/The Band/Debut/01 Song Old.mp3");
+        manifest.tracks = {current, stale};
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("partner");
+        options.compressionKbps = 128;
+        auto plan = lmp::buildSyncPlan({track}, manifest, options);
+        plan = lmp::applyVehicleProfile(plan, lmp::buickRegal2013Profile());
+        bool sawStale = false;
+        for (const auto &removal : plan.removals) {
+            if (removal.relativePath == stale.relativePath) sawStale = true;
+            QVERIFY(removal.relativePath != current.relativePath);
+        }
+        QVERIFY(sawStale);
+        QCOMPARE(plan.unchanged.size() + plan.copies.size(), 1);
+    }
+
+    void syncLogShowsFailedAndIncompleteRuns()
+    {
+        const QStringList incomplete = {
+            QStringLiteral("2026-12-25T17:32:38.869 [INFO] pid=1 default SYNC start \"/run/media/andrew/BUICK\" copies 245 unchanged 7109 removals 42"),
+            QStringLiteral("2026-12-25T17:32:39.139 [INFO] pid=1 default SYNC removals ms 0"),
+        };
+        const QString unfinished = lmp::formatSyncLog(nullptr, incomplete);
+        QVERIFY(unfinished.contains(QStringLiteral("The last sync did not finish.")));
+        QVERIFY(!unfinished.contains(QStringLiteral("No completed sync is stored for this device in the current session.")));
+        QVERIFY(unfinished.contains(QStringLiteral("SYNC removals ms 0")));
+
+        const QStringList failedLines = incomplete + QStringList{
+            QStringLiteral("2026-12-25T17:32:39.200 [ERROR] pid=1 default SYNC failed /run/media/andrew/BUICK Device disconnected or replaced."),
+        };
+        const QString failedView = lmp::formatSyncLog(nullptr, failedLines);
+        QVERIFY(failedView.contains(QStringLiteral("The last sync failed.")));
+        QVERIFY(failedView.contains(QStringLiteral("SYNC failed")));
+        QVERIFY(failedView.contains(QStringLiteral("Device disconnected or replaced.")));
+        QVERIFY(!failedView.contains(QStringLiteral("No completed sync is stored for this device in the current session.")));
+
+        const QString running = lmp::formatSyncLog(nullptr, incomplete, true);
+        QVERIFY(running.contains(QStringLiteral("A sync is running for this device.")));
+
+        lmp::SyncReport failed;
+        failed.fatalError = QStringLiteral("Device disconnected or replaced.");
+        failed.errors = 1;
+        const QString stored = lmp::formatSyncLog(&failed, failedLines);
+        QVERIFY(stored.contains(QStringLiteral("Device disconnected or replaced.")));
+        QVERIFY(stored.contains(QStringLiteral("Errors: 1")));
+        QVERIFY(stored.contains(QStringLiteral("SYNC failed")));
+        QVERIFY(!stored.contains(QStringLiteral("No completed sync is stored for this device in the current session.")));
+    }
+
+    void logsFatalSyncErrorsWhenDeviceIsRejected()
+    {
+        QTemporaryDir device;
+        QVERIFY(device.isValid());
+        lmp::SyncPlan plan;
+        plan.partnershipId = QStringLiteral("fatal-log");
+        plan.expectedMount = lmp::currentMountId(device.path()) + 1;
+        const auto report = lmp::executeSyncPlan(device.path(), plan, {}, nullptr);
+        QVERIFY(!report.fatalError.isEmpty());
+        QCOMPARE(report.fatalError, QStringLiteral("Device disconnected or replaced."));
+    }
+
 private:
     static void writeBytes(const QString &path, int count)
     {

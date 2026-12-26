@@ -161,24 +161,59 @@ bool measureOutputLevels(const QString &path, std::atomic<bool> *cancel,
 
 }
 
-bool canStageMedia(const QString &directory, qint64 bytes, qint64 reservedBytes)
+QString existingStorageRoot(const QString &directory, qint64 *directoryBlocks)
 {
     QDir existing(directory);
-    qint64 directoryBlocks = 1; // Allow room for the staged file's directory entry.
+    qint64 blocks = 1; // Allow room for the staged file's directory entry.
     while (!existing.exists()) {
         const auto absolute = existing.absolutePath();
         const auto parent = QFileInfo(absolute).absolutePath();
-        if (parent == absolute) return false;
+        if (parent == absolute) return {};
         existing.setPath(parent);
-        ++directoryBlocks;
+        ++blocks;
     }
-    const QStorageInfo storage(existing.absolutePath());
+    if (directoryBlocks) *directoryBlocks = blocks;
+    return existing.absolutePath();
+}
+
+qint64 storageAvailableBytes(const QString &directory)
+{
+    const QString root = existingStorageRoot(directory, nullptr);
+    if (root.isEmpty()) return 0;
+    return QStorageInfo(root).bytesAvailable();
+}
+
+bool canStageMedia(const QString &directory, qint64 bytes, qint64 reservedBytes, bool replacing = false)
+{
+    qint64 directoryBlocks = 1;
+    const QString root = existingStorageRoot(directory, &directoryBlocks);
+    if (root.isEmpty()) return false;
+    const QStorageInfo storage(root);
     if (reservedBytes <= 0) reservedBytes = manifestReserveBytes(storage.bytesTotal());
     const qint64 available = storage.bytesAvailable();
-    if (available < reservedBytes) return false;
     const qint64 block = qMax<qint64>(4096, storage.blockSize());
     const qint64 fileBlocks = bytes / block + (bytes % block != 0);
-    return fileBlocks + directoryBlocks <= (available - reservedBytes) / block;
+    const qint64 needed = fileBlocks + directoryBlocks;
+    // Replacing a file already on the device only needs room for the staged
+    // copy. The recovery reserve still applies to brand-new files.
+    if (replacing) return needed <= available / block;
+    if (available < reservedBytes) return false;
+    return needed <= (available - reservedBytes) / block;
+}
+
+bool reclaimDestinationForStage(const QString &destination, qint64 bytes, QString *error)
+{
+    const QFileInfo dest(destination);
+    if (!dest.exists() || dest.isSymLink() || !dest.isFile()) return false;
+    const qint64 available = storageAvailableBytes(dest.absolutePath());
+    const qint64 existing = dest.size();
+    if (available + existing < bytes) return false;
+    if (!QFile::remove(destination)) {
+        if (error) *error = QStringLiteral("Could not free space by replacing %1.").arg(dest.fileName());
+        return false;
+    }
+    qInfo() << "SYNC reclaimed" << destination << "bytes" << existing;
+    return true;
 }
 
 bool prepareMedia(const QString &source, const QString &destination, QTemporaryFile &out, std::atomic<bool> *cancel, QString *error, bool simplifyMp3Tags, int compressionKbps, qint64 maxFileBytes, bool reuseEncoded)
@@ -388,10 +423,22 @@ bool writePreparedMedia(const QString &temporary, const QString &destination, qi
     if (!valid()) return false;
     QElapsedTimer stageClock;
     stageClock.start();
-    if (!canStageMedia(QFileInfo(destination).absolutePath(), QFileInfo(temporary).size(), reservedBytes)) {
-        *spaceLimited = true;
-        if (error) *error = QStringLiteral("Skipped to keep space free for manifest recovery.");
-        return false;
+    const qint64 stagedBytes = QFileInfo(temporary).size();
+    const QString destDir = QFileInfo(destination).absolutePath();
+    const bool replacing = QFileInfo(destination).isFile() && !QFileInfo(destination).isSymLink();
+    if (!canStageMedia(destDir, stagedBytes, reservedBytes, replacing)) {
+        if (!(replacing && reclaimDestinationForStage(destination, stagedBytes, error)
+              && canStageMedia(destDir, stagedBytes, reservedBytes, true))) {
+            *spaceLimited = true;
+            if (error && error->isEmpty()) {
+                *error = replacing
+                    ? QStringLiteral("Not enough free space to replace this track.")
+                    : QStringLiteral("Skipped to keep space free for manifest recovery.");
+            } else if (error && !replacing) {
+                *error = QStringLiteral("Skipped to keep space free for manifest recovery.");
+            }
+            return false;
+        }
     }
     if (!QDir().mkpath(QFileInfo(destination).absolutePath())) {
         if (error) *error = QStringLiteral("Could not create the destination directory.");
@@ -404,8 +451,9 @@ bool writePreparedMedia(const QString &temporary, const QString &destination, qi
         if (error) *error = QStringLiteral("Could not open staged media or device output.");
         return false;
     }
-    if ((maxFileBytes > 0 && ready.size() > maxFileBytes) || !canStageMedia(QFileInfo(destination).absolutePath(), ready.size(), reservedBytes)) {
+    if ((maxFileBytes > 0 && ready.size() > maxFileBytes) || !canStageMedia(destDir, ready.size(), reservedBytes, replacing)) {
         if (error) *error = QStringLiteral("Insufficient space for final staged media.");
+        *spaceLimited = true;
         return false;
     }
     while (!ready.atEnd()) {
@@ -584,7 +632,15 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
 {
     SyncReport report;
     report.partnershipId = plan.partnershipId;
-    qInfo() << "SYNC start" << deviceRoot << "copies" << plan.copies.size() << "unchanged" << plan.unchanged.size() << "removals" << plan.removals.size();
+    auto logOutcome = qScopeGuard([&] {
+        qInfo() << "SYNC result" << deviceRoot << "copied" << report.copied << "unchanged" << report.unchanged
+                << "removed" << report.removed << "errors" << report.errors << "cancelled" << report.cancelled
+                << report.fatalError;
+        if (!report.fatalError.isEmpty()) qWarning() << "SYNC failed" << deviceRoot << report.fatalError;
+        for (const auto &notice : report.notices) qInfo() << "SYNC notice" << notice;
+    });
+    qInfo() << "SYNC start" << deviceRoot << "copies" << plan.copies.size() << "unchanged" << plan.unchanged.size()
+            << "removals" << plan.removals.size() << "artwork" << plan.artwork.size();
     if (!plan.fatalError.isEmpty()) {
         report.fatalError = plan.fatalError;
         return report;
@@ -791,11 +847,28 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     }
 
     qInfo() << "SYNC removals ms" << validationTimer.restart();
+    if (storageAvailableBytes(deviceRoot) < plan.reservedBytes && !deferred.isEmpty()) {
+        qInfo() << "SYNC reclaiming deferred removals" << deferred.size()
+                << "available" << storageAvailableBytes(deviceRoot) << "reserve" << plan.reservedBytes;
+        for (const auto &removal : deferred) {
+            if (cancelled(cancel)) {
+                stop = true;
+                report.cancelled = true;
+                break;
+            }
+            remove(removal);
+        }
+        deferred.clear();
+    }
     QHash<QString, QString> pathByKey;
     QList<PlannedCopy> repairs;
+    qInfo() << "SYNC unchanged validation started" << plan.unchanged.size()
+            << "available" << storageAvailableBytes(deviceRoot) << "reserve" << plan.reservedBytes;
+    int unchangedChecked = 0;
     for (const SyncItemResult &kept : plan.unchanged) {
         QString error;
         if (cancelled(cancel)) { stop = true; report.cancelled = true; break; }
+        if (!attached()) return report;
         bool present;
         if (!removedPaths.contains(kept.relativePath.toCaseFolded()) && baselinePresence.contains(kept.relativePath)) {
             present = baselinePresence.value(kept.relativePath);
@@ -811,6 +884,11 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 pathByKey.insert(kept.libraryKey, kept.relativePath);
                 report.items.append(kept);
                 report.unchanged++;
+                ++unchangedChecked;
+                if (progress && (unchangedChecked == 1 || unchangedChecked % 64 == 0
+                                 || unchangedChecked == plan.unchanged.size())) {
+                    emitProgress(QStringLiteral("Checking unchanged tracks"), kept.relativePath);
+                }
                 continue;
             }
         }
@@ -823,7 +901,14 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
         repair.sizeBytes = kept.sizeBytes;
         repair.sourceMtime = kept.sourceMtime;
         repairs.append(repair);
+        ++unchangedChecked;
+        if (progress && (unchangedChecked == 1 || unchangedChecked % 64 == 0
+                         || unchangedChecked == plan.unchanged.size())) {
+            emitProgress(QStringLiteral("Checking unchanged tracks"), kept.relativePath);
+        }
     }
+    if (!repairs.isEmpty())
+        qInfo() << "SYNC unchanged repairs" << repairs.size() << "compression" << plan.compressionKbps;
     for (const SyncItemResult &item : plan.skipped) {
         if (cancelled(cancel)) break;
         report.items.append(item);
@@ -1002,7 +1087,8 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 && current.readAll() == art.jpeg;
             current.close();
             QSaveFile file(full);
-            if (!unchanged && !canStageMedia(QFileInfo(full).absolutePath(), art.jpeg.size(), plan.reservedBytes)) {
+            const bool replacingArt = QFileInfo(full).isFile() && !QFileInfo(full).isSymLink();
+            if (!unchanged && !canStageMedia(QFileInfo(full).absolutePath(), art.jpeg.size(), plan.reservedBytes, replacingArt)) {
                 ++report.skipped;
             } else if (unchanged || (QDir().mkpath(QFileInfo(full).absolutePath())
                                      && file.open(QIODevice::WriteOnly) && file.write(art.jpeg) == art.jpeg.size() && attached() && file.commit())) {
@@ -1053,7 +1139,8 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                 const bool unchanged = old.open(QIODevice::ReadOnly) && old.size() == bytes.size() && old.readAll() == bytes;
                 old.close();
                 QSaveFile file(full);
-                if (!unchanged && !canStageMedia(QFileInfo(full).absolutePath(), bytes.size(), plan.reservedBytes)) {
+                const bool replacingPlaylist = QFileInfo(full).isFile() && !QFileInfo(full).isSymLink();
+                if (!unchanged && !canStageMedia(QFileInfo(full).absolutePath(), bytes.size(), plan.reservedBytes, replacingPlaylist)) {
                     ++report.skipped;
                 } else if (unchanged || (QDir().mkpath(QFileInfo(full).absolutePath())
                                          && file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && attached() && file.commit())) {
@@ -1230,8 +1317,6 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
     }
     emitProgress(QStringLiteral("Releasing device resources"), QString());
     if (!report.cancelled && report.fatalError.isEmpty()) completed = total;
-    qInfo() << "SYNC result" << deviceRoot << "copied" << report.copied << "unchanged" << report.unchanged << "removed" << report.removed << "errors" << report.errors << "cancelled" << report.cancelled << report.fatalError;
-    for (const auto &notice : report.notices) qInfo() << "SYNC notice" << notice;
     emitProgress(report.cancelled ? QStringLiteral("Cancelled") : QStringLiteral("Done"), QString());
     return report;
 }

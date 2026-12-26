@@ -19,7 +19,7 @@ bool isSyncLogLine(const QString &line);
 QString unescapeLogLine(const QString &line);
 QString cleanSyncLogLine(const QString &line);
 QStringList filterSyncLogLines(const QStringList &lines);
-QString formatSyncLog(const SyncReport *report, const QStringList &logLines);
+QString formatSyncLog(const SyncReport *report, const QStringList &logLines, bool syncInProgress = false);
 
 void appendSessionLogLine(const QString &line);
 QStringList sessionLogLines();

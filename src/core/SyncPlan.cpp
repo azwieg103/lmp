@@ -352,6 +352,25 @@ SyncPlan buildSyncPlan(const QList<TrackMeta> &tracks, const Manifest &manifest,
         }
     }
 
+    // Drop stale or duplicate manifest paths that are not part of the next
+    // device layout. Matching only by library key left leftover files in place.
+    QSet<QString> keepPaths = destinationLower;
+    for (const PlannedArt &art : plan.artwork) keepPaths.insert(art.relativePath.toLower());
+    for (const QString &path : playlistPaths) keepPaths.insert(path);
+    QSet<QString> removing;
+    for (const PlannedRemoval &removal : plan.removals) removing.insert(removal.relativePath.toLower());
+    for (const ManifestTrack &track : manifest.tracks) {
+        if (cancel && cancel->load()) return {};
+        const QString path = track.relativePath.toLower();
+        if (artKey(track.libraryKey) || path.isEmpty() || keepPaths.contains(path) || removing.contains(path)) continue;
+        PlannedRemoval removal;
+        removal.libraryKey = track.libraryKey;
+        removal.relativePath = track.relativePath;
+        removal.title = track.title;
+        plan.removals.append(removal);
+        removing.insert(path);
+    }
+
     for (const TrackMeta &track : skipped) {
         if (cancel && cancel->load()) return {};
         SyncItemResult item;

@@ -729,6 +729,15 @@ SyncPlan applyVehicleProfile(SyncPlan plan, const VehicleProfile &profile, const
     QSet<QString> finalPaths = finalArtwork;
     for (const auto &item : plan.copies) finalPaths.insert(item.relativePath.toLower());
     for (const auto &item : plan.unchanged) finalPaths.insert(item.relativePath.toLower());
+    for (const auto &playlist : plan.playlists) finalPaths.insert(playlist.relativePath.toLower());
+    for (const auto &track : plan.baseline.tracks) {
+        if (!finalPaths.contains(track.relativePath.toLower()))
+            addRemoval(plan, removing, track.libraryKey, track.relativePath, track.title);
+    }
+    for (const auto &playlist : plan.baseline.playlists) {
+        if (!finalPaths.contains(playlist.relativePath.toLower()))
+            addRemoval(plan, removing, QStringLiteral("lmp:playlist:") + playlist.name, playlist.relativePath, playlist.name);
+    }
     plan.removals.removeIf([&](const PlannedRemoval &item) { return finalPaths.contains(item.relativePath.toLower()); });
     plan.bytesToCopy = bytes;
     plan.relationshipFile = profile.hideRelationship ? QStringLiteral(".LMPSync.xml") : QStringLiteral("WMPInfo.xml");

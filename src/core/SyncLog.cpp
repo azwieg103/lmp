@@ -178,8 +178,11 @@ bool isSyncLogLine(const QString &line)
         || line.contains(QLatin1String("MANIFEST "))
         || line.contains(QLatin1String(" WARN "))
         || line.contains(QLatin1String(" ERROR "))
+        || line.contains(QLatin1String(" FATAL "))
         || line.contains(QLatin1String("[WARN]"))
-        || line.contains(QLatin1String("[ERROR]"));
+        || line.contains(QLatin1String("[ERROR]"))
+        || line.contains(QLatin1String("[FATAL]"))
+        || line.contains(QLatin1String("[CRITICAL]"));
 }
 
 QString unescapeLogLine(const QString &line)
@@ -221,11 +224,33 @@ QStringList filterSyncLogLines(const QStringList &lines)
     return filtered;
 }
 
-QString formatSyncLog(const SyncReport *report, const QStringList &logLines)
+QString formatSyncLog(const SyncReport *report, const QStringList &logLines, bool syncInProgress)
 {
     QStringList out;
     out.append(QStringLiteral("Sync Log"));
     out.append(QString());
+    const QStringList activityPreview = filterSyncLogLines(logLines);
+    bool sawStart = false;
+    bool sawResult = false;
+    QString lastFailure;
+    for (const QString &line : activityPreview) {
+        if (line.contains(QLatin1String("SYNC start"))) {
+            sawStart = true;
+            sawResult = false;
+        }
+        if (line.contains(QLatin1String("SYNC result")) || line.contains(QLatin1String("SYNC failed"))) {
+            sawResult = true;
+            if (line.contains(QLatin1String("SYNC failed"))) lastFailure = line;
+        }
+        if (line.contains(QLatin1String("[ERROR]")) || line.contains(QLatin1String("[WARN]"))
+            || line.contains(QLatin1String("[FATAL]")) || line.contains(QLatin1String("[CRITICAL]"))) {
+            lastFailure = line;
+        }
+    }
+    if (syncInProgress) {
+        out.append(QStringLiteral("A sync is running for this device. The summary will appear when it finishes."));
+        out.append(QString());
+    }
     if (report) {
         out.append(QStringLiteral("Copied: %1 | Unchanged: %2 | Removed: %3 | Skipped: %4 | Errors: %5")
                        .arg(report->copied).arg(report->unchanged).arg(report->removed)
@@ -268,11 +293,18 @@ QString formatSyncLog(const SyncReport *report, const QStringList &logLines)
             out.append(QStringLiteral("Sync notes"));
             out.append(notices);
         }
+    } else if (sawStart && !sawResult) {
+        out.append(QStringLiteral("The last sync did not finish. No completed sync summary was stored for this device."));
+        if (!lastFailure.isEmpty()) out.append(lastFailure);
+        else out.append(QStringLiteral("See the sync activity below for the last recorded step."));
+    } else if (sawResult && !lastFailure.isEmpty() && lastFailure.contains(QLatin1String("SYNC failed"))) {
+        out.append(QStringLiteral("The last sync failed."));
+        out.append(lastFailure);
     } else {
         out.append(QStringLiteral("No completed sync is stored for this device in the current session."));
     }
 
-    const QStringList activity = filterSyncLogLines(logLines);
+    const QStringList activity = activityPreview;
     out.append(QString());
     out.append(QStringLiteral("Sync activity"));
     if (activity.isEmpty()) out.append(QStringLiteral("No sync activity has been recorded yet."));

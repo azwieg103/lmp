@@ -122,6 +122,7 @@
 #include <QtConcurrent>
 
 #include <algorithm>
+#include <exception>
 
 namespace lmp {
 namespace {
@@ -1394,19 +1395,20 @@ void MainWindow::buildUi()
     connect(syncLog, &QPushButton::clicked, this, [this] {
         const auto key = currentVolume().volumeKey;
         const SyncReport *report = syncReports_.contains(key) ? &syncReports_[key] : nullptr;
+        const bool syncInProgress = syncJobs_.contains(key);
         QDialog dialog(this);
         dialog.setWindowTitle(QStringLiteral("Sync Log"));
         dialog.resize(760, 520);
         auto *layout = new QVBoxLayout(&dialog);
         auto *details = new QPlainTextEdit(&dialog);
         details->setReadOnly(true);
-        details->setPlainText(formatSyncLog(report, loadSyncLogLines()));
+        details->setPlainText(formatSyncLog(report, loadSyncLogLines(), syncInProgress));
         layout->addWidget(details);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
         auto *refresh = buttons->addButton(QStringLiteral("Refresh"), QDialogButtonBox::ActionRole);
         connect(refresh, &QPushButton::clicked, &dialog, [this, details, key] {
             const SyncReport *current = syncReports_.contains(key) ? &syncReports_[key] : nullptr;
-            details->setPlainText(formatSyncLog(current, loadSyncLogLines()));
+            details->setPlainText(formatSyncLog(current, loadSyncLogLines(), syncJobs_.contains(key)));
         });
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         layout->addWidget(buttons);
@@ -4636,7 +4638,6 @@ void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool
         if (syncTargetsOverlap(other->root, job->root)) return;
     }
     syncJobs_.insert(volume.volumeKey, job);
-    syncReports_.remove(volume.volumeKey);
     manifestRebuildReports_.remove(volume.volumeKey);
     if (includeQueue) refreshSyncActivity();
     auto *watcher = new QFutureWatcher<ManifestLoad>(this);
@@ -4664,6 +4665,7 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
     if (!loaded.error.isEmpty()) {
         SyncReport report;
         report.fatalError = loaded.error;
+        qWarning() << "SYNC failed" << volume.mountPoint << report.fatalError;
         syncReports_.insert(volume.volumeKey, report);
         if (currentVolume().volumeKey != volume.volumeKey) return;
         showSyncReport(report, false);
@@ -4695,7 +4697,6 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
     job->parentDevice = volume.parentDevice;
     syncJobs_.insert(volume.volumeKey, job);
     manifestRebuildReports_.remove(volume.volumeKey);
-    syncReports_.remove(volume.volumeKey);
     if (currentVolume().volumeKey == volume.volumeKey) refreshSyncActivity();
     bool takeOver = false;
     if (!loaded.manifest.partnershipId.isEmpty() && loaded.manifest.partnershipId != device.partnershipId) {
@@ -4736,7 +4737,16 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
     job->watcher = new QFutureWatcher<SyncReport>(this);
     const QString jobKey = volume.volumeKey;
     connect(job->watcher, &QFutureWatcher<SyncReport>::finished, this, [this, job, jobKey] {
-        const auto report = job->watcher->result();
+        SyncReport report;
+        try {
+            report = job->watcher->result();
+        } catch (const std::exception &ex) {
+            report.fatalError = QStringLiteral("Sync failed: %1").arg(QString::fromUtf8(ex.what()));
+            qWarning() << "SYNC failed" << job->root << report.fatalError;
+        } catch (...) {
+            report.fatalError = QStringLiteral("Sync failed unexpectedly.");
+            qWarning() << "SYNC failed" << job->root << report.fatalError;
+        }
         syncJobs_.remove(jobKey);
         job->watcher->deleteLater();
         if (!closing_) applySyncResult(jobKey, report);
@@ -4750,6 +4760,7 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
     job->phase = QStringLiteral("Scanning source library");
     const bool verifyAllMusic = collectSaved && device.syncEntireLibrary;
     job->watcher->setFuture(QtConcurrent::run([root, tracks, manifest, options, volume, job, cancel, self, databasePath, volumeKey, collectSaved, allowEmpty, requestedRows, verifyAllMusic] {
+      try {
         QElapsedTimer jobClock;
         jobClock.start();
         QElapsedTimer preparationTimer;
@@ -4926,6 +4937,17 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
         if (!missing.isEmpty() || !unexpected.isEmpty() || diskPaths.size() != expectedLibraryKeys.size())
             ++report.errors;
         return report;
+      } catch (const std::exception &ex) {
+        SyncReport report;
+        report.fatalError = QStringLiteral("Sync failed: %1").arg(QString::fromUtf8(ex.what()));
+        qWarning() << "SYNC failed" << root << report.fatalError;
+        return report;
+      } catch (...) {
+        SyncReport report;
+        report.fatalError = QStringLiteral("Sync failed unexpectedly.");
+        qWarning() << "SYNC failed" << root << report.fatalError;
+        return report;
+      }
     }));
 }
 
@@ -4939,6 +4961,8 @@ void MainWindow::applySyncResult(const QString &deviceKey, const SyncReport &rep
         }
     }
     syncReports_.insert(deviceKey, report);
+    if (!report.fatalError.isEmpty())
+        qWarning() << "SYNC failed" << deviceKey << report.fatalError;
     if (currentVolume().volumeKey != deviceKey) return;
     refreshSyncActivity();
     showSyncReport(report, true);
