@@ -151,7 +151,14 @@ ManifestLoad readManifestFile(const QString &path)
         result.error = QStringLiteral("Unsupported sync relationship version %1.").arg(result.manifest.version);
         result.manifest = {};
     }
-    qInfo() << "MANIFEST parsed" << path << "tracks" << result.manifest.tracks.size() << "error" << result.error;
+    int musicTracks = 0;
+    int artworkTracks = 0;
+    for (const ManifestTrack &track : result.manifest.tracks) {
+        if (track.libraryKey.startsWith(QLatin1String("lmp:art:"))) ++artworkTracks;
+        else ++musicTracks;
+    }
+    qInfo() << "MANIFEST parsed" << path << "tracks" << result.manifest.tracks.size()
+            << "music" << musicTracks << "artwork" << artworkTracks << "error" << result.error;
     return result;
 }
 

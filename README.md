@@ -4,7 +4,7 @@ Linux Media Player (LMP) is a desktop music player for AlmaLinux 10 and the rest
 
 **No warranty or support is provided.** Packages from this repository are supplied as-is.
 
-Current source version: **1.2.35** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11). Install the binary RPM from [GitHub Releases](https://github.com/azwieg103/lmp/releases/latest) after enabling EPEL.
+Current source version: **1.2.36** (AlmaLinux / Enterprise Linux 10, KDE or GNOME, Wayland or X11). Install the binary RPM from [GitHub Releases](https://github.com/azwieg103/lmp/releases/latest) after enabling EPEL.
 
 ![Linux Media Player library](docs/lmp-library.png)
 
@@ -16,6 +16,7 @@ EPEL 10 is required. Runtime dependencies are intended to resolve from BaseOS, A
 
 ## Changelog
 
+- **1.2.36** — USB sync continues on a nearly full drive by replacing tracks in place, Sync Log records failed or unfinished runs, and stale manifest paths are removed.
 - **1.2.35** — Sync Log in the Sync pane, concise DRM/WMA transcode errors, 96 kbps recompression of higher-bitrate device copies, and live USB free-space reporting.
 - **1.2.34** — Mount-aware sync validation, shared UDisks2 discovery, confirmed force unmount and [rotating system and user logs](docs/usb-diagnostics.md).
 
