@@ -19,6 +19,8 @@
 #include <QMutex>
 #include <QElapsedTimer>
 #include <QDebug>
+#include <QMap>
+#include <QStringList>
 
 namespace lmp {
 namespace {
@@ -266,8 +268,15 @@ bool readDeviceSpace(const QString &mountPoint, qint64 *capacity, qint64 *used)
     return true;
 }
 
-static QList<VolumeInfo> discover()
+QString testDiscoveryError;
+
+static QList<VolumeInfo> discover(QString *error)
 {
+    if (error) error->clear();
+    if (!testDiscoveryError.isEmpty()) {
+        if (error) *error = testDiscoveryError;
+        return {};
+    }
     QProcess process;
     process.start(QStringLiteral("lsblk"),
                   {QStringLiteral("-J"), QStringLiteral("-o"),
@@ -280,6 +289,9 @@ static QList<VolumeInfo> discover()
     }
     QFile mounts(QStringLiteral("/proc/mounts"));
     if (!mounts.open(QIODevice::ReadOnly)) {
+        if (error) {
+            *error = QStringLiteral("Device discovery failed: lsblk was unavailable and /proc/mounts could not be read.");
+        }
         return {};
     }
     QList<VolumeInfo> volumes;
@@ -350,6 +362,75 @@ namespace {
 QMutex discoveryLock;
 DiscoveryStats stats;
 std::atomic<quint64> generation{1};
+QList<VolumeInfo> lastLoggedVolumes;
+QString lastLoggedError;
+bool haveLoggedSnapshot = false;
+}
+
+QString discoveryVolumeIdentity(const VolumeInfo &volume)
+{
+    return volume.volumeKey + QLatin1Char('|') + volume.mountPoint + QLatin1Char('|')
+        + volume.label + QLatin1Char('|') + volume.devicePath + QLatin1Char('|')
+        + QString::number(volume.mountId);
+}
+
+bool discoveryVolumesChanged(const QList<VolumeInfo> &before, const QList<VolumeInfo> &after)
+{
+    if (before.size() != after.size()) return true;
+    QStringList left;
+    QStringList right;
+    left.reserve(before.size());
+    right.reserve(after.size());
+    for (const auto &volume : before) left.append(discoveryVolumeIdentity(volume));
+    for (const auto &volume : after) right.append(discoveryVolumeIdentity(volume));
+    left.sort();
+    right.sort();
+    return left != right;
+}
+
+QString discoveryChangeMessage(const QList<VolumeInfo> &before, const QList<VolumeInfo> &after)
+{
+    QMap<QString, VolumeInfo> previous;
+    QMap<QString, VolumeInfo> current;
+    for (const auto &volume : before) previous.insert(volume.volumeKey, volume);
+    for (const auto &volume : after) current.insert(volume.volumeKey, volume);
+    QStringList added;
+    QStringList removed;
+    QStringList updated;
+    for (auto it = current.cbegin(); it != current.cend(); ++it) {
+        if (!previous.contains(it.key())) {
+            added.append(it.value().label + QLatin1Char(' ') + it.value().mountPoint);
+        } else if (discoveryVolumeIdentity(previous.value(it.key())) != discoveryVolumeIdentity(it.value())) {
+            updated.append(it.value().label + QLatin1Char(' ') + it.value().mountPoint);
+        }
+    }
+    for (auto it = previous.cbegin(); it != previous.cend(); ++it) {
+        if (!current.contains(it.key())) {
+            removed.append(it.value().label + QLatin1Char(' ') + it.value().mountPoint);
+        }
+    }
+    QStringList parts;
+    parts.append(QStringLiteral("DISCOVERY changed"));
+    parts.append(QStringLiteral("volumes"));
+    parts.append(QString::number(after.size()));
+    if (!added.isEmpty()) parts.append(QStringLiteral("added") + QLatin1Char(' ') + added.join(QLatin1String(", ")));
+    if (!removed.isEmpty()) parts.append(QLatin1String("removed") + QLatin1Char(' ') + removed.join(QLatin1String(", ")));
+    if (!updated.isEmpty()) parts.append(QLatin1String("updated") + QLatin1Char(' ') + updated.join(QLatin1String(", ")));
+    return parts.join(QLatin1Char(' '));
+}
+
+void setDiscoveryErrorForTest(const QString &error)
+{
+    QMutexLocker lock(&discoveryLock);
+    testDiscoveryError = error;
+}
+
+void resetDiscoveryLogForTest()
+{
+    QMutexLocker lock(&discoveryLock);
+    lastLoggedVolumes.clear();
+    lastLoggedError.clear();
+    haveLoggedSnapshot = false;
 }
 
 bool canOfferForceUnmount(const QString &error, bool alreadyForced, bool active)
@@ -371,24 +452,56 @@ QList<VolumeInfo> probeVolumes()
     static QList<VolumeInfo> snapshot;
     static QElapsedTimer age;
     static quint64 published = 0;
-    QMutexLocker lock(&discoveryLock);
-    ++stats.requests;
-    const auto requested = generation.load();
-    if (published == requested && age.isValid() && age.elapsed() < 30000) {
-        ++stats.hits;
-    } else {
-        ++stats.executions;
-        QElapsedTimer timer;
-        timer.start();
-        snapshot = discover();
-        for (auto &v : snapshot) v.mountId = currentMountId(v.mountPoint);
-        published = requested;
-        age.start();
-        stats.elapsedMs += timer.elapsed();
+    QList<VolumeInfo> result;
+    DiscoveryStats snapshotStats;
+    QString error;
+    QString logWarning;
+    QString logChange;
+    bool executed = false;
+    {
+        QMutexLocker lock(&discoveryLock);
+        ++stats.requests;
+        const auto requested = generation.load();
+        if (published == requested && age.isValid() && age.elapsed() < 30000) {
+            ++stats.hits;
+        } else {
+            ++stats.executions;
+            QElapsedTimer timer;
+            timer.start();
+            snapshot = discover(&error);
+            for (auto &v : snapshot) v.mountId = currentMountId(v.mountPoint);
+            published = requested;
+            age.start();
+            stats.elapsedMs += timer.elapsed();
+            executed = true;
+        }
+        snapshotStats = stats;
+        result = snapshot;
+        if (executed) {
+            if (!error.isEmpty()) {
+                if (error != lastLoggedError) {
+                    logWarning = error;
+                    lastLoggedError = error;
+                }
+            } else {
+                const bool recovered = !lastLoggedError.isEmpty();
+                lastLoggedError.clear();
+                if (!haveLoggedSnapshot || recovered || discoveryVolumesChanged(lastLoggedVolumes, result)) {
+                    logChange = discoveryChangeMessage(lastLoggedVolumes, result);
+                    lastLoggedVolumes = result;
+                    haveLoggedSnapshot = true;
+                }
+            }
+        }
     }
-    qInfo() << "DISCOVERY requests/hits/processes/ms" << stats.requests << stats.hits
-            << stats.executions << stats.elapsedMs;
-    return snapshot;
+
+    if (qEnvironmentVariableIntValue("LMP_DISCOVERY_DEBUG") > 0) {
+        qDebug() << "DISCOVERY requests/hits/processes/ms" << snapshotStats.requests << snapshotStats.hits
+                 << snapshotStats.executions << snapshotStats.elapsedMs;
+    }
+    if (!logWarning.isEmpty()) qWarning() << "DISCOVERY failed" << logWarning;
+    if (!logChange.isEmpty()) qInfo().noquote() << logChange;
+    return result;
 }
 
 } // namespace lmp

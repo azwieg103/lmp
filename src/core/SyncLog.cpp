@@ -351,6 +351,7 @@ void persistUserLogLine(const QString &line)
     if (!file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) return;
     file.write(line.trimmed().toUtf8());
     file.write("\n");
+    file.flush();
 }
 
 QStringList loadSyncLogLines(const QStringList &extraPaths)

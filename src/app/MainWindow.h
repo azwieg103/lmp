@@ -21,6 +21,8 @@
 #include <memory>
 #include <functional>
 #include <QHash>
+#include <QVariantMap>
+#include <QStringList>
 
 class QAction;
 class QComboBox;
@@ -80,6 +82,7 @@ private:
     void openLibrary();
     void rebuildLibraryTree();
     Q_SLOT void devicesChanged();
+    Q_SLOT void udisksPropertiesChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated);
     void refreshDevices();
     bool refreshPending_ = false;
     bool ejecting_ = false;

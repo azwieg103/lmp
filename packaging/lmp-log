@@ -8,6 +8,15 @@ import struct
 import sys
 
 
+def writes_main_log(line):
+    if line.startswith(b'DEBUG '):
+        return False
+    if line.startswith((b'WARN ', b'ERROR ', b'FATAL ', b'CRITICAL ')):
+        return True
+    return any(token in line for token in (
+        b' APPLICATION ', b' SYNC ', b' MANIFEST ', b' METADATA ', b' DISCOVERY '))
+
+
 def append(directory, name, record):
     parent = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -42,7 +51,7 @@ def serve(sock, root):
                 stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
                 line = re.sub(rb'[\x00-\x1f\x7f]', b' ', data)
                 record = f'{stamp} pid={pid} uid={uid} '.encode() + line + b'\n'
-                if line.startswith((b'WARN ', b'ERROR ')) or b' APPLICATION ' in line or b' DISCOVERY ' in line:
+                if writes_main_log(line):
                     append(root, 'main.log', record)
                 append(root + '/users', user + '.log', record)
             except (OSError, KeyError) as error:

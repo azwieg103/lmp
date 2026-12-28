@@ -57,6 +57,7 @@
 #include <mpegheader.h>
 
 #include <QStringEncoder>
+#include <QScopeGuard>
 #include <future>
 
 class TestAudioLevels : public QObject {
@@ -1297,6 +1298,41 @@ private slots:
         QVERIFY(!stored.contains(QStringLiteral("No completed sync is stored for this device in the current session.")));
     }
 
+    void syncAndManifestLinesArePersistedAndRecognized()
+    {
+        QVERIFY(lmp::isSyncLogLine(QStringLiteral("2026-12-27T12:00:00 INFO default SYNC start /media/USB copies 2")));
+        QVERIFY(lmp::isSyncLogLine(QStringLiteral("2026-12-27T12:00:01 INFO default MANIFEST committed /media/USB/.LMPSync.xml")));
+        QVERIFY(lmp::isSyncLogLine(QStringLiteral("2026-12-27T12:00:02 WARN default SYNC failed /media/USB Device disconnected or replaced.")));
+        QVERIFY(!lmp::isSyncLogLine(QStringLiteral("2026-12-27T12:00:03 INFO default DISCOVERY changed volumes 1 added USB /media/USB")));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QByteArray previous = qgetenv("LMP_DATA_DIR");
+        qputenv("LMP_DATA_DIR", dir.path().toUtf8());
+        const auto restore = qScopeGuard([&] {
+            if (previous.isEmpty()) qunsetenv("LMP_DATA_DIR");
+            else qputenv("LMP_DATA_DIR", previous);
+        });
+
+        const QString syncLine = QStringLiteral("2026-12-27T12:00:00.000 [INFO] pid=1 default SYNC result /media/USB copied 1 unchanged 0 removed 0 errors 0 cancelled false");
+        const QString manifestLine = QStringLiteral("2026-12-27T12:00:01.000 [INFO] pid=1 default MANIFEST write /media/USB WMPInfo.xml tracks 1 playlists 0");
+        lmp::persistUserLogLine(syncLine);
+        lmp::persistUserLogLine(manifestLine);
+
+        QFile file(lmp::userSyncLogPath());
+        QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString stored = QString::fromUtf8(file.readAll());
+        QVERIFY(stored.contains(QStringLiteral("SYNC result")));
+        QVERIFY(stored.contains(QStringLiteral("MANIFEST write")));
+
+        const QStringList loaded = lmp::loadSyncLogLines();
+        QVERIFY(loaded.contains(syncLine));
+        QVERIFY(loaded.contains(manifestLine));
+        const QString view = lmp::formatSyncLog(nullptr, loaded);
+        QVERIFY(view.contains(QStringLiteral("SYNC result")));
+        QVERIFY(view.contains(QStringLiteral("MANIFEST write")));
+    }
+
     void logsFatalSyncErrorsWhenDeviceIsRejected()
     {
         QTemporaryDir device;
@@ -1624,6 +1660,104 @@ private slots:
         QCOMPARE(lmp::fat32Status(QStringLiteral("exfat"), {}), lmp::Fat32Status::Incompatible);
         QCOMPARE(volumes.first().parentDevice, QStringLiteral("/dev/sdb"));
         QCOMPARE(volumes.first().mountPoint, QStringLiteral("/run/media/user/KINGSTON"));
+    }
+
+    void discoverySnapshotChangeDetection()
+    {
+        lmp::VolumeInfo first;
+        first.volumeKey = QStringLiteral("ABCD-1234");
+        first.label = QStringLiteral("KINGSTON");
+        first.mountPoint = QStringLiteral("/run/media/user/KINGSTON");
+        first.devicePath = QStringLiteral("/dev/sdb1");
+        first.mountId = 11;
+        lmp::VolumeInfo second = first;
+        second.usedBytes = 4096;
+        QVERIFY(!lmp::discoveryVolumesChanged({first}, {second}));
+        second.mountId = 12;
+        QVERIFY(lmp::discoveryVolumesChanged({first}, {second}));
+        QVERIFY(lmp::discoveryVolumesChanged({first}, {}));
+        const QString added = lmp::discoveryChangeMessage({}, {first});
+        QVERIFY(added.contains(QStringLiteral("DISCOVERY changed")));
+        QVERIFY(added.contains(QStringLiteral("added")));
+        QVERIFY(added.contains(QStringLiteral("KINGSTON")));
+        const QString removed = lmp::discoveryChangeMessage({first}, {});
+        QVERIFY(removed.contains(QStringLiteral("removed")));
+    }
+
+    void discoveryLogsOnChangeAndErrorButNotUnchangedPolls()
+    {
+        struct Restore {
+            QtMessageHandler previous = nullptr;
+            ~Restore()
+            {
+                qInstallMessageHandler(previous);
+                lmp::setDiscoveryErrorForTest({});
+                lmp::invalidateDevices();
+            }
+        } restore;
+        static QStringList captured;
+        captured.clear();
+        restore.previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &, const QString &message) {
+            const char *level = type == QtWarningMsg ? "WARN" : type == QtInfoMsg ? "INFO" : type == QtDebugMsg ? "DEBUG" : "OTHER";
+            captured.append(QString::fromLatin1(level) + QLatin1Char(' ') + message);
+        });
+
+        auto discoveryInfo = [] {
+            int count = 0;
+            for (const QString &line : captured) {
+                if (line.startsWith(QLatin1String("INFO ")) && line.contains(QLatin1String("DISCOVERY "))) ++count;
+            }
+            return count;
+        };
+        auto discoveryWarn = [] {
+            int count = 0;
+            for (const QString &line : captured) {
+                if (line.startsWith(QLatin1String("WARN ")) && line.contains(QLatin1String("DISCOVERY failed"))) ++count;
+            }
+            return count;
+        };
+        auto discoveryDebug = [] {
+            int count = 0;
+            for (const QString &line : captured) {
+                if (line.contains(QLatin1String("DISCOVERY requests/hits/processes/ms"))) ++count;
+            }
+            return count;
+        };
+
+        lmp::setDiscoveryErrorForTest({});
+        lmp::resetDiscoveryLogForTest();
+        lmp::invalidateDevices();
+        lmp::probeVolumes();
+        const int afterFirst = discoveryInfo();
+        QVERIFY(afterFirst >= 1);
+        QCOMPARE(discoveryDebug(), 0);
+
+        lmp::probeVolumes();
+        QCOMPARE(discoveryInfo(), afterFirst);
+        QCOMPARE(discoveryDebug(), 0);
+
+        lmp::invalidateDevices();
+        lmp::probeVolumes();
+        QCOMPARE(discoveryInfo(), afterFirst);
+        QCOMPARE(discoveryDebug(), 0);
+
+        qputenv("LMP_DISCOVERY_DEBUG", "1");
+        lmp::probeVolumes();
+        QVERIFY(discoveryDebug() >= 1);
+        qunsetenv("LMP_DISCOVERY_DEBUG");
+
+        lmp::setDiscoveryErrorForTest(QStringLiteral("simulated discovery failure"));
+        lmp::invalidateDevices();
+        lmp::probeVolumes();
+        QCOMPARE(discoveryWarn(), 1);
+        lmp::invalidateDevices();
+        lmp::probeVolumes();
+        QCOMPARE(discoveryWarn(), 1);
+
+        lmp::setDiscoveryErrorForTest({});
+        lmp::invalidateDevices();
+        lmp::probeVolumes();
+        QVERIFY(discoveryInfo() > afterFirst);
     }
 };
 
