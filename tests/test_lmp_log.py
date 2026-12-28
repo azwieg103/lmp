@@ -15,7 +15,7 @@ class LmpLogRoutingTest(unittest.TestCase):
         self.assertTrue(writes_main_log(b'INFO default SYNC result /run/media/user/USB copied 1 unchanged 0 removed 0 errors 0 cancelled false'))
         self.assertTrue(writes_main_log(b'WARN default SYNC failed /run/media/user/USB Device disconnected or replaced.'))
         self.assertTrue(writes_main_log(b'INFO default MANIFEST committed /run/media/user/USB/.LMPSync.xml'))
-        self.assertTrue(writes_main_log(b'INFO default APPLICATION startup 1.2.37'))
+        self.assertTrue(writes_main_log(b'INFO default APPLICATION startup 1.2.38'))
         self.assertTrue(writes_main_log(b'INFO default DISCOVERY changed volumes 1 added USB /run/media/user/USB'))
         self.assertTrue(writes_main_log(b'WARN default DISCOVERY failed Device discovery failed'))
 

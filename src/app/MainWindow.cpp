@@ -3511,6 +3511,9 @@ void MainWindow::playCurrent()
     const QueueItem &item = queue_.at(order_.at(queuePos_));
     if (item.path.isEmpty() || !QFileInfo::exists(item.path)) {
         setStatus(QStringLiteral("File is missing"));
+        if (exitAfterPlayback_) {
+            emit playOnceFinished();
+        }
         return;
     }
     if (nowPlaying_) {
@@ -3852,6 +3855,10 @@ void MainWindow::previous()
 
 void MainWindow::onPlaybackEnded()
 {
+    if (exitAfterPlayback_) {
+        emit playOnceFinished();
+        return;
+    }
     if (playingVideo_) {
         if (repeatMode_ == 2) {
             playVideoPath(videoPath_);
@@ -3888,6 +3895,10 @@ void MainWindow::onPlayerError(const QString &message)
     if (!audio.isEmpty() && QFileInfo::exists(audio)) {
         qWarning("Video failed. Continuing with the audio file.");
         player_->playFile(audio);
+        return;
+    }
+    if (exitAfterPlayback_ && player_ && !player_->isPlaying()) {
+        emit playOnceFinished();
     }
 }
 
@@ -3902,6 +3913,12 @@ void MainWindow::playLocalFile(const QString &path)
     order_.append(0);
     queuePos_ = 0;
     playCurrent();
+}
+
+void MainWindow::playOneFileThenExit(const QString &path)
+{
+    exitAfterPlayback_ = true;
+    playLocalFile(path);
 }
 
 void MainWindow::onPosition(qint64 position, qint64 duration)

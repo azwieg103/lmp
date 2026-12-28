@@ -4,34 +4,57 @@
 
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QSet>
 
 namespace lmp {
+namespace {
 
-ScanResult scanTree(const QString &root, std::atomic<bool> *cancel, const std::function<void(int)> &progress,
-                    const QHash<QString, QPair<qint64, qint64>> &indexed)
+void scanDirectory(const QString &path, ScanResult &result, QSet<QString> &ancestors, int &seen,
+                   std::atomic<bool> *cancel, const std::function<void(int)> &progress,
+                   const QHash<QString, QPair<qint64, qint64>> &indexed)
 {
-    ScanResult result;
-    QDirIterator directories(root, QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-    result.directories.append(QFileInfo(root).absoluteFilePath());
-    while (directories.hasNext()) {
-        result.directories.append(directories.next());
+    if (cancel && cancel->load()) {
+        result.cancelled = true;
+        return;
     }
-    QDirIterator files(root, QDir::Files | QDir::Readable, QDirIterator::Subdirectories);
-    int seen = 0;
-    while (files.hasNext()) {
+    const QFileInfo directory(path);
+    if (!directory.isDir()) {
+        return;
+    }
+    // Follow directory symlinks, but refuse a canonical path already on this
+    // walk so a loop cannot stall the startup scan.
+    const QString canonical = directory.canonicalFilePath();
+    if (canonical.isEmpty() || ancestors.contains(canonical)) {
+        return;
+    }
+    ancestors.insert(canonical);
+
+    QDirIterator entries(path, QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot);
+    while (entries.hasNext()) {
         if (cancel && cancel->load()) {
             result.cancelled = true;
             break;
         }
-        const QString path = files.next();
+        const QString child = entries.next();
+        const QFileInfo info(child);
+        if (info.isDir()) {
+            result.directories.append(info.absoluteFilePath());
+            scanDirectory(child, result, ancestors, seen, cancel, progress, indexed);
+            if (result.cancelled) {
+                break;
+            }
+            continue;
+        }
+        if (!info.isFile() || !info.isReadable()) {
+            continue;
+        }
         ++seen;
         if (progress) {
             progress(seen);
         }
-        if (!isAudioPath(path)) {
+        if (!isAudioPath(child)) {
             continue;
         }
-        const QFileInfo info(path);
         if (info.fileName().startsWith(QLatin1Char('.'))) {
             continue;
         }
@@ -50,6 +73,19 @@ ScanResult scanTree(const QString &root, std::atomic<bool> *cancel, const std::f
         }
         result.tracks.append(track);
     }
+    ancestors.remove(canonical);
+}
+
+} // namespace
+
+ScanResult scanTree(const QString &root, std::atomic<bool> *cancel, const std::function<void(int)> &progress,
+                    const QHash<QString, QPair<qint64, qint64>> &indexed)
+{
+    ScanResult result;
+    result.directories.append(QFileInfo(root).absoluteFilePath());
+    QSet<QString> ancestors;
+    int seen = 0;
+    scanDirectory(root, result, ancestors, seen, cancel, progress, indexed);
     return result;
 }
 
