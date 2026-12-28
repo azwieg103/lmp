@@ -706,7 +706,7 @@ MainWindow::MainWindow(QWidget *parent)
         bus.connect(service, QString(), QStringLiteral("org.freedesktop.DBus.ObjectManager"),
                     signal, this, SLOT(devicesChanged()));
     bus.connect(service, QString(), QStringLiteral("org.freedesktop.DBus.Properties"),
-                QStringLiteral("PropertiesChanged"), this, SLOT(devicesChanged()));
+                QStringLiteral("PropertiesChanged"), this, SLOT(udisksPropertiesChanged(QString,QVariantMap,QStringList)));
     deviceTimer_->setTimerType(Qt::PreciseTimer);
     deviceTimer_->start(30000);
     stream_ = new StreamServer(&db_, this);
@@ -1978,16 +1978,37 @@ void MainWindow::rebuildLibraryTree()
     Q_UNUSED(previous);
 }
 
+void MainWindow::udisksPropertiesChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated)
+{
+    const bool filesystem = interface == QLatin1String("org.freedesktop.UDisks2.Filesystem");
+    const bool block = interface == QLatin1String("org.freedesktop.UDisks2.Block");
+    const bool drive = interface == QLatin1String("org.freedesktop.UDisks2.Drive");
+    if (!filesystem && !block && !drive) return;
+    const auto touched = [&](const char *name) {
+        return changed.contains(QLatin1String(name)) || invalidated.contains(QLatin1String(name));
+    };
+    if (filesystem && !touched("MountPoints")) return;
+    if (block && !touched("Device") && !touched("IdUUID") && !touched("IdLabel") && !touched("Drive")) return;
+    if (drive && !touched("MediaAvailable") && !touched("MediaRemovable") && !touched("ConnectionBus")
+        && !touched("Removable")) {
+        return;
+    }
+    devicesChanged();
+}
+
 void MainWindow::devicesChanged()
 {
     invalidateDevices();
     if (refreshPending_ || closing_) return;
-    deviceTimer_->start(30000);
     refreshPending_ = true;
     QTimer::singleShot(300, this, [this] {
         refreshPending_ = false;
-        if (deviceProbeRunning_ || ejecting_) devicesChanged();
-        else refreshDevices();
+        if (closing_) return;
+        if (deviceProbeRunning_ || ejecting_) {
+            devicesChanged();
+            return;
+        }
+        refreshDevices();
     });
 }
 
@@ -2000,7 +2021,7 @@ void MainWindow::refreshDevices()
         const auto volumes = watcher->result();
         watcher->deleteLater();
         deviceProbeRunning_ = false;
-        if (closing_ || refreshPending_ || ejecting_) return;
+        if (closing_ || ejecting_) return;
         const auto identity = [](const QList<VolumeInfo> &items) {
             QMap<QString, QString> result;
             for (const auto &item : items) result.insert(item.volumeKey, item.mountPoint + QLatin1Char('|') + item.label + QLatin1Char('|') + QString::number(item.mountId));

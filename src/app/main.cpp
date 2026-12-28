@@ -18,12 +18,55 @@
 #include <QMutex>
 #include <QDebug>
 #include <cstdio>
+#include <cerrno>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 
 namespace {
+int &logSocketFd()
+{
+    static int fd = -1;
+    return fd;
+}
+
+int openLogSocket()
+{
+    int &fd = logSocketFd();
+    if (fd >= 0) return fd;
+    fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    const timeval timeout{0, 200000};
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    return fd;
+}
+
+void closeLogSocket()
+{
+    int &fd = logSocketFd();
+    if (fd >= 0) {
+        ::close(fd);
+        fd = -1;
+    }
+}
+
+bool sendLogPacket(const QByteArray &packet)
+{
+    const sockaddr_un address{AF_UNIX, "/run/lmp-log.sock"};
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        const int fd = openLogSocket();
+        if (fd < 0) continue;
+        const ssize_t sent = ::sendto(fd, packet.constData(), static_cast<size_t>(packet.size()), MSG_NOSIGNAL,
+                                      reinterpret_cast<const sockaddr *>(&address), sizeof(address));
+        if (sent >= 0) return true;
+        if (errno == EINTR) continue;
+        closeLogSocket();
+    }
+    return false;
+}
+
 void logMessage(QtMsgType type, const QMessageLogContext &context, const QString &message)
 {
     static QMutex mutex;
@@ -37,13 +80,10 @@ void logMessage(QtMsgType type, const QMessageLogContext &context, const QString
     const QByteArray line = QStringLiteral("%1 [%2] pid=%3 %4 %5\n")
         .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs), level)
         .arg(QCoreApplication::applicationPid()).arg(QString::fromUtf8(context.category ? context.category : "lmp"), clean).toUtf8();
-    static const int fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    const sockaddr_un address{AF_UNIX, "/run/lmp-log.sock"};
     const auto packet = (level + QLatin1Char(' ') + QString::fromUtf8(context.category ? context.category : "lmp")
                          + QLatin1Char(' ') + clean).toUtf8().left(16384);
     lmp::persistUserLogLine(QString::fromUtf8(line).trimmed());
-    if (fd < 0 || ::sendto(fd, packet.constData(), packet.size(), MSG_NOSIGNAL,
-                          reinterpret_cast<const sockaddr *>(&address), sizeof(address)) < 0) {
+    if (!sendLogPacket(packet)) {
         std::fputs(line.constData(), stderr);
         return;
     }

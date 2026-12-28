@@ -102,6 +102,8 @@ add_dependencies(lmp-tests lmp-fail-reorder-moveback lmp-reorder-moveback-check)
 enable_testing()
 add_test(NAME lmp-tests COMMAND lmp-tests)
 set_tests_properties(lmp-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME lmp-log-routing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lmp_log.py)
 
 install(TARGETS lmp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES man/lmp.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
