@@ -201,13 +201,27 @@ bool canStageMedia(const QString &directory, qint64 bytes, qint64 reservedBytes,
     return needed <= (available - reservedBytes) / block;
 }
 
+bool reclaimWouldFreeEnough(const QString &destination, qint64 bytes)
+{
+    const QFileInfo dest(destination);
+    if (!dest.exists() || dest.isSymLink() || !dest.isFile()) return false;
+    qint64 directoryBlocks = 1;
+    const QString root = existingStorageRoot(dest.absolutePath(), &directoryBlocks);
+    if (root.isEmpty()) return false;
+    const QStorageInfo storage(root);
+    const qint64 block = qMax<qint64>(4096, storage.blockSize());
+    const qint64 fileBlocks = bytes / block + (bytes % block != 0);
+    const qint64 needed = fileBlocks + directoryBlocks;
+    const qint64 availableAfter = storage.bytesAvailable() + dest.size();
+    return needed <= availableAfter / block;
+}
+
 bool reclaimDestinationForStage(const QString &destination, qint64 bytes, QString *error)
 {
     const QFileInfo dest(destination);
     if (!dest.exists() || dest.isSymLink() || !dest.isFile()) return false;
-    const qint64 available = storageAvailableBytes(dest.absolutePath());
+    if (!reclaimWouldFreeEnough(destination, bytes)) return false;
     const qint64 existing = dest.size();
-    if (available + existing < bytes) return false;
     if (!QFile::remove(destination)) {
         if (error) *error = QStringLiteral("Could not free space by replacing %1.").arg(dest.fileName());
         return false;
@@ -426,9 +440,9 @@ bool writePreparedMedia(const QString &temporary, const QString &destination, qi
     const qint64 stagedBytes = QFileInfo(temporary).size();
     const QString destDir = QFileInfo(destination).absolutePath();
     const bool replacing = QFileInfo(destination).isFile() && !QFileInfo(destination).isSymLink();
+    bool reclaimed = false;
     if (!canStageMedia(destDir, stagedBytes, reservedBytes, replacing)) {
-        if (!(replacing && reclaimDestinationForStage(destination, stagedBytes, error)
-              && canStageMedia(destDir, stagedBytes, reservedBytes, true))) {
+        if (!(replacing && reclaimDestinationForStage(destination, stagedBytes, error))) {
             *spaceLimited = true;
             if (error && error->isEmpty()) {
                 *error = replacing
@@ -439,6 +453,7 @@ bool writePreparedMedia(const QString &temporary, const QString &destination, qi
             }
             return false;
         }
+        reclaimed = true;
     }
     if (!QDir().mkpath(QFileInfo(destination).absolutePath())) {
         if (error) *error = QStringLiteral("Could not create the destination directory.");
@@ -451,7 +466,8 @@ bool writePreparedMedia(const QString &temporary, const QString &destination, qi
         if (error) *error = QStringLiteral("Could not open staged media or device output.");
         return false;
     }
-    if ((maxFileBytes > 0 && ready.size() > maxFileBytes) || !canStageMedia(destDir, ready.size(), reservedBytes, replacing)) {
+    if ((maxFileBytes > 0 && ready.size() > maxFileBytes)
+        || (!reclaimed && !canStageMedia(destDir, ready.size(), reservedBytes, replacing))) {
         if (error) *error = QStringLiteral("Insufficient space for final staged media.");
         *spaceLimited = true;
         return false;
@@ -1242,6 +1258,93 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
 
     if (cancelled(cancel)) report.cancelled = true;
     if (!attached()) return report;
+
+    QStringList flushTargets;
+    QSet<QString> flushSeen;
+    auto rememberFlush = [&](const QString &path) {
+        if (path.isEmpty() || flushSeen.contains(path)) return;
+        flushSeen.insert(path);
+        flushTargets.append(path);
+        const QString parent = QFileInfo(path).absolutePath();
+        if (!parent.isEmpty() && parent != scanRoot && !flushSeen.contains(parent)
+            && parent.startsWith(scanRoot)) {
+            flushSeen.insert(parent);
+            flushTargets.append(parent);
+        }
+    };
+    if (!report.cancelled) {
+        for (const auto &item : report.items) {
+            if (item.status != SyncStatus::Copied) continue;
+            rememberFlush(resolvedDevicePath(deviceRoot, item.relativePath, nullptr));
+        }
+        for (const auto &track : saved) {
+            if (!track.libraryKey.startsWith(QLatin1String("lmp:art:"))) continue;
+            rememberFlush(resolvedDevicePath(deviceRoot, track.relativePath, nullptr));
+        }
+        for (auto it = playlists.cbegin(); it != playlists.cend(); ++it) {
+            rememberFlush(resolvedDevicePath(deviceRoot, it.value().relativePath, nullptr));
+        }
+        if (QFileInfo::exists(journalPath)) rememberFlush(journalPath);
+    }
+
+    const bool needsFlush = !report.cancelled
+        && (report.copied || report.removed || transaction || !plan.artwork.isEmpty() || !plan.playlists.isEmpty()
+            || !flushTargets.isEmpty());
+    if (needsFlush) {
+        total += flushTargets.size() + 1;
+        qInfo() << "SYNC flush started" << deviceRoot << "files" << flushTargets.size();
+        for (int i = 0; i < flushTargets.size(); ++i) {
+            if (cancelled(cancel)) {
+                report.cancelled = true;
+                break;
+            }
+            if (!attached()) return report;
+            const QString &path = flushTargets.at(i);
+            emitProgress(QStringLiteral("Flushing writes"), path);
+            const FlushOutcome flushed = flushPathBounded(path, 120000, cancel);
+            if (flushed.cancelled) {
+                report.cancelled = true;
+                break;
+            }
+            if (!flushed.ok) {
+                report.fatalError = flushed.message;
+                qWarning() << "SYNC flush failed" << path << flushed.message;
+                report.notices.append(flushed.message);
+                if (transaction && !QFileInfo::exists(markerPath)) {
+                    QString pendingError;
+                    markManifestPending(deviceRoot, &pendingError);
+                }
+                emitProgress(QStringLiteral("Flushing writes"), path);
+                return report;
+            }
+            ++completed;
+            emitProgress(QStringLiteral("Flushing writes"), path);
+        }
+        if (!report.cancelled && report.fatalError.isEmpty()) {
+            emitProgress(QStringLiteral("Flushing writes"), scanRoot);
+            const FlushOutcome synced = flushDeviceBounded(scanRoot, mount, 120000, cancel);
+            if (synced.cancelled) {
+                report.cancelled = true;
+            } else if (!synced.ok) {
+                report.fatalError = synced.message;
+                qWarning() << "SYNC flush failed" << scanRoot << synced.message;
+                report.notices.append(synced.message);
+                if (transaction && !QFileInfo::exists(markerPath)) {
+                    QString pendingError;
+                    markManifestPending(deviceRoot, &pendingError);
+                }
+                return report;
+            } else {
+                ++completed;
+            }
+        }
+        if (report.cancelled || !report.fatalError.isEmpty()) {
+            emitProgress(report.cancelled ? QStringLiteral("Cancelled") : QStringLiteral("Flushing writes"), QString());
+            return report;
+        }
+        qInfo() << "SYNC flush complete" << deviceRoot << "files" << flushTargets.size();
+    }
+
     emitProgress(QStringLiteral("Updating manifest"), QString());
     Manifest manifest;
     manifest.version = QStringLiteral("1.0");
@@ -1311,9 +1414,37 @@ SyncReport executeSyncPlan(const QString &deviceRoot,
                      && (item.message.contains(QLatin1String("gst-launch")) || item.message.contains(QLatin1Char('\n')))
                      ? sanitizeSyncError(QString(), item.message) : item.message));
     }
-    if (!report.cancelled && (report.copied || report.removed || transaction || !plan.artwork.isEmpty() || !plan.playlists.isEmpty())) {
-        emitProgress(QStringLiteral("Flushing writes"), QString());
-        if (!flushDevice(scanRoot, mount)) report.fatalError = QStringLiteral("Could not flush device writes.");
+    if (!report.cancelled && report.fatalError.isEmpty()
+        && (report.copied || report.removed || transaction || !plan.artwork.isEmpty() || !plan.playlists.isEmpty())) {
+        const QString manifestPath = resolvedDevicePath(deviceRoot, relationship, nullptr);
+        if (!manifestPath.isEmpty()) {
+            emitProgress(QStringLiteral("Flushing writes"), manifestPath);
+            const FlushOutcome flushed = flushPathBounded(manifestPath, 120000, cancel);
+            if (flushed.cancelled) {
+                report.cancelled = true;
+            } else if (!flushed.ok) {
+                report.fatalError = flushed.message;
+                qWarning() << "SYNC flush failed" << manifestPath << flushed.message;
+                report.notices.append(flushed.message);
+            }
+        }
+        if (!report.cancelled && report.fatalError.isEmpty()) {
+            const FlushOutcome synced = flushDeviceBounded(scanRoot, mount, 120000, cancel);
+            if (synced.cancelled) report.cancelled = true;
+            else if (!synced.ok) {
+                report.fatalError = synced.message;
+                qWarning() << "SYNC flush failed" << scanRoot << synced.message;
+                report.notices.append(synced.message);
+            }
+        }
+        if (!report.fatalError.isEmpty() && !QFileInfo::exists(markerPath)) {
+            QString pendingError;
+            if (!markManifestPending(deviceRoot, &pendingError) && !pendingError.isEmpty()) {
+                report.notices.append(pendingError);
+            } else {
+                qInfo() << "MANIFEST pending after flush failure" << deviceRoot;
+            }
+        }
     }
     emitProgress(QStringLiteral("Releasing device resources"), QString());
     if (!report.cancelled && report.fatalError.isEmpty()) completed = total;

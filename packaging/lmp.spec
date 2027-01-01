@@ -151,6 +151,9 @@ update-desktop-database %{_datadir}/applications || :
 %{_datadir}/metainfo/lmp.metainfo.xml
 
 %changelog
+* Fri Jan 01 2027 Zwiegnet <programming@zwiegnet.com> - 1.2.39-1
+- Add USB reformat-and-resync recovery, bound sync flush waits, and keep replaced tracks until space is confirmed.
+
 * Wed Dec 09 2026 Zwiegnet <programming@zwiegnet.com> - 1.2.29-1
 - Stop all running LMP instances before RPM upgrades.
 

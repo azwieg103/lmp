@@ -1208,6 +1208,51 @@ bool Database::setDeviceSyncFolders(const QString &volumeKey, const QList<qint64
     return db_.commit();
 }
 
+bool Database::rekeyDevice(const QString &oldKey, const QString &newKey)
+{
+    if (oldKey.isEmpty() || newKey.isEmpty()) {
+        return false;
+    }
+    if (oldKey == newKey) {
+        return hasDevice(oldKey);
+    }
+    if (!hasDevice(oldKey)) {
+        return false;
+    }
+    if (!db_.transaction()) {
+        return false;
+    }
+    QSqlQuery query(db_);
+    auto fail = [&] {
+        db_.rollback();
+        return false;
+    };
+    if (hasDevice(newKey)) {
+        query.prepare(QStringLiteral("DELETE FROM device_playlists WHERE volume_key = ?"));
+        query.addBindValue(newKey);
+        if (!query.exec()) return fail();
+        query.prepare(QStringLiteral("DELETE FROM device_folders WHERE volume_key = ?"));
+        query.addBindValue(newKey);
+        if (!query.exec()) return fail();
+        query.prepare(QStringLiteral("DELETE FROM devices WHERE volume_key = ?"));
+        query.addBindValue(newKey);
+        if (!query.exec()) return fail();
+    }
+    query.prepare(QStringLiteral("UPDATE devices SET volume_key = ? WHERE volume_key = ?"));
+    query.addBindValue(newKey);
+    query.addBindValue(oldKey);
+    if (!query.exec()) return fail();
+    query.prepare(QStringLiteral("UPDATE device_playlists SET volume_key = ? WHERE volume_key = ?"));
+    query.addBindValue(newKey);
+    query.addBindValue(oldKey);
+    if (!query.exec()) return fail();
+    query.prepare(QStringLiteral("UPDATE device_folders SET volume_key = ? WHERE volume_key = ?"));
+    query.addBindValue(newKey);
+    query.addBindValue(oldKey);
+    if (!query.exec()) return fail();
+    return db_.commit();
+}
+
 bool Database::recordPlay(qint64 trackId)
 {
     if (track(trackId).id <= 0) {

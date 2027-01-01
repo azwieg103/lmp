@@ -5,6 +5,8 @@
 #include <QString>
 #include <QtGlobal>
 
+#include <atomic>
+
 namespace lmp {
 
 struct VolumeInfo {
@@ -49,7 +51,19 @@ void setDiscoveryErrorForTest(const QString &error);
 void resetDiscoveryLogForTest();
 quint64 currentMountId(const QString &root);
 bool deviceCurrent(const VolumeInfo &volume);
+struct FlushOutcome {
+    bool ok = false;
+    bool cancelled = false;
+    bool timedOut = false;
+    int sysError = 0;
+    QString path;
+    QString message;
+};
+
 bool flushDevice(const QString &root, quint64 expected);
+FlushOutcome flushPathBounded(const QString &path, int timeoutMs, std::atomic<bool> *cancel);
+FlushOutcome flushDeviceBounded(const QString &root, quint64 expected, int timeoutMs, std::atomic<bool> *cancel);
+void setFlushStallForTest(int milliseconds);
 bool readDeviceSpace(const QString &mountPoint, qint64 *capacity, qint64 *used);
 
 } // namespace lmp
