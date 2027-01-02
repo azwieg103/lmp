@@ -65,6 +65,10 @@ public:
     ~MainWindow() override;
     QPixmap documentationShot(const QString &view);
     void playLocalFile(const QString &path);
+    void playOneFileThenExit(const QString &path);
+
+signals:
+    void playOnceFinished();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -383,6 +387,7 @@ private:
     std::atomic<bool> cancelScan_{false};
     std::atomic<bool> cancelSync_{false};
     QFutureWatcher<QList<ScanResult>> scanWatcher_;
+    bool exitAfterPlayback_ = false;
 
 
 

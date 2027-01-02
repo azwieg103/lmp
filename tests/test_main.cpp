@@ -61,6 +61,7 @@
 #include <QScopeGuard>
 #include <QThread>
 #include <atomic>
+#include <chrono>
 #include <future>
 
 class TestAudioLevels : public QObject {
@@ -2155,6 +2156,34 @@ private slots:
         QVERIFY(description.contains("Zwiegnet LMP"));
         QVERIFY(QFile::exists(path));
     }
+
+    void parsesSuffixAndOpenEndedByteRanges()
+    {
+        const lmp::ByteRange suffix = lmp::parseByteRange(QStringLiteral("bytes=-500"), 1000);
+        QVERIFY(suffix.present);
+        QCOMPARE(suffix.start, 500);
+        QCOMPARE(suffix.end, 999);
+
+        const lmp::ByteRange whole = lmp::parseByteRange(QStringLiteral("bytes=-500"), 100);
+        QVERIFY(whole.present);
+        QCOMPARE(whole.start, 0);
+        QCOMPARE(whole.end, 99);
+
+        const lmp::ByteRange openEnded = lmp::parseByteRange(QStringLiteral("bytes=200-"), 1000);
+        QVERIFY(openEnded.present);
+        QCOMPARE(openEnded.start, 200);
+        QCOMPARE(openEnded.end, 999);
+
+        const lmp::ByteRange closed = lmp::parseByteRange(QStringLiteral("bytes=0-499"), 1000);
+        QVERIFY(closed.present);
+        QCOMPARE(closed.start, 0);
+        QCOMPARE(closed.end, 499);
+
+        QVERIFY(!lmp::parseByteRange(QStringLiteral("bytes=-0"), 1000).present);
+        QVERIFY(!lmp::parseByteRange(QStringLiteral("bytes=-10"), 0).present);
+        QVERIFY(!lmp::parseByteRange(QStringLiteral("bytes=1000-"), 1000).present);
+        QVERIFY(!lmp::parseByteRange(QStringLiteral("bytes=50-10"), 1000).present);
+    }
 };
 
 class TestSettings : public QObject {
@@ -2240,6 +2269,35 @@ private slots:
         const QFileInfo after(path);
         QCOMPARE(after.size(), size);
         QCOMPARE(after.lastModified(), modified);
+    }
+
+    void scanFollowsLinkedFoldersAndStopsOnSymlinkLoops()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString album = dir.path() + QStringLiteral("/album");
+        QVERIFY(QDir().mkpath(album));
+        const QString track = album + QStringLiteral("/keep.mp3");
+        QFile file(track);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("linked-library-track");
+        file.close();
+        QVERIFY(QFile::link(album, dir.path() + QStringLiteral("/linked-album")));
+        QVERIFY(QFile::link(dir.path(), dir.path() + QStringLiteral("/loop")));
+
+        auto future = std::async(std::launch::async, [&] {
+            return lmp::scanTree(dir.path(), nullptr, {});
+        });
+        QVERIFY2(future.wait_for(std::chrono::seconds(5)) == std::future_status::ready,
+                 "scan stalled on a symlink loop");
+        const lmp::ScanResult result = future.get();
+        QVERIFY(!result.cancelled);
+        QStringList paths;
+        for (const auto &entry : result.tracks) {
+            paths.append(entry.path);
+        }
+        QVERIFY(paths.contains(QFileInfo(track).absoluteFilePath()));
+        QVERIFY(paths.contains(QFileInfo(dir.path() + QStringLiteral("/linked-album/keep.mp3")).absoluteFilePath()));
     }
 
     void libraryRemovalDoesNotTouchSourceFiles()

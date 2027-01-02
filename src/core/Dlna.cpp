@@ -462,9 +462,20 @@ ByteRange parseByteRange(const QString &header, qint64 size)
     bool okEnd = false;
     const QString startText = spec.left(dash);
     const QString endText = spec.mid(dash + 1);
-    range.start = startText.isEmpty() ? 0 : startText.toLongLong(&okStart);
+    if (startText.isEmpty()) {
+        // RFC 7233 suffix range: bytes=-N is the last N bytes, not bytes 0-N.
+        const qint64 suffix = endText.toLongLong(&okEnd);
+        if (endText.isEmpty() || !okEnd || suffix <= 0 || size <= 0) {
+            range.present = false;
+            return range;
+        }
+        range.start = suffix < size ? size - suffix : 0;
+        range.end = size - 1;
+        return range;
+    }
+    range.start = startText.toLongLong(&okStart);
     range.end = endText.isEmpty() ? size - 1 : endText.toLongLong(&okEnd);
-    if (!startText.isEmpty() && !okStart) {
+    if (!okStart) {
         range.present = false;
     }
     if (!endText.isEmpty() && !okEnd) {
@@ -476,7 +487,7 @@ ByteRange parseByteRange(const QString &header, qint64 size)
     if (range.end < 0 || range.end >= size) {
         range.end = size - 1;
     }
-    if (range.end < range.start) {
+    if (size <= 0 || range.start >= size || range.end < range.start) {
         range.present = false;
     }
     return range;

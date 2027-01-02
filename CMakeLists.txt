@@ -108,7 +108,8 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME lmp-log-routing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lmp_log.py)
 
 install(TARGETS lmp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES man/lmp.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/man/lmp.1" "${CMAKE_CURRENT_BINARY_DIR}/man/lmp.1" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/man/lmp.1" DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 install(FILES data/firewalld/lmp.xml DESTINATION lib/firewalld/services)
 install(FILES data/lmp.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES data/icons/hicolor/scalable/apps/com.zwiegnet.lmp.svg

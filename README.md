@@ -17,6 +17,7 @@ EPEL 10 is required. Runtime dependencies are intended to resolve from BaseOS, A
 ## Changelog
 
 - **1.2.39** — Manifest recovery can reformat an eligible USB stick and resync, sync flush no longer hangs at 99%, and a nearly-full replace no longer deletes a track before confirming space.
+- **1.2.38** — Startup scans stop on symlink loops, DLNA suffix ranges return the last bytes, idle media-server sockets close, and `--play` exits when the file ends.
 - **1.2.37** — Discovery no longer writes a 30-second heartbeat to `/var/log/lmp`. SYNC and MANIFEST lines are recorded in `main.log`, and overlapping discovery timers are coalesced.
 - **1.2.36** — USB sync continues on a nearly full drive by replacing tracks in place, Sync Log records failed or unfinished runs, and stale manifest paths are removed.
 - **1.2.35** — Sync Log in the Sync pane, concise DRM/WMA transcode errors, 96 kbps recompression of higher-bitrate device copies, and live USB free-space reporting.
