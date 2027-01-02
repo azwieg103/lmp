@@ -572,6 +572,12 @@ void StreamServer::acceptConnection()
         QTcpSocket *socket = http_->nextPendingConnection();
         connect(socket, &QTcpSocket::readyRead, this, [this, socket] { readSocket(socket); });
         connect(socket, &QTcpSocket::disconnected, socket, &QTcpSocket::deleteLater);
+        auto *headerTimer = new QTimer(socket);
+        headerTimer->setObjectName(QStringLiteral("headerTimeout"));
+        headerTimer->setSingleShot(true);
+        headerTimer->setInterval(15000);
+        connect(headerTimer, &QTimer::timeout, socket, [socket] { socket->disconnectFromHost(); });
+        headerTimer->start();
         if (socket->bytesAvailable() > 0) {
             readSocket(socket);
         }
@@ -583,6 +589,7 @@ void StreamServer::readSocket(QTcpSocket *socket)
     if (!socket) {
         return;
     }
+    auto *headerTimer = socket->findChild<QTimer *>(QStringLiteral("headerTimeout"));
     const QByteArray raw = socket->property("buffer").toByteArray() + socket->readAll();
     const HttpRequest request = parseHttpRequest(raw);
     if (!request.complete) {
@@ -591,7 +598,13 @@ void StreamServer::readSocket(QTcpSocket *socket)
             return;
         }
         socket->setProperty("buffer", raw);
+        if (headerTimer) {
+            headerTimer->start();
+        }
         return;
+    }
+    if (headerTimer) {
+        headerTimer->stop();
     }
     socket->setProperty("buffer", QByteArray());
     const DlnaHttpResult result = handleDlnaRequest(database_, request, socket->peerAddress().toString(), policy_,

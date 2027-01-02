@@ -140,8 +140,8 @@ int main(int argc, char *argv[])
     lmp::MainWindow window;
     window.show();
     if (parser.isSet(play)) {
-        window.playLocalFile(parser.value(play));
-        QTimer::singleShot(1200, &application, &QApplication::quit);
+        QObject::connect(&window, &lmp::MainWindow::playOnceFinished, &application, &QApplication::quit);
+        window.playOneFileThenExit(parser.value(play));
     }
     if (parser.isSet(screenshot)) {
         const QString shotPath = parser.value(screenshot);
