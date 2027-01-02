@@ -90,6 +90,7 @@ private:
     void refreshDevices();
     bool refreshPending_ = false;
     bool ejecting_ = false;
+    bool reformatting_ = false;
     void rebuildDeviceList();
     void reloadTracks();
     void refreshMediaFiles();
@@ -196,6 +197,9 @@ private:
     void rebuildSyncManifest(bool force = false);
     void startManifestRebuild(const VolumeInfo &volume,
                               std::function<void(const ManifestLoad &)> retry = {}, bool force = false);
+    QStringList protectedLibraryPaths() const;
+    bool confirmUsbReformat(const VolumeInfo &volume);
+    void reformatAndResync(const VolumeInfo &volume);
     void refreshSyncActivity();
     void showManifestRebuildResult(const SyncReport &report);
     void onDeviceCombo(int index);

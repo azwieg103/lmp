@@ -200,6 +200,7 @@ public:
     bool setDevicePlaylists(const QString &volumeKey, const QList<QPair<qint64, int>> &ordered);
     QList<qint64> deviceSyncFolders(const QString &volumeKey) const;
     bool setDeviceSyncFolders(const QString &volumeKey, const QList<qint64> &folderIds);
+    bool rekeyDevice(const QString &oldKey, const QString &newKey);
 
 private:
     TrackRecord trackFromQuery(class QSqlQuery &query) const;

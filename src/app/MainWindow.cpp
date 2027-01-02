@@ -27,6 +27,8 @@
 #include "SyncExecute.h"
 #include "SyncLog.h"
 #include "SyncPlan.h"
+#include "UDisksReformat.h"
+#include "UsbReformat.h"
 #include "TagReader.h"
 #include "Thumbnails.h"
 #include "Vehicle.h"
@@ -733,7 +735,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     for (const auto &job : syncJobs_) job->cancel.store(true);
     // Keep the GUI event loop alive while workers finish their cancellation.
     // Completion callbacks own watcher cleanup and must not be blocked here.
-    if (scanWatcher_.isRunning() || !syncJobs_.isEmpty() || deviceProbeRunning_ || ejecting_) {
+    if (scanWatcher_.isRunning() || !syncJobs_.isEmpty() || deviceProbeRunning_ || ejecting_ || reformatting_) {
         event->ignore();
         setStatus(QStringLiteral("Cancelling background tasks before exit…"));
         QTimer::singleShot(150, this, [this] { close(); });
@@ -4649,7 +4651,7 @@ void MainWindow::startSync()
 
 void MainWindow::startSync(const QList<TrackMeta> &tracks, bool allowEmpty, bool collectSaved, bool includeQueue)
 {
-    if (closing_ || ejecting_) return;
+    if (closing_ || ejecting_ || reformatting_) return;
     const VolumeInfo volume = currentVolume();
     if (syncJobs_.contains(volume.volumeKey) || syncJobs_.size() >= 2) return;
     if (volume.mountPoint.isEmpty()) {
@@ -4711,7 +4713,16 @@ void MainWindow::beginSync(const VolumeInfo &volume, const QList<TrackMeta> &tra
                            loaded.error, QMessageBox::Cancel, this);
         auto *retry = dialog.addButton(QStringLiteral("Rebuild and Retry"), QMessageBox::AcceptRole);
         auto *force = dialog.addButton(QStringLiteral("Force Rebuild and Retry…"), QMessageBox::ActionRole);
+        const auto eligibility = usbReformatEligibility(volume, protectedLibraryPaths());
+        QPushButton *reformat = nullptr;
+        if (eligibility.allowed) {
+            reformat = dialog.addButton(QStringLiteral("Reformat and Resync…"), QMessageBox::DestructiveRole);
+        }
         dialog.exec();
+        if (reformat && dialog.clickedButton() == reformat) {
+            reformatAndResync(volume);
+            return;
+        }
         const bool forced = dialog.clickedButton() == force;
         if (forced && QMessageBox::question(this, QStringLiteral("Replace sync manifest"),
             QStringLiteral("Reconstruct a fresh sync manifest from this device's files and replace its old manifest? "
@@ -5070,6 +5081,146 @@ void MainWindow::showSyncReport(const SyncReport &report, bool notify)
     }
     updateSpaceLabel();
     if (notify && mode_ == ViewMode::Device) loadDeviceTracks();
+}
+
+QStringList MainWindow::protectedLibraryPaths() const
+{
+    QStringList paths;
+    paths.append(libraryDatabasePath());
+    paths.append(dataDirectory());
+    for (const Database::Folder &folder : db_.folders()) {
+        paths.append(folder.path);
+    }
+    return paths;
+}
+
+bool MainWindow::confirmUsbReformat(const VolumeInfo &volume)
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Reformat and Resync"));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *warning = new QLabel(usbReformatWarningText(volume), &dialog);
+    warning->setWordWrap(true);
+    layout->addWidget(warning);
+    auto *typed = new QLineEdit(&dialog);
+    typed->setPlaceholderText(usbReformatConfirmToken(volume));
+    layout->addWidget(typed);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+    auto *erase = buttons->addButton(QStringLiteral("Erase and Resync"), QDialogButtonBox::DestructiveRole);
+    erase->setEnabled(false);
+    layout->addWidget(buttons);
+    connect(typed, &QLineEdit::textChanged, &dialog, [erase, volume](const QString &text) {
+        erase->setEnabled(usbReformatConfirmationMatches(text, volume));
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(erase, &QPushButton::clicked, &dialog, &QDialog::accept);
+    return dialog.exec() == QDialog::Accepted && usbReformatConfirmationMatches(typed->text(), volume);
+}
+
+void MainWindow::reformatAndResync(const VolumeInfo &volume)
+{
+    if (closing_ || ejecting_ || reformatting_ || syncJobs_.contains(volume.volumeKey)) {
+        return;
+    }
+    const auto eligibility = usbReformatEligibility(volume, protectedLibraryPaths());
+    if (!eligibility.allowed) {
+        QMessageBox::warning(this, QStringLiteral("Reformat and Resync"), eligibility.reason);
+        qWarning() << "SYNC reformat refused" << volume.devicePath << eligibility.reason;
+        return;
+    }
+    if (!confirmUsbReformat(volume)) {
+        qInfo() << "SYNC reformat cancelled" << volume.devicePath;
+        return;
+    }
+    if (!usbReformatEligibility(volume, protectedLibraryPaths()).allowed) {
+        QMessageBox::warning(this, QStringLiteral("Reformat and Resync"),
+                             QStringLiteral("The drive is no longer eligible to reformat."));
+        return;
+    }
+
+    const QString oldKey = volume.volumeKey;
+    reformatting_ = true;
+    setStatus(QStringLiteral("Reformatting %1…").arg(volume.label));
+    qInfo() << "SYNC reformat confirmed" << volume.devicePath << volume.fsType << volume.label;
+    auto *watcher = new QFutureWatcher<UDisksReformatResult>(this);
+    connect(watcher, &QFutureWatcher<UDisksReformatResult>::finished, this, [this, watcher, volume, oldKey] {
+        const UDisksReformatResult formatted = watcher->result();
+        watcher->deleteLater();
+        reformatting_ = false;
+        if (closing_) {
+            return;
+        }
+        if (!formatted.ok) {
+            qWarning() << "SYNC reformat failed" << volume.devicePath << formatted.error;
+            QMessageBox::warning(this, QStringLiteral("Reformat and Resync"), formatted.error);
+            invalidateDevices();
+            devicesChanged();
+            return;
+        }
+        const QString newKey = formatted.volumeKey.isEmpty() ? oldKey : formatted.volumeKey;
+        if (db_.hasDevice(oldKey) && oldKey != newKey) {
+            if (!db_.rekeyDevice(oldKey, newKey)) {
+                const QString error = QStringLiteral("The drive was reformatted, but LMP could not keep its sync settings.");
+                qWarning() << "SYNC reformat failed" << error;
+                QMessageBox::warning(this, QStringLiteral("Reformat and Resync"), error);
+            } else {
+                qInfo() << "SYNC reformat settings reassociated" << oldKey << newKey;
+            }
+        }
+        autoSynced_.remove(oldKey);
+        syncReports_.remove(oldKey);
+        invalidateDevices();
+        refreshDevices();
+        setStatus(QStringLiteral("Drive reformatted. Starting full resync…"));
+        QTimer::singleShot(800, this, [this, formatted, newKey] {
+            if (closing_) {
+                return;
+            }
+            VolumeInfo mounted;
+            for (const VolumeInfo &candidate : probedVolumes_ + manualVolumes_) {
+                if (candidate.volumeKey == newKey || candidate.devicePath == formatted.devicePath
+                    || (!formatted.mountPoint.isEmpty() && candidate.mountPoint == formatted.mountPoint)) {
+                    mounted = candidate;
+                    break;
+                }
+            }
+            if (mounted.volumeKey.isEmpty()) {
+                invalidateDevices();
+                for (const VolumeInfo &candidate : probeVolumes()) {
+                    if (candidate.devicePath == formatted.devicePath
+                        || (!formatted.mountPoint.isEmpty() && candidate.mountPoint == formatted.mountPoint)) {
+                        mounted = candidate;
+                        break;
+                    }
+                }
+            }
+            if (mounted.volumeKey.isEmpty()) {
+                QMessageBox::warning(this, QStringLiteral("Reformat and Resync"),
+                                     QStringLiteral("The drive was reformatted, but LMP could not find it to start the resync. Reconnect the drive and start sync."));
+                devicesChanged();
+                return;
+            }
+            if (mounted.volumeKey != newKey && db_.hasDevice(newKey)) {
+                db_.rekeyDevice(newKey, mounted.volumeKey);
+            } else if (mounted.volumeKey != newKey && db_.hasDevice(formatted.volumeKey)) {
+                db_.rekeyDevice(formatted.volumeKey, mounted.volumeKey);
+            }
+            const int index = deviceCombo_->findData(mounted.volumeKey);
+            if (index >= 0) {
+                deviceCombo_->setCurrentIndex(index);
+            }
+            rememberDevice(mounted);
+            DeviceRecord device = db_.device(mounted.volumeKey);
+            if (!device.syncEntireLibrary && db_.devicePlaylists(mounted.volumeKey).isEmpty()
+                && db_.deviceSyncFolders(mounted.volumeKey).isEmpty()) {
+                device.syncEntireLibrary = true;
+                db_.saveDevice(device);
+            }
+            qInfo() << "SYNC reformat starting full resync" << mounted.mountPoint << mounted.volumeKey;
+            startSync({}, true, true);
+        });
+    });
+    watcher->setFuture(QtConcurrent::run([volume] { return reformatUsbVolume(volume); }));
 }
 
 void MainWindow::rebuildSyncManifest(bool force)

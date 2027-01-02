@@ -16,11 +16,17 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <atomic>
+#include <cerrno>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <thread>
 #include <QMutex>
 #include <QElapsedTimer>
 #include <QDebug>
 #include <QMap>
 #include <QStringList>
+#include <QThread>
 
 namespace lmp {
 namespace {
@@ -347,15 +353,143 @@ bool deviceCurrent(const VolumeInfo &v)
         && !::stat(QFile::encodeName(v.mountPoint).constData(), &dir) && dir.st_dev == node.st_rdev;
 }
 
+namespace {
+std::atomic<int> flushStallMs{0};
+
+FlushOutcome failedFlush(const QString &path, int sysError, const QString &fallback)
+{
+    FlushOutcome outcome;
+    outcome.path = path;
+    outcome.sysError = sysError;
+    const QString detail = sysError ? QString::fromLocal8Bit(std::strerror(sysError)) : fallback;
+    outcome.message = QStringLiteral("Could not flush %1: %2").arg(path, detail);
+    if (sysError) {
+        outcome.message += QStringLiteral(" (errno %1)").arg(sysError);
+    }
+    return outcome;
+}
+
+FlushOutcome waitForFlushWork(const QString &path, int timeoutMs, std::atomic<bool> *cancel,
+                              const std::function<int(int *)> &work)
+{
+    struct Shared {
+        std::atomic<bool> done{false};
+        std::atomic<int> rc{0};
+        std::atomic<int> err{0};
+    };
+    auto shared = std::make_shared<Shared>();
+    const int stall = flushStallMs.load();
+    std::thread([shared, work, stall] {
+        if (stall > 0) {
+            QThread::msleep(static_cast<unsigned long>(stall));
+        }
+        int err = 0;
+        const int rc = work(&err);
+        shared->rc.store(rc);
+        shared->err.store(err);
+        shared->done.store(true);
+    }).detach();
+
+    QElapsedTimer timer;
+    timer.start();
+    while (!shared->done.load()) {
+        if (cancel && cancel->load()) {
+            FlushOutcome outcome;
+            outcome.cancelled = true;
+            outcome.path = path;
+            outcome.message = QStringLiteral("Flush cancelled while writing %1.").arg(path);
+            return outcome;
+        }
+        if (timeoutMs >= 0 && timer.elapsed() >= timeoutMs) {
+            FlushOutcome outcome;
+            outcome.timedOut = true;
+            outcome.path = path;
+            outcome.message = QStringLiteral("Timed out flushing %1.").arg(path);
+            return outcome;
+        }
+        QThread::msleep(20);
+    }
+    if (shared->rc.load() == 0) {
+        FlushOutcome outcome;
+        outcome.ok = true;
+        outcome.path = path;
+        return outcome;
+    }
+    return failedFlush(path, shared->err.load(), QStringLiteral("flush failed"));
+}
+} // namespace
+
+void setFlushStallForTest(int milliseconds)
+{
+    flushStallMs.store(qMax(0, milliseconds));
+}
+
+FlushOutcome flushPathBounded(const QString &path, int timeoutMs, std::atomic<bool> *cancel)
+{
+    if (cancel && cancel->load()) {
+        FlushOutcome outcome;
+        outcome.cancelled = true;
+        outcome.path = path;
+        outcome.message = QStringLiteral("Flush cancelled while writing %1.").arg(path);
+        return outcome;
+    }
+    const QByteArray encoded = QFile::encodeName(path);
+    return waitForFlushWork(path, timeoutMs, cancel, [encoded](int *err) {
+        const int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW;
+        int fd = ::open(encoded.constData(), flags);
+        if (fd < 0 && errno == EISDIR) {
+            fd = ::open(encoded.constData(), flags | O_DIRECTORY);
+        }
+        if (fd < 0) {
+            if (err) *err = errno;
+            return -1;
+        }
+        const int rc = ::fsync(fd);
+        const int saved = errno;
+        ::close(fd);
+        if (rc != 0 && err) *err = saved;
+        return rc;
+    });
+}
+
+FlushOutcome flushDeviceBounded(const QString &root, quint64 expected, int timeoutMs, std::atomic<bool> *cancel)
+{
+    if (!expected) {
+        return failedFlush(root, 0, QStringLiteral("missing mount identity"));
+    }
+    const int fd = ::open(QFile::encodeName(root).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        return failedFlush(root, errno, QStringLiteral("could not open the device root"));
+    }
+    struct statx st {};
+    if (::statx(fd, "", AT_EMPTY_PATH, STATX_MNT_ID, &st) || st.stx_mnt_id != expected) {
+        ::close(fd);
+        return failedFlush(root, 0, QStringLiteral("device changed"));
+    }
+    ::close(fd);
+    return waitForFlushWork(root, timeoutMs, cancel, [root, expected](int *err) {
+        const int syncFd = ::open(QFile::encodeName(root).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (syncFd < 0) {
+            if (err) *err = errno;
+            return -1;
+        }
+        struct statx now {};
+        if (::statx(syncFd, "", AT_EMPTY_PATH, STATX_MNT_ID, &now) || now.stx_mnt_id != expected) {
+            ::close(syncFd);
+            if (err) *err = ENODEV;
+            return -1;
+        }
+        const int rc = ::syncfs(syncFd);
+        const int saved = errno;
+        ::close(syncFd);
+        if (rc != 0 && err) *err = saved;
+        return rc;
+    });
+}
+
 bool flushDevice(const QString &root, quint64 expected)
 {
-    const int fd = ::open(QFile::encodeName(root).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) return false;
-    struct statx st {};
-    const bool ok = expected && !::statx(fd, "", AT_EMPTY_PATH, STATX_MNT_ID, &st)
-        && st.stx_mnt_id == expected && !::syncfs(fd);
-    ::close(fd);
-    return ok;
+    return flushDeviceBounded(root, expected, 120000, nullptr).ok;
 }
 
 namespace {

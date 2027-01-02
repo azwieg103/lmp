@@ -10,6 +10,7 @@
 #include "Dlna.h"
 #include "StreamServer.h"
 #include "DeviceProbe.h"
+#include "UsbReformat.h"
 #include "Manifest.h"
 #include "Naming.h"
 #include "Paths.h"
@@ -58,6 +59,8 @@
 
 #include <QStringEncoder>
 #include <QScopeGuard>
+#include <QThread>
+#include <atomic>
 #include <chrono>
 #include <future>
 
@@ -330,6 +333,70 @@ private slots:
         QVERIFY(!lmp::flushDevice(dir.path(), id + 1));
         QVERIFY(dir.remove());
         QCOMPARE(lmp::currentMountId(dir.path()), quint64(0));
+    }
+
+    void boundedFlushReportsProgressAndHonorsCancel()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("track.mp3"));
+        QFile out(file);
+        QVERIFY(out.open(QIODevice::WriteOnly));
+        QCOMPARE(out.write("audio"), 5);
+        out.close();
+        const auto flushed = lmp::flushPathBounded(file, 5000, nullptr);
+        QVERIFY2(flushed.ok, qPrintable(flushed.message));
+        const auto missing = lmp::flushPathBounded(dir.filePath(QStringLiteral("missing.mp3")), 5000, nullptr);
+        QVERIFY(!missing.ok);
+        QVERIFY(missing.message.contains(QStringLiteral("missing.mp3")));
+        QVERIFY(missing.sysError != 0);
+
+        lmp::setFlushStallForTest(400);
+        std::atomic<bool> cancel{false};
+        auto future = std::async(std::launch::async, [&] {
+            return lmp::flushPathBounded(file, 5000, &cancel);
+        });
+        QThread::msleep(50);
+        cancel.store(true);
+        const auto cancelled = future.get();
+        lmp::setFlushStallForTest(0);
+        QVERIFY(cancelled.cancelled);
+        QVERIFY(cancelled.message.contains(QStringLiteral("cancelled"), Qt::CaseInsensitive));
+
+        lmp::setFlushStallForTest(400);
+        const auto timedOut = lmp::flushDeviceBounded(dir.path(), lmp::currentMountId(dir.path()), 50, nullptr);
+        lmp::setFlushStallForTest(0);
+        QVERIFY(timedOut.timedOut);
+        QVERIFY(timedOut.message.contains(QStringLiteral("Timed out")));
+    }
+
+    void syncFlushesBeforeManifestCommit()
+    {
+        QTemporaryDir library;
+        QTemporaryDir device;
+        const QString song = library.filePath(QStringLiteral("song.mp3"));
+        writeBytes(song, 8192);
+        lmp::TrackMeta track;
+        track.libraryKey = song;
+        track.sourcePath = song;
+        track.title = QStringLiteral("Song");
+        track.extension = QStringLiteral("mp3");
+        track.sizeBytes = 8192;
+        track.sourceMtime = QFileInfo(song).lastModified().toSecsSinceEpoch();
+        lmp::SyncOptions options;
+        options.partnershipId = QStringLiteral("flush-order");
+        const auto plan = lmp::buildSyncPlan({track}, {}, options);
+        QStringList phases;
+        const auto report = lmp::executeSyncPlan(device.path(), plan, [&](const lmp::SyncProgress &tick) {
+            phases.append(tick.phase);
+        }, nullptr);
+        QVERIFY2(report.fatalError.isEmpty(), qPrintable(report.fatalError));
+        const int flushAt = phases.indexOf(QStringLiteral("Flushing writes"));
+        const int manifestAt = phases.indexOf(QStringLiteral("Updating manifest"));
+        QVERIFY(flushAt >= 0);
+        QVERIFY(manifestAt >= 0);
+        QVERIFY(flushAt < manifestAt);
+        QVERIFY(QFileInfo::exists(device.filePath(QStringLiteral("WMPInfo.xml")))
+                || QFileInfo::exists(device.filePath(QStringLiteral(".LMPSync.xml"))));
     }
 
     void benchmarkUnchangedAndCancel()
@@ -1525,6 +1592,13 @@ private slots:
         QVERIFY(db.device(device.volumeKey).shuffleWhatSyncs);
         QVERIFY(db.setDevicePlaylists(device.volumeKey, {{playlist, 0}}));
         QCOMPARE(db.devicePlaylists(device.volumeKey).first().name, QStringLiteral("Road"));
+        QVERIFY(db.setDeviceSyncFolders(device.volumeKey, {folder}));
+        QVERIFY(db.rekeyDevice(device.volumeKey, QStringLiteral("NEW-UUID")));
+        QVERIFY(!db.hasDevice(device.volumeKey));
+        QCOMPARE(db.device(QStringLiteral("NEW-UUID")).displayName, QStringLiteral("Kingston"));
+        QCOMPARE(db.device(QStringLiteral("NEW-UUID")).partnershipId, QStringLiteral("partner-1"));
+        QCOMPARE(db.devicePlaylists(QStringLiteral("NEW-UUID")).first().name, QStringLiteral("Road"));
+        QCOMPARE(db.deviceSyncFolders(QStringLiteral("NEW-UUID")), QList<qint64>{folder});
 
         const QList<lmp::Database::AlbumGroup> missing = db.albumsMissingArt();
         QCOMPARE(missing.size(), 1);
@@ -1683,6 +1757,60 @@ private slots:
         QVERIFY(added.contains(QStringLiteral("KINGSTON")));
         const QString removed = lmp::discoveryChangeMessage({first}, {});
         QVERIFY(removed.contains(QStringLiteral("removed")));
+    }
+
+    void usbReformatEligibilityAndSettingsKeys()
+    {
+        QCOMPARE(lmp::udisksFormatType(QStringLiteral("vfat")), QStringLiteral("vfat"));
+        QCOMPARE(lmp::udisksFormatType(QStringLiteral("msdos")), QStringLiteral("vfat"));
+        QCOMPARE(lmp::udisksFormatType(QStringLiteral("FAT32")), QStringLiteral("vfat"));
+        QCOMPARE(lmp::udisksFormatType(QStringLiteral("exfat")), QStringLiteral("exfat"));
+        QCOMPARE(lmp::preservedVolumeLabel(QStringLiteral(" BUICK ")), QStringLiteral("BUICK"));
+
+        lmp::VolumeInfo stick;
+        stick.volumeKey = QStringLiteral("ABCD-1234");
+        stick.label = QStringLiteral("BUICK");
+        stick.mountPoint = QStringLiteral("/run/media/andrew/BUICK");
+        stick.devicePath = QStringLiteral("/dev/sdb1");
+        stick.parentDevice = QStringLiteral("/dev/sdb");
+        stick.fsType = QStringLiteral("vfat");
+        stick.capacityBytes = 16LL * 1024 * 1024 * 1024;
+        stick.removable = true;
+        QCOMPARE(lmp::usbReformatConfirmToken(stick), QStringLiteral("BUICK"));
+        QVERIFY(lmp::usbReformatConfirmationMatches(QStringLiteral("BUICK"), stick));
+        QVERIFY(!lmp::usbReformatConfirmationMatches(QStringLiteral("buick"), stick));
+        const QString warning = lmp::usbReformatWarningText(stick);
+        QVERIFY(warning.contains(QStringLiteral("ALL data")));
+        QVERIFY(warning.contains(QStringLiteral("/dev/sdb1")));
+        QVERIFY(warning.contains(QStringLiteral("BUICK")));
+        QVERIFY(warning.contains(QStringLiteral("vfat")));
+
+        lmp::VolumeInfo folder = stick;
+        folder.volumeKey = QStringLiteral("folder:/tmp/sync");
+        QVERIFY(!lmp::usbReformatEligibility(folder, {}).allowed);
+
+        lmp::VolumeInfo internal = stick;
+        internal.removable = false;
+        QVERIFY(!lmp::usbReformatEligibility(internal, {}).allowed);
+
+        lmp::VolumeInfo missing = stick;
+        missing.devicePath = QStringLiteral("/dev/lmp-missing-usb");
+        QVERIFY(!lmp::usbReformatEligibility(missing, {}).allowed);
+
+        QTemporaryDir library;
+        stick.mountPoint = library.path();
+        QVERIFY(lmp::pathIsOnVolume(library.filePath(QStringLiteral("Music")), stick));
+        const auto libraryCheck = lmp::usbReformatEligibility(stick, {library.path()});
+        QVERIFY(!libraryCheck.allowed);
+        if (QFileInfo::exists(QStringLiteral("/dev/sdb1"))) {
+            QVERIFY(libraryCheck.reason.contains(QStringLiteral("library")));
+        }
+
+        const QString denied = lmp::usbReformatDbusError(
+            QStringLiteral("org.freedesktop.UDisks2.Error.NotAuthorized"),
+            QStringLiteral("Not authorized to perform operation"));
+        QVERIFY(denied.contains(QStringLiteral("authorization"), Qt::CaseInsensitive));
+        QVERIFY(denied.contains(QStringLiteral("denied"), Qt::CaseInsensitive));
     }
 
     void discoveryLogsOnChangeAndErrorButNotUnchangedPolls()

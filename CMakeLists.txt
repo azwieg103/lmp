@@ -34,6 +34,7 @@ set(LMP_CORE_SOURCES
     src/core/Vehicle.cpp
     src/core/Paths.cpp
     src/core/DeviceProbe.cpp
+    src/core/UsbReformat.cpp
     src/core/TagReader.cpp
     src/core/Scanner.cpp
     src/core/Database.cpp
@@ -67,6 +68,7 @@ set(LMP_APP_SOURCES
     src/app/PlaylistFixDialog.cpp
     src/app/Thumbnails.cpp
     src/app/MainWindow.cpp
+    src/app/UDisksReformat.cpp
     src/app/Mpris.cpp
     data/lmp.qrc
 )
